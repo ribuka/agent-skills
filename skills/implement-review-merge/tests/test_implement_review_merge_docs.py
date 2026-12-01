@@ -320,3 +320,9 @@ def test_token_budget_separates_unit_and_e2e_suites() -> None:
         "The Issue's acceptance criteria and the repository's docs override this",
     ):
         assert phrase in tests
+
+
+def test_step8_runs_local_suites_before_force_push_after_conflicts() -> None:
+    skill = _flat(SKILL_MD.read_text(encoding="utf-8"))
+    step8 = skill.split("### 8. Sync with the latest `main`", 1)[1].split("###", 1)[0]
+    assert "If you resolved conflicts, first run the full suites once on the synced branch (step 9), then push" in step8

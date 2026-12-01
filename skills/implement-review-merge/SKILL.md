@@ -250,7 +250,8 @@ git fetch --prune origin
 - If conflicts occur, read both sides and resolve them correctly.
 - If a conflict cannot be resolved safely, do **not** merge; ask the user.
 - If the rebase rewrote history, push with `git push --force-with-lease`.
-  Never use `git push --force`.
+  Never use `git push --force`. If you resolved conflicts, first run the
+  full suites once on the synced branch (step 9), then push.
 
 ### 9. Re-verify on the synced branch
 
