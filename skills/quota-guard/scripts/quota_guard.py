@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 import math
@@ -18,12 +19,21 @@ import tempfile
 import threading
 import time
 from datetime import datetime
+from typing import TypeVar
 
 
+T = TypeVar("T")
 RESET_TOLERANCE = 120.0
 # Wait before the single local re-check of an UNKNOWN result, so that an
 # in-flight statusLine callback can finish writing its snapshot.
 LOCAL_RETRY_SECONDS = 2
+# On Windows, reading a snapshot while another process replaces it (or the
+# reverse) fails with PermissionError for a moment; retry instead of dropping
+# the snapshot or the update.
+SHARING_RETRY_ATTEMPTS = 10
+SHARING_RETRY_DELAY = 0.05
+# A session snapshot not written for this long belongs to an expired window.
+SESSION_PRUNE_AGE = 86400.0
 # A caller checkpoint is `<checkpoint_dir>/<operation-id>.md`.
 OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # The single source of the pause threshold; `config.local.conf` beside it
@@ -82,8 +92,19 @@ def load_threshold() -> float:
     return threshold
 
 
+def retry_sharing(operation: Callable[[], T]) -> T:
+    """Run `operation`, retrying a transient Windows sharing PermissionError."""
+    for attempt in range(SHARING_RETRY_ATTEMPTS):
+        try:
+            return operation()
+        except PermissionError:
+            if attempt == SHARING_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(SHARING_RETRY_DELAY)
+
+
 def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return json.loads(retry_sharing(lambda: path.read_text(encoding="utf-8-sig")))
 
 
 def atomic_json(path: Path, value):
@@ -97,7 +118,7 @@ def atomic_json(path: Path, value):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, path)
+        retry_sharing(lambda: os.replace(name, path))
     finally:
         if name and os.path.exists(name):
             os.unlink(name)
@@ -112,6 +133,16 @@ def valid_window(window):
     return (isinstance(window, dict) and number(window.get("used_percentage"))
             and 0 <= window["used_percentage"] <= 100
             and number(window.get("resets_at")) and window["resets_at"] > 0)
+
+
+def prune_sessions(root: Path, now: float) -> None:
+    """Delete session snapshots that no statusLine has written for a day."""
+    for path in (root / "sessions").glob("*.json"):
+        try:
+            if now - path.stat().st_mtime > SESSION_PRUNE_AGE:
+                path.unlink()
+        except OSError:
+            continue  # In use or already gone; a later callback retries.
 
 
 def record(root: Path, payload: dict, now: float):
@@ -545,6 +576,7 @@ def main():
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 previous = "[previous statusLine unavailable]"
             try:
+                prune_sessions(args.state_dir, time.time())
                 record(args.state_dir, json.loads(raw), time.time())
                 result = check(args.state_dir, time.time(), args.threshold, args.max_age)
                 pct = result.get("used_percentage")
