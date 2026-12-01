@@ -32,8 +32,6 @@ LOCAL_RETRY_SECONDS = 2
 # the snapshot or the update.
 SHARING_RETRY_ATTEMPTS = 10
 SHARING_RETRY_DELAY = 0.05
-# A session snapshot not written for this long belongs to an expired window.
-SESSION_PRUNE_AGE = 86400.0
 # A caller checkpoint is `<checkpoint_dir>/<operation-id>.md`.
 OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # The single source of the pause threshold; `config.local.conf` beside it
@@ -133,32 +131,6 @@ def valid_window(window):
     return (isinstance(window, dict) and number(window.get("used_percentage"))
             and 0 <= window["used_percentage"] <= 100
             and number(window.get("resets_at")) and window["resets_at"] > 0)
-
-
-def prune_sessions(root: Path, now: float) -> None:
-    """Delete session snapshots that no statusLine has written for a day.
-
-    A snapshot can be replaced between the age test and the deletion, so move
-    the current file aside atomically first and delete only what was moved if
-    it is still old; a fresh one goes back unless a newer write took its place.
-    """
-    for path in (root / "sessions").glob("*.json"):
-        try:
-            if now - path.stat().st_mtime <= SESSION_PRUNE_AGE:
-                continue
-            aside = path.with_name(f".prune-{os.getpid()}-{path.stem}")
-            os.replace(path, aside)
-        except OSError:
-            continue  # In use or already gone; a later callback retries.
-        try:
-            if now - aside.stat().st_mtime > SESSION_PRUNE_AGE:
-                continue
-            try:
-                os.link(aside, path)  # Never overwrites a newer snapshot.
-            except FileExistsError:
-                pass
-        finally:
-            aside.unlink(missing_ok=True)
 
 
 def record(root: Path, payload: dict, now: float):
@@ -592,7 +564,6 @@ def main():
             except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired):
                 previous = "[previous statusLine unavailable]"
             try:
-                prune_sessions(args.state_dir, time.time())
                 record(args.state_dir, json.loads(raw), time.time())
                 result = check(args.state_dir, time.time(), args.threshold, args.max_age)
                 pct = result.get("used_percentage")

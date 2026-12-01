@@ -88,8 +88,8 @@ other's file. Simultaneous callbacks within one session rely on Claude Code's
 cancel/debounce behavior; a byte-range lock is not implemented. Store locally,
 not on NAS. Only quota and change-detection metadata are recorded, never raw
 stdin, credentials, transcripts, or project contents. Old expired records do not
-permit resuming. Each statusLine callback deletes snapshots not written for 24
-hours. On Windows, a read that collides with another process's atomic
+permit resuming. They may be removed later while the sessions are stopped.
+On Windows, a read that collides with another process's atomic
 replacement fails briefly with a sharing error; reads and replacements retry it
 for up to about half a second instead of dropping the snapshot or the update.
 
