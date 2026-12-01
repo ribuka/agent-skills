@@ -607,8 +607,9 @@ Use these checks in steps 12 and 14, against the current PR head:
       the head instead: that head, and that the user approved merging it
       without a further review.
     - The tasks: fetch and rebase onto the latest `origin/main` as needed;
-      re-run tests and CI; repeat cross-review per the re-review criteria
-      below.
+      confirm CI on the synced head, re-running local tests only when the
+      rebase resolved conflicts; repeat cross-review per the re-review
+      criteria below.
     - Re-review criteria after a rebase or conflict resolution:
       - **Mechanical:** the resolution only keeps both sides' changes as
         they are, or only moves lines. Do not repeat cross-review.

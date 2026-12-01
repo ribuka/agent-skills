@@ -267,3 +267,56 @@ def test_local_test_failures_are_checked_on_main_before_judged_unrelated() -> No
     modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
     assert "report as a blocker, with the reason, a local test failure" in modes
     assert "cannot run on `main`" in modes
+
+
+def _flat(text: str) -> str:
+    return " ".join(text.split())
+
+
+def test_step9_reruns_local_tests_only_after_resolved_conflicts() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    step9 = skill.split("### 9. Re-verify on the synced branch", 1)[1].split("\n### ", 1)[0]
+    rows = {
+        "No rebase (already on `origin/main`)": ("Do not re-run",
+                                                 "`gh pr checks <pr>` (no registration wait)"),
+        "Rebase without conflicts": ("Do not re-run; leave it to CI",
+                                     "CI procedure below on the force-pushed head"),
+        "Rebase with resolved conflicts": ("full suites once on the synced branch, before the force push",
+                                           "CI procedure below on the force-pushed head"),
+    }
+    for case, (local, ci) in rows.items():
+        row = next(line for line in step9.splitlines() if line.startswith(f"| {case} |"))
+        assert local in row
+        assert ci in row
+    assert "Re-run the tests and CI" not in skill
+
+
+def test_merge_condition_matches_conditional_local_tests() -> None:
+    skill = _flat(SKILL_MD.read_text(encoding="utf-8"))
+    step10 = skill.split("### 10. Merge", 1)[1].split("###", 1)[0]
+    assert "CI passes on that synced head, and so do the local tests when step 9 required them" in step10
+    assert "Tests and CI all pass" not in skill
+    modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
+    assert "when local tests were not re-run, why: no rebase, or a rebase without conflicts" in modes
+
+
+def test_coordinator_merge_brief_uses_conditional_rerun() -> None:
+    coordinator = _flat(COORDINATOR_MD.read_text(encoding="utf-8"))
+    assert "re-run tests and CI" not in coordinator
+    assert ("confirm CI on the synced head, re-running local tests only when the rebase "
+            "resolved conflicts") in coordinator
+
+
+def test_token_budget_separates_unit_and_e2e_suites() -> None:
+    budget = _flat(_section(SKILL_MD.read_text(encoding="utf-8"), "Token budget"))
+    tests = budget.split("**Tests:**", 1)[1].split("**Benchmarks:**", 1)[0]
+    for phrase in (
+        "Before pushing, run the full unit test suites (e.g. pytest) once",
+        "If CI runs the same E2E suite on the pull request, run only the E2E tests related to the diff",
+        "leave the full suite to CI",
+        "When CI's OS or runtime differs from yours",
+        "always run the E2E tests that exercise that behavior locally",
+        "Otherwise, run the full E2E suite once, before pushing",
+        "The Issue's acceptance criteria and the repository's docs override this",
+    ):
+        assert phrase in tests

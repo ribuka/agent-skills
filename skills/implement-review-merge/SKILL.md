@@ -57,8 +57,9 @@ whenever a step below says so; never merge on a guess.
     within the review limit, or report a blocker if the limit is reached.
     Skip this re-review only when the handoff states that the user
     approved merging that head without a further review.
-    Report the head before and after the sync (full SHAs), test/CI results,
-    review status, total review count, unresolved must findings, any
+    Report the head before and after the sync (full SHAs), test/CI results
+    (when local tests were not re-run, why: no rebase, or a rebase without
+    conflicts), review status, total review count, unresolved must findings, any
     blockers, and `follow-up candidates:` as in Implementation. Confirm CI
     completion (success or failure) on the synced head before `worker_done`;
     never hand off with `CI pending`. Report monitor-error as a blocker.
@@ -253,8 +254,14 @@ git fetch --prune origin
 
 ### 9. Re-verify on the synced branch
 
-Re-run the tests and CI on the branch as synced with `main`, and confirm that
-everything passes.
+Confirm that CI passes on the synced head. Re-run local tests only when
+step 8 resolved conflicts:
+
+| Step 8 result | Local tests | CI |
+|---|---|---|
+| No rebase (already on `origin/main`) | Do not re-run; the code is what the pre-push run tested. | No new push: confirm the current head's completed checks with `gh pr checks <pr>` (no registration wait). |
+| Rebase without conflicts | Do not re-run; leave it to CI. | Run the CI procedure below on the force-pushed head. |
+| Rebase with resolved conflicts | Run the full suites once on the synced branch, before the force push. | Run the CI procedure below on the force-pushed head. |
 
 - If a local test fails and you believe the diff is not the cause, follow
   **Local test failures** in [Verification](references/verification.md).
@@ -296,7 +303,8 @@ Merge only when all of the following hold:
 - The latest review has no unresolved must findings; optional suggestions
   do not block merging.
 - The branch is in sync with the latest `main`.
-- Tests and CI all pass on that synced state.
+- CI passes on that synced head, and so do the local tests when step 9
+  required them.
 
 Otherwise, do not merge; report what is blocking and ask the user.
 
@@ -344,9 +352,22 @@ its scope narrow.
 - **Files:** read only the lines you need. Do not re-read a file whose
   content is still in the conversation.
 - **Tests:** while developing, run only the related tests (one file or
-  `-k`). Run the full pytest and E2E suites once, before pushing. Use
-  options that narrow the output (e.g. pytest `-q --tb=short`) and read only
-  the information about failed tests.
+  `-k`). Before pushing, run the full unit test suites (e.g. pytest) once.
+  For an E2E suite, check the CI definitions (e.g. `.github/workflows/`)
+  and the repository's docs:
+  - If CI runs the same E2E suite on the pull request, run only the E2E
+    tests related to the diff (none when the diff touches no behavior the
+    suite covers) and leave the full suite to CI. When CI's OS or runtime
+    differs from yours and the diff touches behavior that depends on it
+    (paths, shells, process launch, line endings), always run the E2E
+    tests that exercise that behavior locally.
+  - Otherwise, run the full E2E suite once, before pushing.
+  - The Issue's acceptance criteria and the repository's docs override
+    this: when they require a local E2E run (full, or at a given scale),
+    run it.
+
+  Use options that narrow the output (e.g. pytest `-q --tb=short`) and read
+  only the information about failed tests.
 - **Benchmarks:** while developing, run on small data with few repetitions.
   Run once at the scale the acceptance criteria or a bug's reproduction
   conditions require, at the end.

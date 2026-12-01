@@ -72,7 +72,7 @@ shape and scale, steps, environment):
 ## Local test failures
 
 In every mode, when a test fails in a local run (while developing in step
-2, the full run before pushing, or the re-verification in step 9) and you
+2, the run before pushing, or the re-verification in step 9) and you
 believe the cause is not the diff, do not judge it unrelated until you
 have checked it on `main`. When the cause is known to be the diff, fix it
 as usual.
