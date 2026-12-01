@@ -302,3 +302,49 @@ def test_clear_checkpoint_default_state_dir_follows_provider(tmp_path, monkeypat
                                           "--provider", provider, "--operation", "run_a"])
         assert guard.main() == 0
         assert not path.exists()
+
+
+def test_read_retries_transient_sharing_error(tmp_path: Path, monkeypatch) -> None:
+    path = tmp_path / "s.json"
+    guard.atomic_json(path, {"n": 1})
+    real = Path.read_text
+    calls = []
+
+    def flaky(self: Path, *args, **kwargs) -> str:
+        calls.append(self)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(guard.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(Path, "read_text", flaky)
+    assert guard.read_json(path) == {"n": 1}
+    assert len(calls) == 3
+
+
+def test_replace_retries_transient_sharing_error(tmp_path: Path, monkeypatch) -> None:
+    real = guard.os.replace
+    calls = []
+
+    def flaky(source: str, target: Path) -> None:
+        calls.append(target)
+        if len(calls) < 3:
+            raise PermissionError("in use")
+        real(source, target)
+
+    monkeypatch.setattr(guard.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(guard.os, "replace", flaky)
+    guard.atomic_json(tmp_path / "s.json", {"n": 1})
+    assert guard.read_json(tmp_path / "s.json") == {"n": 1}
+    assert len(calls) == 3
+    assert [p.name for p in tmp_path.iterdir()] == ["s.json"]
+
+
+def test_persistent_sharing_error_is_raised(tmp_path: Path, monkeypatch) -> None:
+    def locked(self: Path, *args, **kwargs) -> str:
+        raise PermissionError("in use")
+
+    monkeypatch.setattr(guard.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(Path, "read_text", locked)
+    with pytest.raises(PermissionError):
+        guard.read_json(tmp_path / "s.json")

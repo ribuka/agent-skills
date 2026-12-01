@@ -89,6 +89,9 @@ cancel/debounce behavior; a byte-range lock is not implemented. Store locally,
 not on NAS. Only quota and change-detection metadata are recorded, never raw
 stdin, credentials, transcripts, or project contents. Old expired records do not
 permit resuming. They may be removed later while the sessions are stopped.
+On Windows, a read that collides with another process's atomic
+replacement fails briefly with a sharing error; reads and replacements retry it
+for up to about half a second instead of dropping the snapshot or the update.
 
 Freshness is conservative: a change in quota, reset time, prompt ID, API duration,
 or token usage refreshes local evidence. Idle timer-only repeats do not. Stale

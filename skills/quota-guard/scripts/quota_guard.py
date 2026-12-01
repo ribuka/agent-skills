@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import hashlib
 import json
 import math
@@ -18,12 +19,19 @@ import tempfile
 import threading
 import time
 from datetime import datetime
+from typing import TypeVar
 
 
+T = TypeVar("T")
 RESET_TOLERANCE = 120.0
 # Wait before the single local re-check of an UNKNOWN result, so that an
 # in-flight statusLine callback can finish writing its snapshot.
 LOCAL_RETRY_SECONDS = 2
+# On Windows, reading a snapshot while another process replaces it (or the
+# reverse) fails with PermissionError for a moment; retry instead of dropping
+# the snapshot or the update.
+SHARING_RETRY_ATTEMPTS = 10
+SHARING_RETRY_DELAY = 0.05
 # A caller checkpoint is `<checkpoint_dir>/<operation-id>.md`.
 OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # The single source of the pause threshold; `config.local.conf` beside it
@@ -82,8 +90,19 @@ def load_threshold() -> float:
     return threshold
 
 
+def retry_sharing(operation: Callable[[], T]) -> T:
+    """Run `operation`, retrying a transient Windows sharing PermissionError."""
+    for attempt in range(SHARING_RETRY_ATTEMPTS):
+        try:
+            return operation()
+        except PermissionError:
+            if attempt == SHARING_RETRY_ATTEMPTS - 1:
+                raise
+            time.sleep(SHARING_RETRY_DELAY)
+
+
 def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
+    return json.loads(retry_sharing(lambda: path.read_text(encoding="utf-8-sig")))
 
 
 def atomic_json(path: Path, value):
@@ -97,7 +116,7 @@ def atomic_json(path: Path, value):
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(name, path)
+        retry_sharing(lambda: os.replace(name, path))
     finally:
         if name and os.path.exists(name):
             os.unlink(name)
