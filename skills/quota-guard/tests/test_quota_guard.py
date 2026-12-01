@@ -371,3 +371,26 @@ def test_statusline_prunes_only_day_old_snapshots(tmp_path: Path) -> None:
     assert "5h 42% READY" in result.stdout
     assert not old.exists()
     assert recent.exists()
+
+
+def test_prune_keeps_snapshot_replaced_after_age_test(tmp_path: Path, monkeypatch) -> None:
+    now = time.time()
+    guard.record(tmp_path, payload("a", 10, now + 5000), now - 90000)
+    path = next((tmp_path / "sessions").glob("*.json"))
+    guard.os.utime(path, (now - 90000, now - 90000))
+    real = Path.stat
+    raced = []
+
+    def stat_then_write(self: Path, *args, **kwargs):
+        result = real(self, *args, **kwargs)
+        if self == path and not raced:
+            raced.append(True)  # The session resumes between test and delete.
+            guard.record(tmp_path, payload("a", 12, now + 5000), now)
+        return result
+
+    monkeypatch.setattr(Path, "stat", stat_then_write)
+    guard.prune_sessions(tmp_path, now)
+    monkeypatch.setattr(Path, "stat", real)
+    assert raced
+    assert guard.check(tmp_path, now + 1, 95)["state"] == "READY"
+    assert [p.name for p in (tmp_path / "sessions").iterdir()] == [path.name]

@@ -136,13 +136,29 @@ def valid_window(window):
 
 
 def prune_sessions(root: Path, now: float) -> None:
-    """Delete session snapshots that no statusLine has written for a day."""
+    """Delete session snapshots that no statusLine has written for a day.
+
+    A snapshot can be replaced between the age test and the deletion, so move
+    the current file aside atomically first and delete only what was moved if
+    it is still old; a fresh one goes back unless a newer write took its place.
+    """
     for path in (root / "sessions").glob("*.json"):
         try:
-            if now - path.stat().st_mtime > SESSION_PRUNE_AGE:
-                path.unlink()
+            if now - path.stat().st_mtime <= SESSION_PRUNE_AGE:
+                continue
+            aside = path.with_name(f".prune-{os.getpid()}-{path.stem}")
+            os.replace(path, aside)
         except OSError:
             continue  # In use or already gone; a later callback retries.
+        try:
+            if now - aside.stat().st_mtime > SESSION_PRUNE_AGE:
+                continue
+            try:
+                os.link(aside, path)  # Never overwrites a newer snapshot.
+            except FileExistsError:
+                pass
+        finally:
+            aside.unlink(missing_ok=True)
 
 
 def record(root: Path, payload: dict, now: float):
