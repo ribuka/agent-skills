@@ -12,6 +12,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -214,3 +216,62 @@ def test_statusline_does_not_run_orca(home, orca, monkeypatch, capsys):
     assert guard.main() == 0
     assert capsys.readouterr().out.strip() == "5h 12% READY"
     assert orca.calls == []
+
+
+def test_concurrent_higher_value_is_not_lost(home, orca, monkeypatch, capsys):
+    """Another check saves 96% while this one's Orca call (7%) is still running."""
+    def run_while_another_check_saves(cmd: list[str], **kwargs) -> SimpleNamespace:
+        guard.atomic_json(home / "sessions" / "orca.json", {
+            "schema": 1, "source": "orca", "observed_at": NOW, "source_at": NOW - 10,
+            "window": {"used_percentage": 96, "resets_at": RESET}})
+        return SimpleNamespace(returncode=0, stdout=json.dumps(orca_output(used=7)),
+                               stderr="")
+
+    monkeypatch.setattr(guard.subprocess, "run", run_while_another_check_saves)
+    code, result = run_check(monkeypatch, capsys)
+    assert (code, result["state"], result["used_percentage"]) == (10, "PAUSED_QUOTA", 96)
+    saved = guard.read_json(home / "sessions" / "orca.json")
+    assert (saved["window"]["used_percentage"], saved["source_at"]) == (96, NOW - 10)
+
+
+def test_file_lock_excludes_other_holders(tmp_path):
+    """A second holder (another handle, as another process would use) waits."""
+    events: list[str] = []
+    held = threading.Event()
+
+    def other() -> None:
+        held.wait(5)
+        with guard.file_lock(tmp_path / "orca.lock"):
+            events.append("other")
+
+    thread = threading.Thread(target=other)
+    thread.start()
+    with guard.file_lock(tmp_path / "orca.lock"):
+        held.set()
+        time.sleep(0.3)
+        events.append("first")
+    thread.join(15)
+    assert events == ["first", "other"]
+
+
+@pytest.mark.parametrize("setup,status", [
+    ({"found": False}, "not_found"), ({"returncode": 1}, "failed"),
+    ({"output": "not json"}, "invalid")])
+@pytest.mark.parametrize("saved,local,expected", [
+    (7, None, ("UNKNOWN", None)),
+    (7, 10, ("READY", 10)),
+    (96, 10, ("PAUSED_QUOTA", 96))])
+def test_unreadable_orca_never_makes_saved_value_ready(home, orca, monkeypatch, capsys,
+                                                       setup, status, saved, local,
+                                                       expected):
+    """A saved Orca value still latches high usage, but only a fresh read makes READY."""
+    guard.atomic_json(home / "sessions" / "orca.json", {
+        "schema": 1, "source": "orca", "observed_at": NOW - 31, "source_at": NOW - 60,
+        "window": {"used_percentage": saved, "resets_at": RESET}})
+    if local is not None:
+        record_local(home, local)
+    for key, value in setup.items():
+        setattr(orca, key, value)
+    _, result = run_check(monkeypatch, capsys)
+    assert (result["state"], result.get("used_percentage"), result["orca"]) == (
+        *expected, status)

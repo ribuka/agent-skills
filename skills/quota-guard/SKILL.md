@@ -151,7 +151,8 @@ The following initialization steps apply only to Claude Code.
   `orca account list --json` (`rateLimits`, not a documented part of Orca's
   output), at most once per 30 seconds. Output that does not match the expected
   shape is ignored, so Orca can only add evidence, never make a result READY
-  on its own after a format change. The result's `orca` field says what
+  on its own after a format change; when Orca cannot be read now, a saved
+  Orca value can still pause but never makes the result READY. The result's `orca` field says what
   happened: `fetched`, `reused`, `skipped_state_dir`, `not_found`, `failed`,
   or `invalid`.
   For Codex, use the documented experimental app-server `account/rateLimits/read`.

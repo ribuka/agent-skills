@@ -76,8 +76,10 @@ compatibility from a successful synthetic shell test.
   (read under 30 seconds ago), `skipped_state_dir` (`--state-dir` given; Orca
   reports the account Orca selected), `not_found` (`orca` not on `PATH`),
   `failed` (could not run, timed out after 10 seconds, or exited non-zero), or
-  `invalid` (the output did not have the expected shape). Except `fetched` and
-  `reused`, the decision uses statusLine evidence only. A READY whose chosen
+  `invalid` (the output did not have the expected shape). Except after
+  `fetched` and `reused`, only statusLine evidence can make the result READY;
+  a saved Orca value at or above the threshold still pauses, as stale high
+  statusLine evidence does. A READY whose chosen
   evidence is Orca's has `reason` `recent_orca_evidence`.
 - `configure`: perform initial environment configuration, preserve settings,
   wrap the old statusLine, and enable the timer. Return `changed: false` on a no-op.
@@ -101,7 +103,9 @@ Snapshots live in `~/.claude/quota-guard/sessions/*.json`, one hashed filename p
 session, plus `orca.json` for Orca's value (`"source": "orca"`; `source_at` is
 Orca's `updatedAt`, `observed_at` when `check` read it). Orca's value follows
 the same window rules as a session's: never regress to an older reset window,
-keep the highest usage within one window. Writes use atomic replacement so separate sessions never overwrite each
+keep the highest usage within one window. Every worker's `check` updates
+`orca.json`, so the re-read, merge, and write run under an exclusive lock on
+`orca.lock` beside `sessions/` (Orca itself runs outside the lock). Writes use atomic replacement so separate sessions never overwrite each
 other's file. Simultaneous callbacks within one session rely on Claude Code's
 cancel/debounce behavior; a byte-range lock is not implemented. Store locally,
 not on NAS. Only quota and change-detection metadata are recorded, never raw

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -42,6 +43,7 @@ CONFIG_KEYS = ("THRESHOLD", "UNKNOWN_RETRY_MINUTES")
 # Orca's account-wide five-hour usage (`orca account list --json`) is recorded
 # as one more snapshot; reuse it for this long before running Orca again.
 ORCA_RECORD = "orca.json"
+ORCA_LOCK = "orca.lock"
 ORCA_REUSE_SECONDS = 30
 ORCA_TIMEOUT_SECONDS = 10
 
@@ -229,6 +231,41 @@ def orca_window(stdout: str) -> tuple[dict, float] | None:
     return window, updated / 1000
 
 
+@contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold an exclusive inter-process lock on `path` (created if missing).
+
+    On Windows the lock is retried for about 10 seconds and then raises OSError.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as stream:
+        if sys.platform == "win32":
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def read_orca_record(path: Path) -> dict:
+    """Return the saved Orca record, or {} when it is missing or unreadable."""
+    try:
+        old = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return old if isinstance(old, dict) else {}
+
+
 def fetch_orca(root: Path, now: float) -> str:
     """Record Orca's account-wide five-hour usage as `sessions/orca.json`.
 
@@ -236,13 +273,7 @@ def fetch_orca(root: Path, now: float) -> str:
     not_found, failed (could not run, timed out, or exited non-zero), or invalid.
     """
     path = root / "sessions" / ORCA_RECORD
-    try:
-        old = read_json(path)
-    except (OSError, ValueError):
-        old = {}
-    if not isinstance(old, dict):
-        old = {}
-    observed = old.get("observed_at")
+    observed = read_orca_record(path).get("observed_at")
     if number(observed) and 0 <= now - observed < ORCA_REUSE_SECONDS:
         return "reused"
     orca = shutil.which("orca")
@@ -261,24 +292,32 @@ def fetch_orca(root: Path, now: float) -> str:
     if parsed is None:
         return "invalid"
     window, source_at = parsed
-    previous = old.get("window") or {}
-    if valid_window(previous) and number(old.get("source_at")):
-        if previous["resets_at"] > window["resets_at"] + RESET_TOLERANCE:
-            return "fetched"  # Do not regress to an older reset window.
-        if abs(previous["resets_at"] - window["resets_at"]) <= RESET_TOLERANCE:
-            window = {key: max(window[key], previous[key]) for key in window}
-            source_at = max(source_at, old["source_at"])
     try:
-        atomic_json(path, {"schema": 1, "source": "orca", "observed_at": now,
-                           "source_at": source_at, "window": window})
+        # Other checks may have saved a newer or higher value while Orca ran:
+        # re-read and merge under the lock so that no update is lost.
+        with file_lock(root / ORCA_LOCK):
+            old = read_orca_record(path)
+            previous = old.get("window") or {}
+            if valid_window(previous) and number(old.get("source_at")):
+                if previous["resets_at"] > window["resets_at"] + RESET_TOLERANCE:
+                    return "fetched"  # Do not regress to an older reset window.
+                if abs(previous["resets_at"] - window["resets_at"]) <= RESET_TOLERANCE:
+                    window = {key: max(window[key], previous[key]) for key in window}
+                    source_at = max(source_at, old["source_at"])
+            atomic_json(path, {"schema": 1, "source": "orca", "observed_at": now,
+                               "source_at": source_at, "window": window})
     except OSError:
         return "failed"
     return "fetched"
 
 
 def check(root: Path, now: float, threshold: float, retry_minutes: int,
-          max_age: float = 180.0) -> dict:
-    """Use fresh evidence for READY; latch high usage until its reset."""
+          max_age: float = 180.0, orca_ready: bool = True) -> dict:
+    """Use fresh evidence for READY; latch high usage until its reset.
+
+    With `orca_ready` False (Orca could not be read now), the saved Orca record
+    still latches high usage but never makes the result READY.
+    """
     records = []
     for path in (root / "sessions").glob("*.json"):
         try:
@@ -296,7 +335,8 @@ def check(root: Path, now: float, threshold: float, retry_minutes: int,
     records = [r for r in records
                if reset - r["window"]["resets_at"] <= RESET_TOLERANCE]
     fresh = [r for r in records if 0 <= now - r["source_at"] <= max_age
-             and r["window"]["resets_at"] > now]
+             and r["window"]["resets_at"] > now
+             and (orca_ready or r.get("source") != "orca")]
     high = [r for r in records if r["window"]["used_percentage"] >= threshold]
     if high:
         chosen = max(high, key=lambda r: r["window"]["used_percentage"])
@@ -672,7 +712,8 @@ def main():
             now = time.time()
             orca = (fetch_orca(args.state_dir, now) if default_state_dir
                     else "skipped_state_dir")
-            result = check(args.state_dir, now, args.threshold, retry_minutes, args.max_age)
+            result = check(args.state_dir, now, args.threshold, retry_minutes, args.max_age,
+                           orca_ready=orca in ("fetched", "reused"))
             result["orca"] = orca
         print(json.dumps(result, separators=(",", ":")))
         return {"READY": 0, "PAUSED_QUOTA": 10, "UNKNOWN": 20}[result["state"]]
