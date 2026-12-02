@@ -23,7 +23,11 @@ of `worker_quota_guard.py` for the full decision order.
   it gates its own work with `quota_guard.py check`. Only the Coordinator
   schedules wake-ups; the hook schedules nothing.
 - The hook is stateless: Codex may run it twice for one tool call.
-- One `check` takes about 0.2 seconds; Orca is queried only when PAUSED_QUOTA.
+- One `check` takes about 0.2 seconds, plus about 0.5 seconds when it reads
+  the account-wide usage from `orca account list` (at most once per 30
+  seconds). That usage includes every worker's, so PAUSED_QUOTA reaches the
+  workers without the Coordinator's own statusLine. The worker list is queried
+  only when PAUSED_QUOTA.
 
 ## Settings
 

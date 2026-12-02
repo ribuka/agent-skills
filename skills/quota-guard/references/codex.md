@@ -32,7 +32,9 @@ include `checkpoint_dir`, `wake_at`, `wake_local`, and `cron`. UNKNOWN also
 includes `local_retry_seconds`: wait that short interval and check once locally
 without another model response, then schedule the one retry if still UNKNOWN.
 Quota pauses wake after reset plus the safety margin, rounded to a minute;
-UNKNOWN schedules a 15-minute retry. No stale high-usage latch is used for the
+UNKNOWN schedules one retry `UNKNOWN_RETRY_MINUTES` (`config.conf`) ahead; an
+UNKNOWN caused by an unusable config file has no `wake_at` / `wake_local` /
+`cron`, so create no automation and report manual resumption. No stale high-usage latch is used for the
 live provider. `--max-age` applies only to Claude. Codex checkpoints default to
 `~/.codex/quota-guard/checkpoints`; `--state-dir` changes the parent directory.
 

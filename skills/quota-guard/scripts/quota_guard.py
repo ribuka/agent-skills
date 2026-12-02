@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 import hashlib
 import json
 import math
@@ -38,7 +39,13 @@ OPERATION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 # (git-ignored, optional) overrides it, and `--threshold` overrides both.
 CONFIG_FILE = Path(__file__).resolve().parents[1] / "config.conf"
 LOCAL_CONFIG_NAME = "config.local.conf"
-CONFIG_KEYS = ("THRESHOLD",)
+CONFIG_KEYS = ("THRESHOLD", "UNKNOWN_RETRY_MINUTES")
+# Orca's account-wide five-hour usage (`orca account list --json`) is recorded
+# as one more snapshot; reuse it for this long before running Orca again.
+ORCA_RECORD = "orca.json"
+ORCA_LOCK = "orca.lock"
+ORCA_REUSE_SECONDS = 30
+ORCA_TIMEOUT_SECONDS = 10
 
 
 def valid_threshold(value: float) -> bool:
@@ -70,16 +77,20 @@ def read_config_file(path: Path) -> dict[str, tuple[str, int]]:
     return values
 
 
-def load_threshold() -> float:
-    """Read THRESHOLD from config.conf, then config.local.conf; raise ValueError."""
+def load_config() -> tuple[float, int]:
+    """Read (THRESHOLD, UNKNOWN_RETRY_MINUTES) from config.conf, then config.local.conf.
+
+    Raise ValueError naming the file (and line) when either is missing or invalid.
+    """
     values = {key: (value, CONFIG_FILE, line)
               for key, (value, line) in read_config_file(CONFIG_FILE).items()}
     local = CONFIG_FILE.with_name(LOCAL_CONFIG_NAME)
     if local.exists() or local.is_symlink():
         values.update({key: (value, local, line)
                        for key, (value, line) in read_config_file(local).items()})
-    if "THRESHOLD" not in values:
-        raise ValueError(f"{CONFIG_FILE}: missing key: THRESHOLD")
+    for key in CONFIG_KEYS:
+        if key not in values:
+            raise ValueError(f"{CONFIG_FILE}: missing key: {key}")
     value, path, line = values["THRESHOLD"]
     try:
         threshold = float(value)
@@ -87,7 +98,10 @@ def load_threshold() -> float:
         threshold = math.nan
     if not valid_threshold(threshold):
         raise ValueError(f"{path}: line {line}: THRESHOLD must be a number in (0,100]")
-    return threshold
+    value, path, line = values["UNKNOWN_RETRY_MINUTES"]
+    if not re.fullmatch(r"[0-9]+", value) or int(value) < 1:
+        raise ValueError(f"{path}: line {line}: UNKNOWN_RETRY_MINUTES must be a positive integer")
+    return threshold, int(value)
 
 
 def retry_sharing(operation: Callable[[], T]) -> T:
@@ -184,15 +198,126 @@ def wakeup(epoch: float):
             "cron": f"{local.minute} {local.hour} {local.day} {local.month} *"}
 
 
-def unknown_result(root: Path, now: float, reason: str) -> dict:
+def unknown_result(root: Path, now: float, reason: str, retry_minutes: int) -> dict:
     """Build the shared UNKNOWN response with its local retry and wake-up fields."""
     return {"state": "UNKNOWN", "reason": reason,
             "checkpoint_dir": str(root / "checkpoints"),
-            "local_retry_seconds": LOCAL_RETRY_SECONDS, **wakeup(now + 900)}
+            "local_retry_seconds": LOCAL_RETRY_SECONDS, **wakeup(now + retry_minutes * 60)}
 
 
-def check(root: Path, now: float, threshold: float, max_age: float = 180.0) -> dict:
-    """Use fresh evidence for READY; latch high usage until its reset."""
+def orca_window(stdout: str) -> tuple[dict, float] | None:
+    """Return (five-hour window, Orca's fetch time) from `orca account list --json`.
+
+    `rateLimits` is not a documented part of Orca's output, so anything other
+    than the exact current shape returns None.
+    """
+    try:
+        data = json.loads(stdout)
+    except ValueError:
+        return None
+    result = data.get("result") if isinstance(data, dict) and data.get("ok") is True else None
+    limits = result.get("rateLimits") if isinstance(result, dict) else None
+    claude = limits.get("claude") if isinstance(limits, dict) else None
+    if not isinstance(claude, dict) or claude.get("status") != "ok":
+        return None
+    session = claude.get("session")
+    if not isinstance(session, dict) or session.get("windowMinutes") != 300:
+        return None
+    reset, updated = session.get("resetsAt"), claude.get("updatedAt")
+    window = {"used_percentage": session.get("usedPercent"),
+              "resets_at": reset / 1000 if number(reset) else None}
+    if not valid_window(window) or not number(updated) or updated <= 0:
+        return None
+    return window, updated / 1000
+
+
+@contextmanager
+def file_lock(path: Path) -> Iterator[None]:
+    """Hold an exclusive inter-process lock on `path` (created if missing).
+
+    On Windows the lock is retried for about 10 seconds and then raises OSError.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as stream:
+        if sys.platform == "win32":
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
+def read_orca_record(path: Path) -> dict:
+    """Return the saved Orca record, or {} when it is missing or unreadable."""
+    try:
+        old = read_json(path)
+    except (OSError, ValueError):
+        return {}
+    return old if isinstance(old, dict) else {}
+
+
+def fetch_orca(root: Path, now: float) -> str:
+    """Record Orca's account-wide five-hour usage as `sessions/orca.json`.
+
+    Return how it went: fetched, reused (fetched under ORCA_REUSE_SECONDS ago),
+    not_found, failed (could not run, timed out, or exited non-zero), or invalid.
+    """
+    path = root / "sessions" / ORCA_RECORD
+    observed = read_orca_record(path).get("observed_at")
+    if number(observed) and 0 <= now - observed < ORCA_REUSE_SECONDS:
+        return "reused"
+    orca = shutil.which("orca")
+    if orca is None:
+        return "not_found"
+    try:
+        completed = subprocess.run(
+            [orca, "account", "list", "--json"], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=ORCA_TIMEOUT_SECONDS,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    except (OSError, subprocess.SubprocessError):
+        return "failed"
+    if completed.returncode != 0:
+        return "failed"
+    parsed = orca_window(completed.stdout)
+    if parsed is None:
+        return "invalid"
+    window, source_at = parsed
+    try:
+        # Other checks may have saved a newer or higher value while Orca ran:
+        # re-read and merge under the lock so that no update is lost.
+        with file_lock(root / ORCA_LOCK):
+            old = read_orca_record(path)
+            previous = old.get("window") or {}
+            if valid_window(previous) and number(old.get("source_at")):
+                if previous["resets_at"] > window["resets_at"] + RESET_TOLERANCE:
+                    return "fetched"  # Do not regress to an older reset window.
+                if abs(previous["resets_at"] - window["resets_at"]) <= RESET_TOLERANCE:
+                    window = {key: max(window[key], previous[key]) for key in window}
+                    source_at = max(source_at, old["source_at"])
+            atomic_json(path, {"schema": 1, "source": "orca", "observed_at": now,
+                               "source_at": source_at, "window": window})
+    except OSError:
+        return "failed"
+    return "fetched"
+
+
+def check(root: Path, now: float, threshold: float, retry_minutes: int,
+          max_age: float = 180.0, orca_ready: bool = True) -> dict:
+    """Use fresh evidence for READY; latch high usage until its reset.
+
+    With `orca_ready` False (Orca could not be read now), the saved Orca record
+    still latches high usage but never makes the result READY.
+    """
     records = []
     for path in (root / "sessions").glob("*.json"):
         try:
@@ -210,7 +335,8 @@ def check(root: Path, now: float, threshold: float, max_age: float = 180.0) -> d
     records = [r for r in records
                if reset - r["window"]["resets_at"] <= RESET_TOLERANCE]
     fresh = [r for r in records if 0 <= now - r["source_at"] <= max_age
-             and r["window"]["resets_at"] > now]
+             and r["window"]["resets_at"] > now
+             and (orca_ready or r.get("source") != "orca")]
     high = [r for r in records if r["window"]["used_percentage"] >= threshold]
     if high:
         chosen = max(high, key=lambda r: r["window"]["used_percentage"])
@@ -220,10 +346,12 @@ def check(root: Path, now: float, threshold: float, max_age: float = 180.0) -> d
         result.update(wakeup(reset + RESET_TOLERANCE))
     elif fresh:
         chosen = max(fresh, key=lambda r: r["window"]["used_percentage"])
-        result = {"state": "READY", "reason": "recent_local_evidence",
+        reason = ("recent_orca_evidence" if chosen.get("source") == "orca"
+                  else "recent_local_evidence")
+        result = {"state": "READY", "reason": reason,
                   "checkpoint_dir": str(root / "checkpoints"), **chosen["window"]}
     else:
-        result = unknown_result(root, now, "missing_or_stale_telemetry")
+        result = unknown_result(root, now, "missing_or_stale_telemetry", retry_minutes)
     result.update(threshold=threshold, upstream_freshness="not_guaranteed")
     return result
 
@@ -310,15 +438,17 @@ def read_codex_limits(timeout: float = 20.0) -> dict:
                 process.stdout.close()
 
 
-def config_unknown(root: Path, now: float, reason: str, provider: str) -> dict:
-    """UNKNOWN for an unusable config file, with the usual pause/resume fields."""
-    result = unknown_result(root, now, reason)
+def config_unknown(root: Path, reason: str, provider: str) -> dict:
+    """UNKNOWN for an unusable config file: no wake-up, a person must fix the file."""
+    result = {"state": "UNKNOWN", "reason": reason,
+              "checkpoint_dir": str(root / "checkpoints"),
+              "local_retry_seconds": LOCAL_RETRY_SECONDS}
     if provider == "codex":
         result["provider"] = "codex"
     return result
 
 
-def check_codex(root: Path, now: float, threshold: float) -> dict:
+def check_codex(root: Path, now: float, threshold: float, retry_minutes: int) -> dict:
     """Fail closed on unavailable limits; also block exhausted weekly usage."""
     try:
         snapshot = read_codex_limits()["rateLimits"]
@@ -352,12 +482,12 @@ def check_codex(root: Path, now: float, threshold: float) -> dict:
                       "blocking_window": name, **chosen}
             result.update(schedule)
         elif snapshot.get("rateLimitReachedType") is not None:
-            result = unknown_result(root, now, "server_limit_reached")
+            result = unknown_result(root, now, "server_limit_reached", retry_minutes)
         else:
             result = {"state": "READY", "reason": "live_account_rate_limits",
                       "checkpoint_dir": str(root / "checkpoints"), **windows[0][2]}
     except (OSError, ValueError, TypeError, KeyError, OverflowError, subprocess.SubprocessError):
-        result = unknown_result(root, now, "codex_telemetry_unavailable")
+        result = unknown_result(root, now, "codex_telemetry_unavailable", retry_minutes)
     result.update(provider="codex", threshold=threshold)
     return result
 
@@ -533,6 +663,8 @@ def main():
     try:
         if args.action == "wake":
             return wake(args.terminal, args.text, args.orca)
+        # Orca reports the account Orca selected; another --state-dir is another account.
+        default_state_dir = args.state_dir is None
         if args.state_dir is None:
             args.state_dir = (Path.home() / ".codex" / "quota-guard"
                               if getattr(args, "provider", None) == "codex" else default)
@@ -544,15 +676,16 @@ def main():
             result = configure(args.state_dir, args.settings)
             print(json.dumps(result))
             return 0
+        try:
+            threshold, retry_minutes = load_config()
+        except ValueError as error:
+            if args.action == "statusline":
+                raise
+            result = config_unknown(args.state_dir, str(error), args.provider)
+            print(json.dumps(result, separators=(",", ":")))
+            return 20
         if args.threshold is None:
-            try:
-                args.threshold = load_threshold()
-            except ValueError as error:
-                if args.action == "statusline":
-                    raise
-                result = config_unknown(args.state_dir, time.time(), str(error), args.provider)
-                print(json.dumps(result, separators=(",", ":")))
-                return 20
+            args.threshold = threshold
         if not (valid_threshold(args.threshold) and args.max_age > 0
                 and math.isfinite(args.max_age)):
             raise ValueError("threshold must be (0,100]; max-age must be positive")
@@ -565,7 +698,8 @@ def main():
                 previous = "[previous statusLine unavailable]"
             try:
                 record(args.state_dir, json.loads(raw), time.time())
-                result = check(args.state_dir, time.time(), args.threshold, args.max_age)
+                result = check(args.state_dir, time.time(), args.threshold, retry_minutes,
+                               args.max_age)
                 pct = result.get("used_percentage")
                 text = f"5h {pct:g}% {result['state']}" if pct is not None else "5h UNKNOWN"
             except (OSError, ValueError, TypeError, AttributeError):
@@ -573,9 +707,14 @@ def main():
             print((previous + "\n" if previous else "") + text)
             return 0
         if args.provider == "codex":
-            result = check_codex(args.state_dir, time.time(), args.threshold)
+            result = check_codex(args.state_dir, time.time(), args.threshold, retry_minutes)
         else:
-            result = check(args.state_dir, time.time(), args.threshold, args.max_age)
+            now = time.time()
+            orca = (fetch_orca(args.state_dir, now) if default_state_dir
+                    else "skipped_state_dir")
+            result = check(args.state_dir, now, args.threshold, retry_minutes, args.max_age,
+                           orca_ready=orca in ("fetched", "reused"))
+            result["orca"] = orca
         print(json.dumps(result, separators=(",", ":")))
         return {"READY": 0, "PAUSED_QUOTA": 10, "UNKNOWN": 20}[result["state"]]
     except (OSError, ValueError, TypeError, AttributeError) as error:

@@ -36,7 +36,9 @@ The following initialization steps apply only to Claude Code.
    Use an interactive terminal Claude Code session that actually runs statusLine;
    do not assume Desktop Code tabs or `claude -p` produce it. A coordinator in
    such an environment needs fresh evidence from a terminal session on the same
-   account. If settings are not picked up, checkpoint and restart the affected
+   account. In Orca, `check` also reads Orca's account-wide usage (see
+   **Limits**), so Orca-launched workers and a waiting Coordinator are covered
+   without a statusLine. If settings are not picked up, checkpoint and restart the affected
    Claude session. After an ORCA session launch, verify the effective command
    still invokes this helper; if ORCA replaced it, configure that scope again
    and confirm real telemetry before dispatching work.
@@ -66,18 +68,23 @@ The following initialization steps apply only to Claude Code.
   such as PowerShell `-Command` (used by Codex) report any failing native
   command as `1`, so never rely on the specific non-zero code.
 
-- Threshold: `THRESHOLD` in this skill's `config.conf` (shipped as 95);
-  the user's git-ignored `config.local.conf` beside it overrides it, and
-  `--threshold` overrides both. Both files use `KEY=value` lines (blank lines
-  and `#` lines skipped, key and value trimmed). The script has no built-in
-  threshold: when `config.conf` is missing, either file has an unknown key, a
-  duplicate key, or an empty value, or `THRESHOLD` is missing or not a number
-  in (0, 100], `check` returns UNKNOWN with a reason naming the file (and the
-  line) and the
-  usual UNKNOWN fields (`checkpoint_dir`, `wake_at`, ...) but no `threshold`.
+- Settings: `THRESHOLD` (shipped as 95) and `UNKNOWN_RETRY_MINUTES` (the
+  UNKNOWN retry, shipped as 5) in this skill's `config.conf`; the user's
+  git-ignored `config.local.conf` beside it overrides either, and
+  `--threshold` overrides `THRESHOLD` only (the files are still read). Both
+  files use `KEY=value` lines (blank lines and `#` lines skipped, key and
+  value trimmed). The script has no built-in defaults: when `config.conf` is
+  missing, either file has an unknown key, a duplicate key, or an empty value,
+  `THRESHOLD` is missing or not a number in (0, 100], or
+  `UNKNOWN_RETRY_MINUTES` is missing or not a positive integer, `check`
+  returns UNKNOWN with a reason naming the file (and the line),
+  `checkpoint_dir`, and `local_retry_seconds`, but no `threshold` and no
+  `wake_at` / `wake_local` / `cron`: a person must fix the file, so do not
+  schedule a wake-up (see **Pause and resume**).
   Otherwise the result's `threshold` is the value applied; callers that need
   it read it there.
-  Claude local evidence age limit: 180 seconds.
+  Claude evidence age limit: 180 seconds (`--max-age`), for statusLine and
+  Orca evidence alike.
   Codex also blocks an exhausted secondary window (100%). A server limit signal
   without an identifiable blocking window is UNKNOWN; never continue on it.
 - Treat the threshold as a boundary check, not a guaranteed hard cap. Existing workers can
@@ -93,7 +100,10 @@ The following initialization steps apply only to Claude Code.
    operations). Retain permissions and record the helper/state paths and
    current session. Do not store secrets.
 2. Read the result's `wake_at`, `wake_local`, and `cron`. Threshold pauses use
-   reset + 2 minutes, rounded up; unknown telemetry uses one 15-minute retry.
+   reset + 2 minutes, rounded up; unknown telemetry uses one retry
+   `UNKNOWN_RETRY_MINUTES` later. A result without `cron` (an unusable config
+   file) gets no wake-up: keep the checkpoint, report the reason, and say that
+   manual resumption is required after the file is fixed; skip step 3.
 3. If `CronCreate` and `CronList` are available, check for this operation's
    existing wake-up. Create at most one one-shot (`recurring: false`) prompt,
    using the runtime's actual schema. Match the scheduler's local timezone.
@@ -135,7 +145,16 @@ The following initialization steps apply only to Claude Code.
 
 ## Limits
 
-- For Claude, collect the statusLine's supplied telemetry; do not call undocumented APIs.
+- For Claude, collect the statusLine's supplied telemetry; do not call undocumented APIs
+  or read credentials. When `check` runs without `--state-dir` and `orca` is
+  on `PATH`, it also reads the account-wide five-hour usage Orca reports in
+  `orca account list --json` (`rateLimits`, not a documented part of Orca's
+  output), at most once per 30 seconds. Output that does not match the expected
+  shape is ignored, so Orca can only add evidence, never make a result READY
+  on its own after a format change; when Orca cannot be read now, a saved
+  Orca value can still pause but never makes the result READY. The result's `orca` field says what
+  happened: `fetched`, `reused`, `skipped_state_dir`, `not_found`, `failed`,
+  or `invalid`.
   For Codex, use the documented experimental app-server `account/rateLimits/read`.
   A 60-second helper timer is not a guaranteed 60-second upstream fetch.
 - For Claude, reject missing, malformed, expired, or stale low-usage evidence. Repeated
