@@ -42,8 +42,14 @@ backup before reconfiguring.
 
 Use interactive terminal Claude Code sessions (including ORCA terminals) as
 telemetry producers. Do not assume Desktop Code tabs or non-interactive `claude -p`
-run statusLine. A coordinator without its own callback must use fresh evidence
-from a terminal session on the same account; without that evidence, keep UNKNOWN.
+run statusLine; neither do Orca-launched sessions (transcript `entrypoint`
+`orca` or `sdk-cli`). In Orca, `check` without `--state-dir` also reads the
+account-wide five-hour usage from `orca account list --json`
+(`result.rateLimits.claude.session`, with Orca's fetch time `updatedAt`), so
+workers' usage counts and a waiting Coordinator gets fresh evidence without
+a model request. Elsewhere, a coordinator without its own callback must use
+fresh evidence from a terminal session on the same account; without that
+evidence, keep UNKNOWN.
 Settings normally reload automatically. If no callback appears after a normal
 response, verify the effective settings and restart the affected session after
 checkpointing. ORCA may manage its own statusLine: after launching a session,
@@ -63,7 +69,16 @@ compatibility from a successful synthetic shell test.
   It includes `checkpoint_dir` (where callers save their checkpoint) and,
   when not READY, `wake_at` / `wake_local` / `cron` for the resumption wake-up.
   An UNKNOWN result also includes `local_retry_seconds`, the wait before one
-  local re-check.
+  local re-check; its `wake_at` is `UNKNOWN_RETRY_MINUTES` (`config.conf`)
+  ahead. An UNKNOWN caused by an unusable config file has no `wake_at` /
+  `wake_local` / `cron`: resume manually after fixing the file.
+  For Claude, the result also has `orca`: `fetched` (read now), `reused`
+  (read under 30 seconds ago), `skipped_state_dir` (`--state-dir` given; Orca
+  reports the account Orca selected), `not_found` (`orca` not on `PATH`),
+  `failed` (could not run, timed out after 10 seconds, or exited non-zero), or
+  `invalid` (the output did not have the expected shape). Except `fetched` and
+  `reused`, the decision uses statusLine evidence only. A READY whose chosen
+  evidence is Orca's has `reason` `recent_orca_evidence`.
 - `configure`: perform initial environment configuration, preserve settings,
   wrap the old statusLine, and enable the timer. Return `changed: false` on a no-op.
 - `wake --orca <absolute-executable> --terminal <handle> --text <text>`: send an Orca terminal prompt, print
@@ -83,7 +98,10 @@ compatibility from a successful synthetic shell test.
   flags; the check command's policy controls the caller's decisions.
 
 Snapshots live in `~/.claude/quota-guard/sessions/*.json`, one hashed filename per
-session. Writes use atomic replacement so separate sessions never overwrite each
+session, plus `orca.json` for Orca's value (`"source": "orca"`; `source_at` is
+Orca's `updatedAt`, `observed_at` when `check` read it). Orca's value follows
+the same window rules as a session's: never regress to an older reset window,
+keep the highest usage within one window. Writes use atomic replacement so separate sessions never overwrite each
 other's file. Simultaneous callbacks within one session rely on Claude Code's
 cancel/debounce behavior; a byte-range lock is not implemented. Store locally,
 not on NAS. Only quota and change-detection metadata are recorded, never raw
@@ -137,4 +155,4 @@ ORCA-hosted session. Immediately after setup or wake-up, an UNKNOWN result may
 race a pending statusLine callback. Wait the result's `local_retry_seconds` and
 check once more locally
 without requesting another model response; if it remains UNKNOWN, follow the
-15-minute one-shot retry protocol.
+one-shot retry protocol at the result's `cron` (`UNKNOWN_RETRY_MINUTES` ahead).

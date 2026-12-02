@@ -24,7 +24,7 @@ def assert_unknown(result: dict, root: Path,
         "state": "UNKNOWN", "reason": reason, "provider": "codex",
         "threshold": 95, "checkpoint_dir": str(root / "checkpoints"),
         "local_retry_seconds": guard.LOCAL_RETRY_SECONDS,
-        **guard.wakeup(NOW + 900)}
+        **guard.wakeup(NOW + 300)}
 
 
 def snapshot(used: float = 4, secondary: float | None = 7) -> dict:
@@ -39,7 +39,7 @@ def snapshot(used: float = 4, secondary: float | None = 7) -> dict:
                                         (95, "PAUSED_QUOTA"), (100, "PAUSED_QUOTA")])
 def test_five_hour_boundary(tmp_path, monkeypatch, used, state):
     monkeypatch.setattr(guard, "read_codex_limits", lambda: snapshot(used))
-    result = guard.check_codex(tmp_path, NOW, 95)
+    result = guard.check_codex(tmp_path, NOW, 95, 5)
     expected = {"state": state, "reason": "live_account_rate_limits",
                 "provider": "codex", "threshold": 95,
                 "checkpoint_dir": str(tmp_path / "checkpoints"),
@@ -54,7 +54,7 @@ def test_five_hour_boundary(tmp_path, monkeypatch, used, state):
                                              (100, "PAUSED_QUOTA")])
 def test_secondary_policy(tmp_path, monkeypatch, secondary, state):
     monkeypatch.setattr(guard, "read_codex_limits", lambda: snapshot(4, secondary))
-    result = guard.check_codex(tmp_path, NOW, 95)
+    result = guard.check_codex(tmp_path, NOW, 95, 5)
     assert result["state"] == state
     if secondary == 100:
         assert result["reason"] == "secondary_exhausted"
@@ -64,7 +64,7 @@ def test_secondary_policy(tmp_path, monkeypatch, secondary, state):
 
 def test_both_windows_block_until_later_reset(tmp_path, monkeypatch):
     monkeypatch.setattr(guard, "read_codex_limits", lambda: snapshot(96, 100))
-    assert guard.check_codex(tmp_path, NOW, 95)["wake_at"] >= NOW + 50120
+    assert guard.check_codex(tmp_path, NOW, 95, 5)["wake_at"] >= NOW + 50120
 
 
 @pytest.mark.parametrize("field,value", [("usedPercent", True), ("usedPercent", -1),
@@ -74,7 +74,7 @@ def test_invalid_primary_fails_closed(tmp_path, monkeypatch, field, value):
     data = snapshot()
     data["rateLimits"]["primary"][field] = value
     monkeypatch.setattr(guard, "read_codex_limits", lambda: data)
-    result = guard.check_codex(tmp_path, NOW, 95)
+    result = guard.check_codex(tmp_path, NOW, 95, 5)
     assert_unknown(result, tmp_path)
 
 
@@ -82,14 +82,14 @@ def test_invalid_primary_fails_closed(tmp_path, monkeypatch, field, value):
     {"rateLimits": {"limitId": "other"}}, {"rateLimits": {"limitId": "codex"}}])
 def test_missing_bucket_fails_closed(tmp_path, monkeypatch, data):
     monkeypatch.setattr(guard, "read_codex_limits", lambda: data)
-    assert_unknown(guard.check_codex(tmp_path, NOW, 95), tmp_path)
+    assert_unknown(guard.check_codex(tmp_path, NOW, 95, 5), tmp_path)
 
 
 def test_server_signal_without_window_is_unknown(tmp_path, monkeypatch):
     data = snapshot()
     data["rateLimits"]["rateLimitReachedType"] = "unexpected_limit"
     monkeypatch.setattr(guard, "read_codex_limits", lambda: data)
-    result = guard.check_codex(tmp_path, NOW, 95)
+    result = guard.check_codex(tmp_path, NOW, 95, 5)
     assert_unknown(result, tmp_path, "server_limit_reached")
 
 
@@ -97,7 +97,7 @@ def test_invalid_secondary_is_unknown(tmp_path, monkeypatch):
     data = snapshot()
     data["rateLimits"]["secondary"] = {"usedPercent": 1}
     monkeypatch.setattr(guard, "read_codex_limits", lambda: data)
-    assert_unknown(guard.check_codex(tmp_path, NOW, 95), tmp_path)
+    assert_unknown(guard.check_codex(tmp_path, NOW, 95, 5), tmp_path)
 
 
 @pytest.mark.parametrize("error", [FileNotFoundError(), TimeoutError(), ValueError(),
@@ -106,7 +106,7 @@ def test_acquisition_errors_are_unknown(tmp_path, monkeypatch, error):
     def fail() -> dict:
         raise error
     monkeypatch.setattr(guard, "read_codex_limits", fail)
-    assert_unknown(guard.check_codex(tmp_path, NOW, 95), tmp_path)
+    assert_unknown(guard.check_codex(tmp_path, NOW, 95, 5), tmp_path)
 
 
 @pytest.fixture
@@ -221,7 +221,7 @@ def test_explicit_claude_state_path_is_preserved_for_codex(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", [str(SCRIPT), "check", "--provider", "codex",
                                       "--state-dir", str(root)])
 
-    def check(state_dir: Path, now: float, threshold: float) -> dict:
+    def check(state_dir: Path, now: float, threshold: float, retry_minutes: int) -> dict:
         assert state_dir == root
         return {"state": "READY"}
 

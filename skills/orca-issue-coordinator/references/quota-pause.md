@@ -115,6 +115,10 @@ first turn ends.
    reservation, if any, and confirm it is gone; keep its `wake-at:` lines in
    the Run checkpoint ([Waiting](waiting.md)). The quota wake-up is then the
    Run's only reservation.
+   **Either agent, result without `cron`** (UNKNOWN from an unusable
+   `quota-guard` config file): create no wake-up or automation; keep the
+   checkpoint and tell the user the result's `reason` and that the Run needs
+   manual resumption after the file is fixed. Skip the rest of this step.
    **Codex:** follow the
    `quota-guard` skill's Codex Orca automation procedure: deduplicate the
    `quota-guard:<run-id>` name, use its `wake` precheck with the saved
