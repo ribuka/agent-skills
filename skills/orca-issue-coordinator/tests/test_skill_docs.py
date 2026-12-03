@@ -1431,3 +1431,28 @@ def test_waiting_section_warns_about_agent_sleep() -> None:
         assert text in section, text
     plan = skill.split("6. Before the first dispatch", 1)[1].split("## 2.", 1)[0]
     assert "sleep" not in plan.lower()
+
+
+CHAT_HANDOFF = SKILL_DIR / "references" / "chat-handoff.md"
+
+
+def test_skill_md_hands_chat_off_before_any_run_step() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert CHAT_HANDOFF.is_file()
+    handoff = skill.index("If it exits `2` and prints `preconditions: handoff`")
+    assert "[Chat handoff](references/chat-handoff.md)" in skill[handoff:]
+    assert "If it exits `1`, the sender is unknown" in skill
+    assert "the chat handoff after exit `2` is the only exception" in skill
+    assert handoff < skill.index("local_main.py freeze")
+
+
+def test_chat_handoff_reference_keeps_the_procedure() -> None:
+    reference = CHAT_HANDOFF.read_text(encoding="utf-8")
+    for detail in ("Do not run `local_main.py freeze`, `resolve_config.py`",
+                   "scripts/handoff_to_terminal.py --orca <orca-executable>",
+                   "always pass your exact model ID", "`$orca-issue-coordinator <args>`",
+                   "--model-source user", "`prompt: unconfirmed`",
+                   "Never send the prompt again", "the terminal Coordinator owns it"):
+        assert detail in reference
+    for code in ("- `0`:", "- `3`:", "- `1`:"):
+        assert code in reference
