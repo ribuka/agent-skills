@@ -31,10 +31,28 @@ def load_module():
     return module
 
 
-def status_json(reachable: bool = True, capabilities: list[str] | None = None) -> str:
+SESSION = "orca_session_id:1da39f47-f4b1-4b6c-809d-7ed96d4b939c"
+WORKTREE = "f8529268-b979-4bf9-9269-a3d795e7c253::C:/repos/agent-skills"
+
+
+def status_json(reachable: bool = True, capabilities: list[str] | None = None,
+                caller: dict | None = None) -> str:
     runtime = {"reachable": reachable,
                "capabilities": [AUTO_RELEASE] if capabilities is None else capabilities}
-    return json.dumps({"ok": True, "result": {"runtime": runtime}})
+    result: dict = {"runtime": runtime}
+    if caller is not None:
+        result["caller"] = caller
+    return json.dumps({"ok": True, "result": result})
+
+
+def place(**overrides: object) -> dict:
+    return {"orcaSessionId": SESSION.split(":", 1)[1], "kind": "chat", "agent": "claude",
+            "worktreeId": WORKTREE, "hostId": "local", **overrides}
+
+
+def agent_show_json(kind: str = "chat", places: list | None = None, ok: bool = True) -> str:
+    return json.dumps({"ok": ok, "result": {"orcaSessionId": SESSION, "kind": kind,
+                                            "places": [place()] if places is None else places}})
 
 
 @pytest.fixture
@@ -62,6 +80,8 @@ def cp(monkeypatch: pytest.MonkeyPatch):
 
     def fake_run_split(cmd: list[str]) -> tuple[int, str, str]:
         calls.append(cmd)
+        if cmd[1:3] == ["agent", "show"]:
+            return orca_responses["agent show"]
         return orca_responses[cmd[0]]
 
     executables = {"orca": ORCA}
@@ -208,6 +228,91 @@ def test_outside_orca_terminal_stops(cp, monkeypatch: pytest.MonkeyPatch,
 def test_blank_terminal_handle_stops(cp, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "  ")
     assert cp.main(args()) == 1
+
+
+@pytest.fixture
+def chat(cp, monkeypatch: pytest.MonkeyPatch):
+    """A local Orca chat caller outside any Orca terminal; every other check passes."""
+    monkeypatch.delenv("ORCA_TERMINAL_HANDLE")
+    cp.orca_responses[ORCA] = (0, status_json(caller={"orcaSessionId": SESSION, "live": True}),
+                               "")
+    cp.orca_responses["agent show"] = (0, agent_show_json(), "")
+    return cp
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_local_chat_asks_for_terminal_handoff(chat, capsys: pytest.CaptureFixture[str],
+                                              agent: str) -> None:
+    chat.orca_responses["agent show"] = (0, agent_show_json(places=[place(agent=agent)]),
+                                         CRASHPAD_WARNING)
+    assert chat.main(args()) == 2
+    assert capsys.readouterr().out.splitlines() == [
+        "preconditions: handoff",
+        f"orca-executable: {ORCA}",
+        f"chat-session: {SESSION}",
+        f"chat-agent: {agent}",
+        f"chat-worktree: {WORKTREE}",
+    ]
+    assert [ORCA, "agent", "show", SESSION, "--json"] in chat.calls
+
+
+def test_chat_with_another_failure_stops_without_handoff(
+        chat, capsys: pytest.CaptureFixture[str]) -> None:
+    chat.responses["gh"] = (1, "not logged in")
+    assert chat.main(args()) == 1
+    out = capsys.readouterr().out
+    assert out.count("STOP:") == 2
+    assert "handoff" not in out
+    assert not any(cmd[1:3] == ["agent", "show"] for cmd in chat.calls)
+
+
+def test_chat_with_failed_runtime_check_stops_without_handoff(chat) -> None:
+    chat.orca_responses[ORCA] = (0, status_json(
+        capabilities=[], caller={"orcaSessionId": SESSION}), "")
+    assert chat.main(args()) == 1
+    assert not any(cmd[1:3] == ["agent", "show"] for cmd in chat.calls)
+
+
+@pytest.mark.parametrize(("status_caller", "show", "reason"), [
+    (None, None, "names no caller.orcaSessionId"),
+    ({"orcaSessionId": "  "}, None, "names no caller.orcaSessionId"),
+    ({"orcaSessionId": SESSION}, (1, "", "unknown session"), "failed (exit 1): unknown session"),
+    ({"orcaSessionId": SESSION}, (0, "not json", ""), "returned unexpected output"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(ok=False), ""), "did not return ok"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(kind="terminal"), ""),
+     "is a `terminal`, not a chat"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[]), ""), "open in 0 places"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(), place()]), ""),
+     "open in 2 places"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(hostId="ssh-box")]), ""),
+     "runs on host `ssh-box`, not `local`"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(agent="gemini")]), ""),
+     "runs agent `gemini`"),
+    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(worktreeId="")]), ""),
+     "has no worktreeId"),
+])
+def test_unconfirmed_chat_stops_with_reason(chat, capsys: pytest.CaptureFixture[str],
+                                            status_caller: dict | None,
+                                            show: tuple[int, str, str] | None,
+                                            reason: str) -> None:
+    chat.orca_responses[ORCA] = (0, status_json(caller=status_caller), "")
+    if show is not None:
+        chat.orca_responses["agent show"] = show
+    assert chat.main(args()) == 1
+    out = capsys.readouterr().out
+    assert "STOP: not running inside an Orca terminal" in out
+    assert "not handed off to a terminal:" in out
+    assert reason in out
+    assert "preconditions: handoff" not in out
+    if show is None:
+        assert not any(cmd[1:3] == ["agent", "show"] for cmd in chat.calls)
+
+
+def test_terminal_caller_never_runs_agent_show(cp, capsys: pytest.CaptureFixture[str]) -> None:
+    cp.orca_responses[ORCA] = (0, status_json(caller={"orcaSessionId": SESSION}), "")
+    assert cp.main(args()) == 0
+    assert "coordinator-terminal: term_test" in capsys.readouterr().out
+    assert not any(cmd[1:3] == ["agent", "show"] for cmd in cp.calls)
 
 
 CRASHPAD_WARNING = ("[1107/130026.817:ERROR:third_party/crashpad/crashpad/util/win/"

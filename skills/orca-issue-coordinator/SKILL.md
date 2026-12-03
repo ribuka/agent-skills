@@ -44,11 +44,17 @@ When `<agent>` is `codex`, the user must have added
 `-c check_for_update_on_startup=false` to Codex's default arguments in Orca's
 settings, so a worker's Codex never shows its update prompt. The script does
 not verify this; do not read Orca's internal files to check it.
-If it exits non-zero, the sender is unknown, or `run-create` later fails with
+If it exits `2` and prints `preconditions: handoff`, this conversation is a
+local Orca chat and only the terminal check failed: hand the invocation off to
+an Orca terminal by following
+[Chat handoff](references/chat-handoff.md), and run nothing else of this skill
+(no freeze, settings, guides, or `run-create`) in the chat.
+If it exits `1`, the sender is unknown, or `run-create` later fails with
 `no_active_sender_terminal`, **stop immediately** and report the `STOP:` lines
 to the user. Never work around a failed precondition: do not try another Orca
 executable, do not create a substitute Coordinator terminal
-(`terminal create`), do not pass another terminal's handle to `--from`, and do
+(`terminal create`; the chat handoff after exit `2` is the only exception),
+do not pass another terminal's handle to `--from`, and do
 not unset, replace, or switch `gh` credentials (e.g. clearing `GH_TOKEN`). If
 a sandbox denies access (e.g. `runtime_access_denied`), rerun the same command
 outside the sandbox; that is not a failed precondition.
