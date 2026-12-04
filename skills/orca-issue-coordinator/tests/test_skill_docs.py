@@ -1195,6 +1195,14 @@ def test_brief_notes_after_adding_issues_reach_created_and_dispatched_tasks() ->
     assert ("Each `undelivered-brief-note:` the PR does not cover (**Rules**): the change, "
             "step 7's instructions to the worker, and that the worker treats it as "
             "`newly written`") in step13
+    step12 = _flat_step(skill, "12. Select the next PR", "13. When a merge-preparation")
+    assert ("**Uncovered brief note:** while the Task has an `undelivered-brief-note:` not "
+            "recorded as `covered` (**Rules**), do not take this shortcut") in step12
+    step14 = _flat_step(skill, "14. Independently verify:", "15. ")
+    for phrase in ("For each `undelivered-brief-note:` not `covered` (**Rules**): the PR now makes "
+                   "the change, and a cross-review that saw it has no unresolved must findings",
+                   "Unless the user chose **Merge without the change**, do not merge without it"):
+        assert phrase in step14, phrase
     waiting = " ".join(WAITING.read_text(encoding="utf-8").split())
     assert "`brief-addendum: pending <file> | sent <message-id>`" in waiting
     assert "`undelivered-brief-note: <change> | covered`" in waiting

@@ -624,6 +624,11 @@ Use these checks in steps 12 and 14, against the current PR head:
       the reviewed commit and the head in its handoff. Once the limit is
       reached, follow **Limit reached with unreviewed fix commits**
       (**Rules**) instead.
+    - **Uncovered brief note:** while the Task has an
+      `undelivered-brief-note:` not recorded as `covered` (**Rules**), do
+      not take this shortcut: run step 13 with the change in its handoff,
+      or, when the PR has no cross-review left for it, ask the user as
+      **Rules** says.
 13. When a merge-preparation worker slot is free (within
     `MAX_MERGE_WORKERS`; implementation workers do not count) and after a READY
     quota `check`, start a **new** worker for
@@ -672,6 +677,10 @@ Use these checks in steps 12 and 14, against the current PR head:
       resolution: a cross-review ran after it with no unresolved must findings.
       If that review is missing, has unresolved must findings, or could not run
       because the limit was reached, block the PR and ask the user.
+    - For each `undelivered-brief-note:` not `covered` (**Rules**): the PR
+      now makes the change, and a cross-review that saw it has no
+      unresolved must findings; then record it as `covered`. Unless the
+      user chose **Merge without the change**, do not merge without it.
     - A rebase in merge preparation can change the head without a new
       review; accept that
       difference only when the merge-preparation worker reported a `none`
