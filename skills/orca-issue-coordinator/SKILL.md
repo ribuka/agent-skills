@@ -427,6 +427,10 @@ only after the user confirms.
    Issue whose brief gains a change from it, list each change as for a
    `brief-note`. For each **Dependency outside the Run**,
    name both Issues, the Tasks it holds, and the three choices (step 3).
+   When the user adds Issues during the Run (**Rules**), present the plan
+   for them the same way, and list, one line per change, each **brief
+   addendum** to send and each `undelivered-brief-note:` recorded, with
+   its Task.
    Then start dispatching without waiting for approval,
    unless step 3 requires asking for the order: an **Explicit order** that
    breaks a functional dependency, or several **Last** Issues whose order
@@ -636,6 +640,9 @@ Use these checks in steps 12 and 14, against the current PR head:
       `follow-up candidates:`, `unmet/unverified acceptance criteria:`, and
       `restated acceptance criteria:`
       from the Implementation handoff.
+    - Each `undelivered-brief-note:` the PR does not cover (**Rules**):
+      the change, step 7's instructions to the worker, and that the worker
+      treats it as `newly written`.
     - When the latest cross-review did not see the head (**Unreviewed
       head** in steps 12 and 14): the reviewed commit and the head, and the
       task to run cross-review on the unreviewed commits and address its
@@ -885,8 +892,9 @@ with the Task; no terminal handle is needed.
   unknown state in `list_workers.py`. Start the next phase with
   `start_worker.py` instead.
 - Use `send` only for a worker still working its Dispatch: answering its
-  question, asking it to stop, and asking it to resume after a quota stop
-  as the quota pause reference (**Quota control**) defines.
+  question, asking it to stop, asking it to resume after a quota stop
+  as the quota pause reference (**Quota control**) defines, and sending one
+  **brief addendum** right after it starts (**Rules**).
 
 ### Answering worker questions
 
@@ -1055,9 +1063,38 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   The user choosing **Add #m to the Run** (step 3) is such an instruction.
   Apply new relations from that check only to Tasks not yet dispatched, by
   holding their dispatch (a created Task keeps its `--deps`); ask the user
-  about a relation that would hold a Task already dispatched. Add a new
-  `brief-note` only to the briefs of Tasks not yet dispatched; never send
-  it to a Task already dispatched.
+  about a relation that would hold a Task already dispatched. Deliver each
+  new `brief-note` from that check (and each change another rule adds to a
+  brief, such as step 3's **Last** rules) by the Task's state:
+  - **No Task yet:** write it into the brief when you create the Task
+    (step 7).
+  - **Created but not dispatched** (a Dependent Task made with
+    `task-create`, whose brief cannot change): send it as a **brief
+    addendum**. Write the change, with step 7's instructions to the worker,
+    to a file in the Run's temporary directory, and record
+    `brief-addendum: pending <file>` on the Task's checkpoint line. Never
+    cancel and recreate the Task for it (step 4). When `start_worker.py
+    --task <task_id>` exits `0` (ready), send the file in the same turn,
+    once, to that Dispatch with the subject `Brief addendum for #<n>`
+    (**Messaging workers**); when it exits `3` (unobserved), send it in
+    the turn that confirms the worker started (its Orca notification, or
+    `list_workers.py` showing it live). Then record
+    `brief-addendum: sent <message-id>`. On resume, send a `pending`
+    addendum whose Task is already dispatched; never resend a `sent` one.
+  - **Already dispatched:** never send it to a worker that is working.
+    Record `undelivered-brief-note: <change>` with the check's report line,
+    unchanged, on the Task's checkpoint line. When you verify the Task's
+    Implementation handoff (step 10), check from the PR body and its diff
+    (`gh pr diff <pr> --name-only`, then the parts concerned) whether the
+    PR makes the change; if it does, record it as `covered`. If it does
+    not, add the change, with step 7's instructions to the worker, to the
+    merge-preparation handoff (step 13); that worker treats it as
+    `newly written` and repeats cross-review within `MAX_REVIEWS`, as the
+    re-review criteria say. When the PR has no cross-review left for it,
+    do not add the change: block the PR and ask the user (**Asking the
+    user**) for one of: **One extra review** to add the change (as in
+    **Limit reached with unreviewed fix commits**), **Merge without the
+    change** and list it under **起票候補** (step 17), or **Stop** the PR.
   Never treat silence as consent (e.g. "reply if you want to stop it").
 - Report Issue provenance only as verified facts: author account and
   creation time. Do not infer who requested or why someone created an Issue;

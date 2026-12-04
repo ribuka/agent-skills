@@ -85,7 +85,10 @@ everywhere. Update it before ending every turn and right after every
   `follow-up candidates:` from each handoff, unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
-  for each unfound-terminal release (`SKILL.md` step 11), and the IDs
+  for each unfound-terminal release (`SKILL.md` step 11),
+  `brief-addendum: pending <file> | sent <message-id>` and
+  `undelivered-brief-note: <change> | covered` for a change from a check
+  after the user added Issues (`SKILL.md` **Rules**), and the IDs
   of the messages already processed.
 - Pending CI: PR, head SHA, and absolute deadline.
 - Every pending time as its own line
