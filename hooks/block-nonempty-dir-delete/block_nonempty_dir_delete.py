@@ -115,7 +115,19 @@ RAW_PATTERNS = [
 STRING_LITERAL = re.compile(
     r'""".*?"""' r"|'''.*?'''" r'|"(\\.|[^"\\\n])*"' r"|'(\\.|[^'\\\n])*'", re.DOTALL
 )
-HOW_TO = "消すファイルを指定して rm で消し、空になったディレクトリを rmdir で消してください。"
+# Claude Code asks a person before an rm whose target is a glob after cd, a variable,
+# or the working directory, so the rewrite the agent is told to make must avoid them.
+DELETE_RULES = (
+    "Do not use wildcards such as `*` or variables in rm and rmdir targets,"
+    " and do not cd in the same command."
+    " If the shell's current directory is inside the directory to delete,"
+    " first run cd alone to move out of it."
+)
+HOW_TO = (
+    "List its contents with `find <directory>`,"
+    " pass the listed file paths to rm exactly as shown,"
+    " then remove the emptied directories deepest first with rmdir. " + DELETE_RULES
+)
 
 
 class DeniedError(Exception):
@@ -157,7 +169,7 @@ def scan_raw(text: str) -> None:
     code = STRING_LITERAL.sub('""', text)
     for pattern, label in RAW_PATTERNS:
         if re.search(pattern, code, re.IGNORECASE):
-            deny(f"中身ごと消す削除（{label}）は禁止です。{HOW_TO}")
+            deny(f"Deleting a directory tree ({label}) is not allowed. {HOW_TO}")
 
 
 def split_heredocs(text: str, heredocs: list[tuple[str, str, bool]]) -> str:
@@ -423,14 +435,14 @@ def check_target(target: str, cwd: str | None) -> None:
         target = os.path.expandvars(target)
     if "$" in target or "`" in target:
         deny(
-            f"消す対象を確かめられないので止めました（{target}）。対象をそのまま書いてください。"
+            f"Cannot check the delete target ({target}). Write the target literally."
         )
     for word in expand_braces(target):
         path = to_native(word)
         if not os.path.isabs(path):
             if cwd is None:
                 deny(
-                    f"作業ディレクトリが分からないので止めました（{target}）。絶対パスで書いてください。"
+                    f"The working directory is unknown ({target}). Use an absolute path."
                 )
             path = os.path.join(cwd, path)
         # Quotes are already removed, so also check the literal path (`rm -rf 'a[1]'`).
@@ -439,7 +451,7 @@ def check_target(target: str, cwd: str | None) -> None:
                 continue
             with os.scandir(match) as entries:
                 if next(entries, None) is not None:
-                    deny(f"中身のあるディレクトリは消せません（{word}）。{HOW_TO}")
+                    deny(f"Cannot delete a non-empty directory ({word}). {HOW_TO}")
 
 
 def is_recursive_rm(args: list[str]) -> bool:
@@ -568,14 +580,19 @@ def check_find(args: list[str]) -> None:
         or args.index("-empty") > args.index("-delete")
         or any(a in ("!", "-not", "-o", "-or", ",") for a in args)
     ):
-        deny(f"find -delete は中身ごと消せるので禁止です。{HOW_TO}")
+        deny(
+            f"find -delete can delete a directory tree, so it is not allowed. {HOW_TO}"
+        )
     for i, arg in enumerate(args[:-1]):
         if (
             arg in ("-exec", "-execdir", "-ok", "-okdir")
             and os.path.basename(args[i + 1]) == "rm"
             and is_recursive_rm(args[i + 2 :])
         ):
-            deny(f"find -exec rm -r は中身ごと消せるので禁止です。{HOW_TO}")
+            deny(
+                "find -exec rm -r can delete a directory tree, so it is not allowed. "
+                + HOW_TO
+            )
 
 
 def check_command(command: list[str], cwd: str | None, found: Found) -> str | None:
@@ -641,14 +658,19 @@ def check_command(command: list[str], cwd: str | None, found: Found) -> str | No
     elif name == "xargs":
         for i, arg in enumerate(args):
             if os.path.basename(arg) == "rm" and is_recursive_rm(args[i + 1 :]):
-                deny(f"xargs rm -r は消す対象を確かめられないので禁止です。{HOW_TO}")
+                deny(
+                    "xargs rm -r deletes targets that cannot be checked,"
+                    f" so it is not allowed. {HOW_TO}"
+                )
     elif (
         name == "git"
         and "clean" in args
         and not any(a == "--dry-run" or re.match(r"^-[a-z]*n", a) for a in args)
     ):
         deny(
-            "git clean は追跡していないファイルをまとめて消すので禁止です。消すファイルを指定して rm で消してください。"
+            "git clean deletes untracked files in bulk, so it is not allowed."
+            " List the targets with `git clean -n`"
+            f" and pass the listed file paths to rm exactly as shown. {DELETE_RULES}"
         )
 
     if name in SHELLS:
@@ -686,7 +708,10 @@ def check_shell(
         tokens = tokenize(marked)
     except ValueError:
         if re.search(r"\brm\s[^\n;|&]*(-[a-zA-Z]*[rR]|--recursive)", stripped):
-            deny(f"コマンドを解析できず、再帰的な rm を含むので止めました。{HOW_TO}")
+            deny(
+                "Stopped because the command could not be parsed"
+                f" and it contains a recursive rm. {HOW_TO}"
+            )
         scan_raw(stripped)
         check_command(re.findall(r"\$__HOOK_\w+", marked), cwd, found)
         return
@@ -732,9 +757,10 @@ def main() -> None:
         ):
             return
         reason = (
-            f"フックがコマンドを解析できなかったので止めました（{type(e).__name__}: {e}）。"
-            "コマンドを分けて実行し直してください。"
-            "それでも止まる場合は block-nonempty-dir-delete の不具合として報告してください。"
+            "Stopped because the hook could not parse the command"
+            f" ({type(e).__name__}: {e})."
+            " Split the command and run it again."
+            " If it is still blocked, report it as a bug in block-nonempty-dir-delete."
         )
     else:
         return
