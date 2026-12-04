@@ -293,14 +293,17 @@ only after the user confirms.
      repository (e.g. "no reference to the old name remains in docs and
      tests") that another Issue's change could break. Record it in the task
      DAG as a functional dependency on every other Task of the Run except
-     the Tasks that functionally depend on it, directly or through other
-     Tasks (step 5); dispatch it only after every other PR it depends on is
-     **merged**. If any of those Tasks stops, it waits too. A Task that
-     functionally depends on a **Last** Issue runs after it, so it could
-     break that Issue's whole-repository criterion: when that Task's Issue
-     is not **Last** itself, add to its brief the change that keeps the
-     criterion from breaking, written like a `brief-note` and with the same
-     instructions to the worker (step 7). **Several Last Issues** cannot
+     the **Tasks after it** (step 5); dispatch it only after every other PR
+     it depends on is **merged**. If any of those Tasks stops, it waits too.
+     The **Tasks after** a **Last** Issue are the **Last** Issues ordered
+     after it and every Task that functionally depends, directly or through
+     other Tasks, on it or on a **Last** Issue ordered after it; leaving
+     them out keeps the DAG free of cycles once the **Last** order is set.
+     A Task after a **Last** Issue could break that Issue's
+     whole-repository criterion: when that Task's Issue is not **Last**
+     itself, add to its brief the change that keeps the criterion from
+     breaking, written like a `brief-note` and with the same instructions
+     to the worker (step 7). **Several Last Issues** cannot
      all be last, and making each depend on the others would leave none
      startable: they run in an order, and each later **Last** Issue then
      also depends on the earlier ones. When functional dependencies,
@@ -391,13 +394,15 @@ only after the user confirms.
    earlier PR is waiting for the user's decision or held by the user's
    choice. Merge preparation (step 13) resolves the resulting conflicts.
    A **Last** Task (step 3) is a Dependent Task whose `--deps` lists every
-   other Task of the Run except the **Last** Tasks ordered after it and the
-   Tasks that functionally depend on it, directly or through other Tasks
-   (so the DAG has no cycle), and every other Task is a Dependent Task too.
-   For example, with **Last** #127 → #128 → #129 and #130 depending on
-   #129, #129's `--deps` lists every Task but #130, and #130's lists only
-   #129. Dispatch it only after the PRs of every Task in its `--deps` have
-   been **merged**.
+   other Task of the Run except its **Tasks after it** (step 3: the
+   **Last** Tasks ordered after it, and every Task that functionally
+   depends, directly or through other Tasks, on it or on a **Last** Task
+   ordered after it), so the DAG has no cycle, and every other Task is a
+   Dependent Task too. For example, with **Last** #127 → #128 → #129 and
+   #130 depending on #129, #127's `--deps` leaves out #128, #129, and
+   #130, #129's lists every Task but #130, and #130's lists only #129.
+   Dispatch it only after the PRs of every Task in its `--deps` have been
+   **merged**.
 6. Before the first dispatch, briefly present the execution plan to the
    user: the fixed Issue set by number, functional dependencies,
    orderings, and **Last** Issues (listed separately), dispatch order,
@@ -409,9 +414,10 @@ only after the user confirms.
    the overlap is unclear). For each **Last** Issue, state its
    whole-repository criterion. When the functional dependencies set the
    order among the **Last** Issues, state that order in one line. For each
-   **Last** Issue that Tasks functionally depend on, name the Tasks left
-   out of its `--deps` (step 5), and for each of them whose Issue is not
-   **Last**, list each change its brief adds as for a `brief-note`. For
+   **Last** Issue, name its **Tasks after it** left out of its `--deps`
+   (step 5) other than the later **Last** Tasks, and for each of them whose
+   Issue is not **Last**, list each change its brief adds as for a
+   `brief-note`. For
    Tasks that edit the same file
    but run in parallel, state that decision and its reason (e.g. which
    parts each edits). For each Issue with a `brief-note`, list each change
@@ -450,8 +456,8 @@ only after the user confirms.
    - For each `brief-note` the pre-dispatch check reported for the Issue,
      each change step 3 adds to its brief because an **Explicit order**
      places it after an Issue that stopped being **Last**, and each change
-     step 3 adds to its brief because the Issue, not **Last** itself,
-     functionally depends on a **Last** Issue, add the change and tell the
+     step 3 adds to its brief because the Issue, not **Last** itself, is
+     among the **Tasks after** a **Last** Issue, add the change and tell the
      worker:
      - Make it as a consequence of the Issue's scope. When several fixes
        fit, choose the one that fits the Issue's intent.
