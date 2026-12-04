@@ -263,6 +263,7 @@ def test_no_send_to_finished_dispatch() -> None:
     assert "Orca treats such a message as a follow-up" in messaging
     assert "bypasses `start_worker.py`, the quota check, and the worker limits" in messaging
     assert "Use `send` only for a worker still working its Dispatch" in messaging
+    assert ("and sending one **brief addendum** right after it starts (**Rules**)") in messaging
     assert "follow-ups" not in messaging
 
 
@@ -1154,9 +1155,57 @@ def test_rechecks_after_adding_issues_spare_dispatched_tasks() -> None:
                    "Apply new relations from that check only to Tasks not yet dispatched, by "
                    "holding their dispatch (a created Task keeps its `--deps`)",
                    "ask the user about a relation that would hold a Task already dispatched",
-                   "Add a new `brief-note` only to the briefs of Tasks not yet dispatched; never "
-                   "send it to a Task already dispatched"):
+                   "Deliver each new `brief-note` from that check",
+                   "by the Task's state"):
         assert phrase in rules, phrase
+
+
+def test_brief_notes_after_adding_issues_reach_created_and_dispatched_tasks() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    rules = " ".join(skill.split("\n## Rules", 1)[1].split("\n## ", 1)[0].split())
+    created = rules.split("**Created but not dispatched**", 1)[1].split("**Already dispatched:**", 1)[0]
+    for phrase in ("send it as a **brief addendum**",
+                   "with step 7's instructions to the worker",
+                   "record `brief-addendum: pending <file>` on the Task's checkpoint line",
+                   "Never cancel and recreate the Task for it",
+                   "exits `0` (ready), send the file in the same turn, once, to that Dispatch "
+                   "with the subject `Brief addendum for #<n>`",
+                   "when it exits `3` (unobserved), send it in the turn that confirms the worker "
+                   "started",
+                   "record `brief-addendum: sent <message-id>`",
+                   "On resume, send a `pending` addendum whose Task is already dispatched; never "
+                   "resend a `sent` one"):
+        assert phrase in created, phrase
+    dispatched = rules.split("**Already dispatched:**", 1)[1].split("Never treat silence", 1)[0]
+    for phrase in ("never send it to a worker that is working",
+                   "Record `undelivered-brief-note: <change>` with the check's report line, "
+                   "unchanged",
+                   "(step 10)", "`gh pr diff <pr> --name-only`", "record it as `covered`",
+                   "add the change, with step 7's instructions to the worker, to the "
+                   "merge-preparation handoff (step 13)",
+                   "treats it as `newly written` and repeats cross-review within `MAX_REVIEWS`",
+                   "When the PR has no cross-review left for it, do not add the change",
+                   "**One extra review**", "**Merge without the change**", "**起票候補**",
+                   "**Stop** the PR"):
+        assert phrase in dispatched, phrase
+    step6 = _flat_step(skill, "6. Before the first dispatch", "## 2.")
+    assert ("list, one line per change, each **brief addendum** to send and each "
+            "`undelivered-brief-note:` recorded, with its Task") in step6
+    step13 = _flat_step(skill, "13. When a merge-preparation worker slot is free", "14. ")
+    assert ("Each `undelivered-brief-note:` the PR does not cover (**Rules**): the change, "
+            "step 7's instructions to the worker, and that the worker treats it as "
+            "`newly written`") in step13
+    step12 = _flat_step(skill, "12. Select the next PR", "13. When a merge-preparation")
+    assert ("**Uncovered brief note:** while the Task has an `undelivered-brief-note:` not "
+            "recorded as `covered` (**Rules**), do not take this shortcut") in step12
+    step14 = _flat_step(skill, "14. Independently verify:", "15. ")
+    for phrase in ("For each `undelivered-brief-note:` not `covered` (**Rules**): the PR now makes "
+                   "the change, and a cross-review that saw it has no unresolved must findings",
+                   "Unless the user chose **Merge without the change**, do not merge without it"):
+        assert phrase in step14, phrase
+    waiting = " ".join(WAITING.read_text(encoding="utf-8").split())
+    assert "`brief-addendum: pending <file> | sent <message-id>`" in waiting
+    assert "`undelivered-brief-note: <change> | covered`" in waiting
 
 
 def test_pre_dispatch_check_reference_defines_report_and_read_only_rules() -> None:
