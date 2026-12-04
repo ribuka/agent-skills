@@ -1095,13 +1095,15 @@ def test_last_issues_wait_for_every_other_merge() -> None:
     step3 = _flat_step(skill, "3. Create one Orchestration Run", "4. Before creating any Task")
     last = step3.split("**Last:** the Issue", 1)[1]
     for phrase in ("acceptance criterion over the whole repository",
-                   "functional dependency on every other Task of the Run",
-                   "only after every other PR is **merged**"):
+                   "functional dependency on every other Task of the Run except the **Tasks "
+                   "after it** (step 5)",
+                   "only after every other PR it depends on is **merged**"):
         assert phrase in last, phrase
     step5 = _flat_step(skill, "5. Represent only functional dependencies", "6. Before")
     for phrase in ("A **Last** Task (step 3) is a Dependent Task whose `--deps` lists every "
-                   "other Task of the Run",
-                   "only after every other PR of the Run has been **merged**"):
+                   "other Task of the Run except its **Tasks after it**",
+                   "so the DAG has no cycle",
+                   "only after the PRs of every Task in its `--deps` have been **merged**"):
         assert phrase in step5, phrase
     step6 = _flat_step(skill, "6. Before the first dispatch", "## 2.")
     assert "orderings, and **Last** Issues (listed separately)" in step6
@@ -1132,8 +1134,9 @@ def test_dependency_outside_the_run_holds_only_the_affected_tasks() -> None:
     step6 = _flat_step(skill, "6. Before the first dispatch", "## 2.")
     assert ("A **Dependency outside the Run** holds only the Tasks step 3 names") in step6
     asking = " ".join(skill.split("## Asking the user", 1)[1].split("\n## ", 1)[0].split())
-    assert ("about the order of several **Last** Issues that no **Explicit order** sets "
-            "(step 3): it holds every dispatch until the user replies. "
+    assert ("about the order of several **Last** Issues that neither an **Explicit order** "
+            "nor the functional dependencies set (step 3): it holds every dispatch until the "
+            "user replies. "
             "A **Dependency outside the Run** (step 3) holds only the Tasks it names") in asking
     ref = " ".join(PRE_DISPATCH_CHECK.read_text(encoding="utf-8").split())
     dependency = _ref_definition(ref, "functional-dependency")
@@ -1199,20 +1202,65 @@ def test_several_last_issues_are_ordered_by_the_user_before_tasks_exist() -> Non
                    "each later **Last** Issue then also depends on the earlier ones",
                    "When an **Explicit order** (below) sets the order among them, follow it "
                    "without asking",
-                   "Otherwise, before creating any Task, ask the user",
+                   "When functional dependencies, directly or through other Tasks, set the "
+                   "order among them",
+                   "follow that order without asking",
+                   "when neither an **Explicit order** nor the functional dependencies set "
+                   "their order, before creating any Task, ask the user",
+                   "for the order of only the **Last** Issues still unordered, stating the "
+                   "order the functional dependencies already set",
                    "which to remove from the Run"):
         assert phrase in last, phrase
     step5 = _flat_step(skill, "5. Represent only functional dependencies", "6. Before")
-    assert "except the **Last** Tasks ordered after it" in step5
+    assert "the **Last** Tasks ordered after it" in step5
     asking = " ".join(skill.split("## Asking the user", 1)[1].split("\n## ", 1)[0].split())
-    assert "several **Last** Issues that no **Explicit order** sets (step 3)" in asking
+    assert ("several **Last** Issues that neither an **Explicit order** nor the functional "
+            "dependencies set (step 3)") in asking
+    explicit = step3.split("- **Several Last Issues:** when the order", 1)[1]
+    assert "ask it only when neither the order nor the functional dependencies set that order" in explicit
+    step6 = _flat_step(skill, "6. Before the first dispatch", "## 2.")
+    assert ("several **Last** Issues whose order neither an **Explicit order** nor the "
+            "functional dependencies set") in step6
+    assert "no **Explicit order** sets" not in " ".join(skill.split())
+
+
+def test_tasks_depending_on_a_last_issue_run_after_it_with_a_brief_change() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    step3 = _flat_step(skill, "3. Create one Orchestration Run", "4. Before creating any Task")
+    last = step3.split("**Last:** the Issue", 1)[1].split("**Several Last Issues**", 1)[0]
+    for phrase in ("The **Tasks after** a **Last** Issue are the **Last** Issues ordered after "
+                   "it and every Task that functionally depends, directly or through other "
+                   "Tasks, on it or on a **Last** Issue ordered after it",
+                   "keeps the DAG free of cycles once the **Last** order is set",
+                   "A Task after a **Last** Issue could break that Issue's whole-repository "
+                   "criterion",
+                   "when that Task's Issue is not **Last** itself, add to its brief the change "
+                   "that keeps the criterion from breaking",
+                   "written like a `brief-note` and with the same instructions to the worker "
+                   "(step 7)"):
+        assert phrase in last, phrase
+    step5 = _flat_step(skill, "5. Represent only functional dependencies", "6. Before")
+    assert ("#127's `--deps` leaves out #128, #129, and #130, #129's lists every Task but #130, "
+            "and #130's lists only #129") in step5
+    step6 = _flat_step(skill, "6. Before the first dispatch", "## 2.")
+    for phrase in ("When the functional dependencies set the order among the **Last** Issues, "
+                   "state that order in one line",
+                   "name its **Tasks after it** left out of its `--deps` (step 5) other than "
+                   "the later **Last** Tasks",
+                   "for each of them whose Issue is not **Last**, list each change its brief "
+                   "adds as for a `brief-note`"):
+        assert phrase in step6, phrase
+    step7 = _flat_step(skill, "7. Instruct each worker", "8. Fill available")
+    assert ("each change step 3 adds to its brief because the Issue, not **Last** itself, is "
+            "among the **Tasks after** a **Last** Issue") in step7
 
 
 def test_issue_set_and_dag_are_settled_before_tasks_are_created() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
     step4 = _flat_step(skill, "4. Before creating any Task", "5. Represent")
     for phrase in ("settle the question about several **Last** Issues when step 3 still asks "
-                   "it (no **Explicit order** sets their order)",
+                   "it (neither an **Explicit order** nor the functional dependencies set "
+                   "their order)",
                    "create Tasks only from the Issue set and relations left after the user's "
                    "reply"):
         assert phrase in step4, phrase
@@ -1255,14 +1303,16 @@ def test_brief_notes_go_into_the_brief_without_stopping_the_run() -> None:
     exception = step6.split("Then start dispatching without waiting for approval,", 1)[1]
     exception = exception.split("Dispatch independent tasks", 1)[0]
     assert ("unless step 3 requires asking for the order: an **Explicit order** that breaks a "
-            "functional dependency, or several **Last** Issues whose order no **Explicit "
-            "order** sets.") in exception
+            "functional dependency, or several **Last** Issues whose order neither an "
+            "**Explicit order** nor the functional dependencies set.") in exception
     assert "brief-note" not in exception
     step7 = _flat_step(skill, "7. Instruct each worker", "8. Fill available")
     note = step7.split("For each `brief-note` the pre-dispatch check reported for the Issue, "
-                       "and each change step 3 adds to its brief because an **Explicit order** "
-                       "places it after an Issue that stopped being **Last**, add the change and "
-                       "tell the worker:", 1)[1]
+                       "each change step 3 adds to its brief because an **Explicit order** "
+                       "places it after an Issue that stopped being **Last**, and each change "
+                       "step 3 adds to its brief because the Issue, not **Last** itself, is "
+                       "among the **Tasks after** a **Last** Issue, add the change and tell the "
+                       "worker:", 1)[1]
     note = note.split("Do not restate general token-saving rules", 1)[0]
     for phrase in ("Make it as a consequence of the Issue's scope",
                    "When several fixes fit, choose the one that fits the Issue's intent",
@@ -1320,7 +1370,8 @@ def test_explicit_order_that_sets_the_last_order_skips_the_question() -> None:
                    "reported them; the named Issue is the final **Last** Issue",
                    "when the order sets the order among the **Last** Issues (an order over all "
                    "of them, or one Issue named last), do not ask the **Several Last Issues** "
-                   "question; ask it only when the order leaves that order open"):
+                   "question; ask it only when neither the order nor the functional dependencies "
+                   "set that order"):
         assert phrase in explicit, phrase
 
 
