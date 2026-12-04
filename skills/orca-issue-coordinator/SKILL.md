@@ -292,15 +292,26 @@ only after the user confirms.
    - **Last:** the Issue has an acceptance criterion over the whole
      repository (e.g. "no reference to the old name remains in docs and
      tests") that another Issue's change could break. Record it in the task
-     DAG as a functional dependency on every other Task of the Run (step 5);
-     dispatch it only after every other PR is **merged**. If any other Task
-     stops, it waits too. **Several Last Issues** cannot all be last, and
-     making each depend on the others would leave none startable: they run
-     in an order, and each later **Last** Issue then also depends on the
-     earlier ones. When an **Explicit order** (below) sets the order among
-     them, follow it without asking. Otherwise, before creating any Task,
-     ask the user (**Asking the user**) for the order in which they run, or
-     which to remove from the Run.
+     DAG as a functional dependency on every other Task of the Run except
+     the Tasks that functionally depend on it, directly or through other
+     Tasks (step 5); dispatch it only after every other PR it depends on is
+     **merged**. If any of those Tasks stops, it waits too. A Task that
+     functionally depends on a **Last** Issue runs after it, so it could
+     break that Issue's whole-repository criterion: when that Task's Issue
+     is not **Last** itself, add to its brief the change that keeps the
+     criterion from breaking, written like a `brief-note` and with the same
+     instructions to the worker (step 7). **Several Last Issues** cannot
+     all be last, and making each depend on the others would leave none
+     startable: they run in an order, and each later **Last** Issue then
+     also depends on the earlier ones. When functional dependencies,
+     directly or through other Tasks, set the order among them (e.g. Last
+     #127 → #128 → #129), follow that order without asking. When an
+     **Explicit order** (below) sets the order among them, follow it
+     without asking. Otherwise, when neither an **Explicit order** nor the
+     functional dependencies set their order, before creating any Task,
+     ask the user (**Asking the user**) for the order of only the **Last**
+     Issues still unordered, stating the order the functional dependencies
+     already set, or which to remove from the Run.
 
    Then decide the execution order:
    - **Listed Issues** (e.g. "#1,2,3,4 serially"): the list sets which Issues
@@ -334,11 +345,12 @@ only after the user confirms.
        named Issue is the final **Last** Issue.
      - **Several Last Issues:** when the order sets the order among the
        **Last** Issues (an order over all of them, or one Issue named last),
-       do not ask the **Several Last Issues** question; ask it only when the
-       order leaves that order open.
+       do not ask the **Several Last Issues** question; ask it only when
+       neither the order nor the functional dependencies set that order.
 4. Before creating any Task, settle the question about several **Last**
-   Issues when step 3 still asks it (no **Explicit order** sets their
-   order): ask it together with the plan (step 6), and create Tasks
+   Issues when step 3 still asks it (neither an **Explicit order** nor the
+   functional dependencies set their order): ask it together with the
+   plan (step 6), and create Tasks
    only from the Issue set and relations left after the user's reply. Do
    not create the Tasks held by a **Dependency outside the Run** (step 3)
    until the user replies; create the others.
@@ -379,9 +391,13 @@ only after the user confirms.
    earlier PR is waiting for the user's decision or held by the user's
    choice. Merge preparation (step 13) resolves the resulting conflicts.
    A **Last** Task (step 3) is a Dependent Task whose `--deps` lists every
-   other Task of the Run except the **Last** Tasks ordered after it, so every
-   other Task is a Dependent Task too. Dispatch it only after every other PR
-   of the Run has been **merged**, except those of later **Last** Tasks.
+   other Task of the Run except the **Last** Tasks ordered after it and the
+   Tasks that functionally depend on it, directly or through other Tasks
+   (so the DAG has no cycle), and every other Task is a Dependent Task too.
+   For example, with **Last** #127 → #128 → #129 and #130 depending on
+   #129, #129's `--deps` lists every Task but #130, and #130's lists only
+   #129. Dispatch it only after the PRs of every Task in its `--deps` have
+   been **merged**.
 6. Before the first dispatch, briefly present the execution plan to the
    user: the fixed Issue set by number, functional dependencies,
    orderings, and **Last** Issues (listed separately), dispatch order,
@@ -391,7 +407,12 @@ only after the user confirms.
    `MAX_MERGE_WORKERS`, and whether the serial mode is on from step 0.
    For each ordering, state the reason (which part both Tasks edit, or that
    the overlap is unclear). For each **Last** Issue, state its
-   whole-repository criterion. For Tasks that edit the same file
+   whole-repository criterion. When the functional dependencies set the
+   order among the **Last** Issues, state that order in one line. For each
+   **Last** Issue that Tasks functionally depend on, name the Tasks left
+   out of its `--deps` (step 5), and for each of them whose Issue is not
+   **Last**, list each change its brief adds as for a `brief-note`. For
+   Tasks that edit the same file
    but run in parallel, state that decision and its reason (e.g. which
    parts each edits). For each Issue with a `brief-note`, list each change
    that its brief adds (step 7). For each relation where the user's
@@ -402,8 +423,9 @@ only after the user confirms.
    name both Issues, the Tasks it holds, and the three choices (step 3).
    Then start dispatching without waiting for approval,
    unless step 3 requires asking for the order: an **Explicit order** that
-   breaks a functional dependency, or several **Last** Issues whose order no
-   **Explicit order** sets. A **Dependency outside the Run** holds only the
+   breaks a functional dependency, or several **Last** Issues whose order
+   neither an **Explicit order** nor the functional dependencies set. A
+   **Dependency outside the Run** holds only the
    Tasks step 3 names.
    Dispatch independent tasks to separate worktrees, with at most
    **`MAX_IMPL_WORKERS` implementation workers running concurrently**.
@@ -426,9 +448,11 @@ only after the user confirms.
    - Provide the Issue number, scope, acceptance criteria, and dependencies.
      Tell the worker to read the Issue itself.
    - For each `brief-note` the pre-dispatch check reported for the Issue,
-     and each change step 3 adds to its brief because an **Explicit order**
-     places it after an Issue that stopped being **Last**, add the change and
-     tell the worker:
+     each change step 3 adds to its brief because an **Explicit order**
+     places it after an Issue that stopped being **Last**, and each change
+     step 3 adds to its brief because the Issue, not **Last** itself,
+     functionally depends on a **Last** Issue, add the change and tell the
+     worker:
      - Make it as a consequence of the Issue's scope. When several fixes
        fit, choose the one that fits the Issue's intent.
      - Make it even when it touches what the Issue puts out of scope, if the
@@ -940,7 +964,8 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   PR and its functionally dependent Tasks wait; an ordered Task may start
   (step 5). The exception is a question before the first dispatch about a
   failed pre-dispatch check, or about the order of several **Last** Issues
-  that no **Explicit order** sets (step 3): it holds every dispatch until
+  that neither an **Explicit order** nor the functional dependencies set
+  (step 3): it holds every dispatch until
   the user replies. A **Dependency outside the Run**
   (step 3) holds only the Tasks it names.
 - While a question is unanswered, end every later turn (including
