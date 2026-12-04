@@ -73,6 +73,8 @@ ALLOWED = [
     "env -C full bash <<'EOF'\nrm -rf nonexistent\nEOF",
     "git commit -F - <<'EOF'\nmsg\nEOF\ngh pr create --body \"$(cat <<'EOF'\nbody\nEOF\n)\"",
     "gh pr create --body \"$(cat <<'EOF'\nbody\nEOF\n)\"",
+    "find <tree>/full",
+    "rm <tree>/full/a.txt <tree>/full/sub/b.txt && rmdir <tree>/full/sub <tree>/full",
 ]
 
 DENIED = [
@@ -159,6 +161,13 @@ def test_denied(tree, monkeypatch, capsys, command):
     assert decision["permissionDecisionReason"]
 
 
+@pytest.mark.parametrize("command", DENIED)
+def test_denied_reason_is_english(tree, monkeypatch, capsys, command):
+    command = command.replace("<tree>", tree.as_posix())
+    out = run_hook(monkeypatch, capsys, command, tree.as_posix())
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"].isascii()
+
+
 def test_rm_leaves_tree_untouched_when_denied(tree, monkeypatch, capsys):
     run_hook(monkeypatch, capsys, "rm -rf full", tree.as_posix())
     assert (tree / "full" / "sub" / "b.txt").is_file()
@@ -206,8 +215,34 @@ def test_crash_reason_asks_to_split_the_command(tree, monkeypatch, capsys):
     out = run_hook(monkeypatch, capsys, "git status", tree.as_posix())
     reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
     assert reason == (
-        "フックがコマンドを解析できなかったので止めました（IndexError: list index out of range）。"
-        "コマンドを分けて実行し直してください。"
-        "それでも止まる場合は block-nonempty-dir-delete の不具合として報告してください。"
+        "Stopped because the hook could not parse the command"
+        " (IndexError: list index out of range)."
+        " Split the command and run it again."
+        " If it is still blocked, report it as a bug in block-nonempty-dir-delete."
     )
     assert hook.HOW_TO not in reason
+
+
+def test_nonempty_dir_reason_tells_literal_rewrite(tree, monkeypatch, capsys):
+    out = run_hook(monkeypatch, capsys, "rm -rf full", tree.as_posix())
+    reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason == "Cannot delete a non-empty directory (full). " + hook.HOW_TO
+    assert hook.HOW_TO == (
+        "List its contents with `find <directory>`,"
+        " pass the listed file paths to rm exactly as shown,"
+        " then remove the emptied directories deepest first with rmdir."
+        " Do not use wildcards such as `*` or variables in rm and rmdir targets,"
+        " and do not cd in the same command."
+        " If the shell's current directory is inside the directory to delete,"
+        " first run cd alone to move out of it."
+    )
+
+
+def test_git_clean_reason_tells_literal_rewrite(tree, monkeypatch, capsys):
+    out = run_hook(monkeypatch, capsys, "git clean -fd", tree.as_posix())
+    reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
+    assert reason == (
+        "git clean deletes untracked files in bulk, so it is not allowed."
+        " List the targets with `git clean -n`"
+        " and pass the listed file paths to rm exactly as shown. " + hook.DELETE_RULES
+    )
