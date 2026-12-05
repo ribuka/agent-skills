@@ -140,7 +140,8 @@ def test_shard_count_is_finite_even_when_no_shard_gets_below_the_next_job() -> N
     assert "Take the smallest `N` that brings one shard below the next job's median" in remedies
     assert ("When no `N` can (the next job's median is at most the setup, e.g. there is no "
             "other job), take the largest `N` whose step up from `N - 1` shards still saves at "
-            "least the critical job's recent `max - min`") in remedies
+            "least the larger of the critical job's recent `max - min` and 1 s") in remedies
+    assert "the `N` is finite even when `max - min` is 0" in remedies
     assert "When even 2 shards save less than that over 1, there is no `shard` candidate" \
         in remedies
 
