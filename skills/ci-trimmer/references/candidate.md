@@ -76,7 +76,7 @@ created from the candidate.
 
 ## Fingerprint
 
-- `kind` is one of `parallelize`, `split-job`, `rebalance`, `move-step`,
+- `kind` is one of `parallelize`, `split-job`, `shard`, `rebalance`, `move-step`,
   `test-cost`, `cache`, `measure` (see [remedies.md](remedies.md)).
 - `workflow-file` is the file name (e.g. `ci.yml`); `job-group` is the job
   name, or the shard group without ` (<i>/<n>)`; `topic` is a short

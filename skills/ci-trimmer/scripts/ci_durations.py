@@ -31,7 +31,7 @@ one blank line (a block with 0 runs has only its first two lines):
     window: <n> runs since <ISO time> (<workflow-change <short-sha> | since <value>>)
     wall: min=<s> median=<s> max=<s>
     critical: <job> last=<count>/<n>
-    job: <job>	min=<s>	median=<s>	max=<s>
+    job: <job>	min=<s>	median=<s>	max=<s>	runs=<k>/<n>
     step: <job>	<step>	median=<s>
     shards: <group>	jobs=<k>	spread_median=<s>	spread_max=<s>
     trend: recent_median=<s> previous_median=<s> previous_p75=<s> growing=<yes|no>
@@ -39,8 +39,10 @@ one blank line (a block with 0 runs has only its first two lines):
     recent: <run-id>	<createdAt>	<event>	<headBranch>	wall=<s>	critical=<job>
     pytest: <run-id>	<createdAt>	tests=<n>	seconds=<s>
 
-`step:` lines are the critical job's steps in run order (steps of the same
-name stay separate lines); `shards:` only for shard groups;
+`job:` lines give in `runs` the number of recent runs where the job was
+timed (`<k>`) out of the recent runs (`<n>`, as in `critical:`). `step:`
+lines are the critical job's steps in run order (steps of the same name stay
+separate lines); `shards:` only for shard groups;
 `recent:` the newest 5 runs; `pytest:` only with `--pytest-summary`, one per
 recent and previous run whose job of that name logged a pytest summary line
 (`<n> passed ... in <s>s`). Too few runs print
@@ -202,7 +204,7 @@ def _job_stats(recent: list[dict]) -> list[dict]:
         for name, seconds in run["jobs"].items():
             durations.setdefault(name, []).append(seconds)
     rows = [{"job": name, "min": _whole(min(values)), "median": _whole(statistics.median(values)),
-             "max": _whole(max(values))} for name, values in durations.items()]
+             "max": _whole(max(values)), "runs": len(values)} for name, values in durations.items()]
     return sorted(rows, key=lambda row: (-row["median"], row["job"]))
 
 
@@ -305,8 +307,9 @@ def render(block: dict) -> list[str]:
     if block["critical"]:
         critical = block["critical"]
         lines.append(f"critical: {critical['job']} last={critical['count']}/{critical['runs']}")
+    # A block with jobs always has a critical job; its `runs` is the number of recent runs.
     lines += [f"job: {row['job']}\tmin={row['min']}\tmedian={row['median']}\tmax={row['max']}"
-              for row in block["jobs"]]
+              f"\truns={row['runs']}/{block['critical']['runs']}" for row in block["jobs"]]
     lines += [f"step: {row['job']}\t{row['step']}\tmedian={row['median']}"
               for row in block["steps"]]
     lines += [f"shards: {row['group']}\tjobs={row['jobs']}\tspread_median={row['spread_median']}"

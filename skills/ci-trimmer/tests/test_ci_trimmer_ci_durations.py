@@ -154,7 +154,7 @@ def test_auto_selects_pull_request_workflows_and_prints_the_block(
     assert lines[1].startswith("window: 3 runs since 2026-01-01T00:00:00Z (workflow-change ")
     assert lines[2] == "wall: min=100 median=100 max=100"
     assert lines[3] == "critical: E2E (3/3) last=3/3"
-    assert _lines(out, "job: ")[0] == "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100"
+    assert _lines(out, "job: ")[0] == "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\truns=3/3"
     assert not any("deploy" in line for line in lines)
     assert _lines(out, "step: ") == ["step: E2E (3/3)\tSet up job\tmedian=2",
                                      "step: E2E (3/3)\tRun tests\tmedian=98"]
@@ -192,6 +192,25 @@ def test_shards_form_one_group(repo: Path, fake_gh: Fixture,
     code, out, err = _run(fake_gh, repo, capsys)
     assert code == 0, err
     assert _lines(out, "shards: ") == ["shards: E2E\tjobs=3\tspread_median=40\tspread_max=50"]
+
+
+def test_job_lines_count_the_runs_each_job_ran_in(
+        repo: Path, fake_gh: Fixture, capsys: pytest.CaptureFixture) -> None:
+    for run_id in (1, 2, 3):
+        fake_gh.add_run(run_id, CUTOFF + timedelta(days=run_id), (50, 60, 100))
+    fake_gh.jobs["2"].append(_job(29, "trial", CUTOFF + timedelta(days=2, seconds=10), 500))
+    code, out, err = _run(fake_gh, repo, capsys)
+    assert code == 0, err
+    assert _lines(out, "job: ") == [
+        "job: trial\tmin=500\tmedian=500\tmax=500\truns=1/3",
+        "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\truns=3/3",
+        "job: E2E (2/3)\tmin=60\tmedian=60\tmax=60\truns=3/3",
+        "job: E2E (1/3)\tmin=50\tmedian=50\tmax=50\truns=3/3",
+        "job: build\tmin=30\tmedian=30\tmax=30\truns=3/3"]
+    code, out, err = _run(fake_gh, repo, capsys, "--json")
+    assert code == 0, err
+    runs = {row["job"]: row["runs"] for row in json.loads(out)["workflows"][0]["jobs"]}
+    assert runs == {"trial": 1, "E2E (3/3)": 3, "E2E (2/3)": 3, "E2E (1/3)": 3, "build": 3}
 
 
 def test_per_pr_counts_pull_request_runs_per_branch(

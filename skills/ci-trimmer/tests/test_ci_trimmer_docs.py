@@ -119,9 +119,37 @@ def test_candidate_kinds_and_marker() -> None:
     candidate = _flat(REFERENCES / "candidate.md")
     assert "<!-- ci-trimmer fingerprint: <kind>:<workflow-file>:<job-group>:<topic> -->" \
         in candidate
-    for kind in ("parallelize", "split-job", "rebalance", "move-step", "test-cost", "cache",
-                 "measure"):
+    for kind in ("parallelize", "split-job", "shard", "rebalance", "move-step", "test-cost",
+                 "cache", "measure"):
         assert f"`{kind}`" in candidate
+        assert f"(`{kind}`)" in _flat(REFERENCES / "remedies.md")
+
+
+def test_signals_leave_out_occasional_jobs_and_flag_a_long_critical_job_alone() -> None:
+    signals = _flat(REFERENCES / "signals.md")
+    assert "| `job: <job> min= median= max= runs=<k>/<n>` |" in signals
+    assert "A job with `runs=<k>/<n>` where `k < n / 2` is an **occasional job**" in signals
+    assert "leave it out of every signal and every estimate" in signals
+    assert "- **Long critical job alone:**" in signals
+    assert "`critical median - next median >= critical median / 3`" in signals
+    assert "occasional jobs left out" in signals
+
+
+def test_shard_count_is_finite_even_when_no_shard_gets_below_the_next_job() -> None:
+    remedies = _flat(REFERENCES / "remedies.md")
+    assert "Take the smallest `N` that brings one shard below the next job's median" in remedies
+    assert ("When no `N` can (the next job's median is at most the setup, e.g. there is no "
+            "other job), take the largest `N` whose step up from `N - 1` shards still saves at "
+            "least the larger of the critical job's recent `max - min` and 1 s") in remedies
+    assert "the `N` is finite even when `max - min` is 0" in remedies
+    assert "When even 2 shards save less than that over 1, there is no `shard` candidate" \
+        in remedies
+
+
+def test_report_shows_the_runs_of_each_job() -> None:
+    report = _flat(REFERENCES / "report.md")
+    assert "| Job | Min | Median | Max | Runs |" in report
+    assert "| <job> | <s> | <s> | <s> | <k>/<n> |" in report
 
 
 def test_triage_keeps_the_estimate_rules() -> None:

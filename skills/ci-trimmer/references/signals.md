@@ -12,7 +12,7 @@ reporting the measurement.
 | `window: <n> runs since <time> (<basis>)` | First-attempt successful runs created at or after the cutoff: the workflow file's last change on the default branch (`workflow-change <sha>`) or `--since`. With 0 runs the block ends here. |
 | `wall: min= median= max=` | Over the recent 20 runs: earliest job start to latest job completion; queue time is not included. This is the whole CI time. |
 | `critical: <job> last=<count>/<n>` | The job that completed last in most recent runs: the job that decides the whole CI time. |
-| `job: <job> min= median= max=` | Each job's own time over the recent runs, longest median first. |
+| `job: <job> min= median= max= runs=<k>/<n>` | Each job's own time over the recent runs, longest median first; the job ran in `<k>` of the `<n>` recent runs. |
 | `step: <job> <step> median=` | The critical job's steps in run order; steps sharing a name stay separate lines. |
 | `shards: <group> jobs= spread_median= spread_max=` | Jobs named `<group> (<i>/<n>)`; spread is the longest minus the shortest shard in one run. |
 | `trend: ...` | The critical job's median over the recent 20 runs against the previous 20 runs; `growing=yes` when the recent median exceeds the previous 75th percentile. `skipped (...)` when there are fewer than 40 runs. |
@@ -23,6 +23,12 @@ reporting the measurement.
 All seconds are whole seconds. The recent `max - min` of the critical job
 (its `job:` line) is the run-to-run noise: one measurement can differ by
 that much without any change.
+
+A job with `runs=<k>/<n>` where `k < n / 2` is an **occasional job**: it
+ran in fewer than half of the recent runs (e.g. a trial on one branch, or a
+job behind a path filter). Never read an occasional job as a shard, a
+trial of a remedy, or the next job; leave it out of every signal and every
+estimate, and report it with its run count.
 
 ## 1. Growing
 
@@ -42,6 +48,17 @@ trend. Look for:
   takes a sizable share of the job.
 - **Serial test steps:** the critical job runs several test steps one after
   another (e.g. unit then e2e) that could run as separate jobs.
+- **Long critical job alone:** the critical job runs far longer than every
+  job outside its group. The critical group is the critical job, or its
+  whole shard group when it is a `<group> (<i>/<n>)` shard. The next job is
+  the job with the longest `job:` median outside the critical group,
+  occasional jobs left out (median 0 when there is none). Present when
+  `critical median - next median >= critical median / 3`: the whole CI time
+  can shrink by up to that difference, which sharding (`shard` in
+  [remedies.md](remedies.md)) goes after. For example, a critical `e2e` of
+  483 s against a next job of 190 s (difference 293 s, at least 161 s) is
+  present; a critical `Test` of 387 s against a next job `E2E (4/6)` of
+  386 s (difference 1 s) is not.
 
 ## 3. Near timeout
 

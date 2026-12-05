@@ -12,7 +12,8 @@ the fingerprint kind of [candidate.md](candidate.md).
 - **Watch:** `-n <k>` should not exceed the runner's vCPUs (2 on standard
   Linux runners for private repositories, 4 for public ones); tests that
   share files, ports, or global state need isolation first; worker startup
-  adds seconds.
+  adds seconds. When the test step already uses all of the runner's vCPUs
+  with xdist, parallelism inside the job cannot grow: consider `shard`.
 - **Confirm:** the pytest step's time and the test count before and after
   on CI (`--pytest-summary`).
 
@@ -23,6 +24,41 @@ the fingerprint kind of [candidate.md](candidate.md).
 - **Watch:** the new critical time is the longer half plus setup; billed
   minutes can rise (each job rounds up to a minute).
 - **Confirm:** `wall` median and the new `critical:` line before and after.
+
+## Shard the test step into matrix jobs (`shard`)
+
+- **Works when:** the Long critical job alone signal of
+  [signals.md](signals.md) is present, and either one test step takes most
+  of the critical job, or the critical group is already a shard group with
+  even shards (a small `spread_median`), so the number of shards grows.
+- **Estimate:** one new shard takes about the setup plus the test step
+  divided by `N`. The setup is the sum of the critical job's non-test
+  `step:` medians; for an existing shard group, the test step is one
+  shard's test step times the current number of shards. Take the smallest
+  `N` that brings one shard below the next job's median: more shards do
+  not shorten the whole CI time and only add setup and billed minutes.
+  When no `N` can (the next job's median is at most the setup, e.g. there
+  is no other job), take the largest `N` whose step up from `N - 1` shards
+  still saves at least the larger of the critical job's recent `max - min`
+  and 1 s (the saving is the test step divided by `N - 1` minus the test
+  step divided by `N`). That saving shrinks toward 0 as `N` grows and the
+  bar is at least 1 s, so the `N` is finite even when `max - min` is 0
+  (equal runs, or a single run). When even 2 shards save less than that
+  over 1, there is no `shard` candidate. The new whole CI time is
+  about `max(next job, one shard)`.
+- **Watch:** how the tests are divided: recorded durations (e.g.
+  pytest-split) balance time but need the durations file kept current; the
+  remainder of the collection order divided by `N` needs no file but
+  balances only the count. Every shard repeats the setup. Set
+  `fail-fast: false` so one failing shard does not cancel the others; name
+  failure artifacts per shard; name the jobs `<group> (<i>/<n>)` so that
+  `ci_durations.py` prints a `shards:` line. xdist's `-n` inside each shard
+  stays at the runner's vCPUs. Private repositories are billed per job,
+  rounded up to whole minutes; standard runners of public repositories are
+  not billed.
+- **Confirm:** `wall` median and the new `shards:` spread before and after,
+  and the shards' `--pytest-summary` test counts summing to the count before
+  the split.
 
 ## Move non-test work off the critical shard (`move-step`)
 
