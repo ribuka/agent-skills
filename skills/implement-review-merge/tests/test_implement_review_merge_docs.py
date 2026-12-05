@@ -326,3 +326,19 @@ def test_step8_runs_local_suites_before_force_push_after_conflicts() -> None:
     skill = _flat(SKILL_MD.read_text(encoding="utf-8"))
     step8 = skill.split("### 8. Sync with the latest `main`", 1)[1].split("###", 1)[0]
     assert "If you resolved conflicts, first run the full suites once on the synced branch (step 9), then push" in step8
+
+
+def test_unattended_runs_document_the_runner_contract() -> None:
+    unattended = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Unattended runs").split())
+    for phrase in ("~/.agents/skills/implement-review-merge/scripts/implement_issues.py",
+                   "--agent <claude|codex> --base <default-branch> --branch-prefix <prefix>",
+                   "--issues <number> <number> ...", "one at a time",
+                   "`<prefix>/issue-<number>`", "its own git worktree",
+                   "stops at the first issue that is not merged",
+                   "comments the reason on that issue", "`started: <pid>`",
+                   "`summary: <path>`", "Exit 0", "2 when some issue", "Exit 1",
+                   "`UNATTENDED_TIMEOUT_SECONDS`", "`UNATTENDED_CLAUDE_PERMISSION_MODE`",
+                   "`UNATTENDED_CODEX_SANDBOX`"):
+        assert phrase in unattended
+    for caller in ("detoxer", "lookback"):
+        assert caller not in SKILL_MD.read_text(encoding="utf-8")

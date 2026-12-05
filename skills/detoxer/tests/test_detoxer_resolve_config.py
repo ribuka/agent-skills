@@ -44,9 +44,6 @@ def test_tracked_defaults(skill_dir: Path) -> None:
         "CONFIRM_BEFORE_PUBLISH": "false",
         "IMPLEMENT_FILED_ISSUES": "false",
         "IMPLEMENT_WITH": "new-session",
-        "IMPLEMENT_TIMEOUT_SECONDS": "7200",
-        "CLAUDE_PERMISSION_MODE": "bypassPermissions",
-        "CODEX_SANDBOX": "danger-full-access",
     }
 
 
@@ -69,10 +66,10 @@ def test_local_overrides_single_keys(skill_dir: Path) -> None:
     ("SCAN_WINDOW_DAYS=0\n", "is not an integer >= 1 or empty"),
     ("SCAN_WINDOW_DAYS=null\n", "is not an integer >= 1 or empty"),
     ("MAX_ISSUES_PER_RUN=\n", "empty value for MAX_ISSUES_PER_RUN"),
-    ("IMPLEMENT_TIMEOUT_SECONDS=-5\n", "is not an integer >= 1"),
+    ("IMPLEMENT_TIMEOUT_SECONDS=7200\n", "unknown key: IMPLEMENT_TIMEOUT_SECONDS"),
     ("IMPLEMENT_WITH=same-session\n", "is not one of new-session | orca"),
-    ("CLAUDE_PERMISSION_MODE=plan\n", "is not one of acceptEdits"),
-    ("CODEX_SANDBOX=read-only\n", "is not one of workspace-write | danger-full-access"),
+    ("CLAUDE_PERMISSION_MODE=bypassPermissions\n", "unknown key: CLAUDE_PERMISSION_MODE"),
+    ("CODEX_SANDBOX=danger-full-access\n", "unknown key: CODEX_SANDBOX"),
 ])
 def test_invalid_local_file_is_an_error_naming_file_and_line(
         skill_dir: Path, text: str, message: str) -> None:
@@ -106,9 +103,6 @@ def test_main_prints_key_value_lines(skill_dir: Path, monkeypatch: pytest.Monkey
         "CONFIRM_BEFORE_PUBLISH=false",
         "IMPLEMENT_FILED_ISSUES=true",
         "IMPLEMENT_WITH=new-session",
-        "IMPLEMENT_TIMEOUT_SECONDS=7200",
-        "CLAUDE_PERMISSION_MODE=bypassPermissions",
-        "CODEX_SANDBOX=danger-full-access",
     ]
 
 
@@ -119,7 +113,7 @@ def test_main_json_has_typed_values_and_sources(skill_dir: Path, monkeypatch: py
     data = json.loads(capsys.readouterr().out)
     assert data["SCAN_WINDOW_DAYS"] == {"value": 14, "source": str(skill_dir / "config.local.conf")}
     assert data["IMPLEMENT_FILED_ISSUES"]["value"] is False
-    assert data["IMPLEMENT_TIMEOUT_SECONDS"]["value"] == 7200
+    assert data["MAX_ISSUES_PER_RUN"]["value"] == 3
     assert data["IMPLEMENT_WITH"]["value"] == "new-session"
     assert data["ISSUE_LABEL"]["value"] == "detoxer"
 

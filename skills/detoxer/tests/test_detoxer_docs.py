@@ -22,9 +22,6 @@ CONFIG_KEYS = (
     "CONFIRM_BEFORE_PUBLISH",
     "IMPLEMENT_FILED_ISSUES",
     "IMPLEMENT_WITH",
-    "IMPLEMENT_TIMEOUT_SECONDS",
-    "CLAUDE_PERMISSION_MODE",
-    "CODEX_SANDBOX",
 )
 
 
@@ -155,8 +152,9 @@ def test_implementation_modes() -> None:
                    "`detoxer/issue-<number>`", "its own git worktree",
                    "stops at the first issue that is not merged",
                    "comments the reason on that issue",
-                   "~/.agents/skills/detoxer/scripts/implement_issues.py",
-                   "--agent <claude|codex> --base <default-branch> --detach",
+                   "~/.agents/skills/implement-review-merge/scripts/implement_issues.py",
+                   "--agent <claude|codex> --base <default-branch> --branch-prefix detoxer"
+                   " --detach",
                    "--issues <number> <number> ...",
                    "`started: <pid>`", "`summary: <path>`", "exit 1",
                    "this session's work ends here"):

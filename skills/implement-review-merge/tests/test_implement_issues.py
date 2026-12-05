@@ -1,4 +1,4 @@
-"""Tests for detoxer's implement_issues.py (the detached coordinator).
+"""Tests for implement_issues.py (the detached unattended runner).
 
 Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 """
@@ -17,21 +17,21 @@ import pytest
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPT = SKILL_DIR / "scripts" / "implement_issues.py"
 
-spec = importlib.util.spec_from_file_location("detoxer_implement_issues", SCRIPT)
+spec = importlib.util.spec_from_file_location("irm_implement_issues", SCRIPT)
 implement_issues = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(implement_issues)
 
-SETTINGS = {"CLAUDE_PERMISSION_MODE": "bypassPermissions", "CODEX_SANDBOX": "danger-full-access",
-            "IMPLEMENT_TIMEOUT_SECONDS": "60"}
+SETTINGS = {"UNATTENDED_CLAUDE_PERMISSION_MODE": "bypassPermissions",
+            "UNATTENDED_CODEX_SANDBOX": "danger-full-access", "UNATTENDED_TIMEOUT_SECONDS": 60}
 GIT = shutil.which("git")
 
 
 def test_prompt_asks_for_standalone_unattended_run_and_result_line() -> None:
-    prompt = implement_issues.build_prompt(42, "detoxer/issue-42")
-    for phrase in ("#42", "`detoxer/issue-42`", "implement-review-merge skill",
+    prompt = implement_issues.build_prompt(42, "sweep/issue-42")
+    for phrase in ("#42", "`sweep/issue-42`", "implement-review-merge skill",
                    "Standalone", "do not wait for an answer",
-                   "`detoxer-result: merged <pull request URL>`",
-                   "`detoxer-result: stopped <one-line reason>`"):
+                   "`implement-result: merged <pull request URL>`",
+                   "`implement-result: stopped <one-line reason>`"):
         assert phrase in prompt
 
 
@@ -47,18 +47,18 @@ def test_codex_command_full_access_has_no_network_override() -> None:
 
 
 def test_codex_command_workspace_write_gets_network() -> None:
-    settings = {**SETTINGS, "CODEX_SANDBOX": "workspace-write"}
+    settings = {**SETTINGS, "UNATTENDED_CODEX_SANDBOX": "workspace-write"}
     command = implement_issues.build_command("codex", "/bin/codex", settings, Path("last.txt"))
     assert command[1:4] == ["exec", "--sandbox", "workspace-write"]
     assert command[-3:] == ["-c", "sandbox_workspace_write.network_access=true", "-"]
 
 
 @pytest.mark.parametrize(("text", "expected"), [
-    ("done\ndetoxer-result: merged https://github.com/o/r/pull/7\n",
+    ("done\nimplement-result: merged https://github.com/o/r/pull/7\n",
      ("merged", "https://github.com/o/r/pull/7")),
-    ("detoxer-result: stopped first\nmore\ndetoxer-result: stopped CI failed  \n",
+    ("implement-result: stopped first\nmore\nimplement-result: stopped CI failed  \n",
      ("stopped", "CI failed")),
-    ("no result here", ("failed", "the session ended without a detoxer-result line")),
+    ("no result here", ("failed", "the session ended without an implement-result line")),
 ])
 def test_parse_result_takes_the_last_result_line(text: str, expected: tuple[str, str]) -> None:
     assert implement_issues.parse_result(text) == expected
@@ -148,51 +148,62 @@ def comments(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
     return posted
 
 
-def _run_all(repo: Path, issues: list[int], run_dir: Path) -> list[tuple[int, str, str]]:
+def _run_all(repo: Path, issues: list[int], run_dir: Path,
+             branch_prefix: str = "batch") -> list[tuple[int, str, str]]:
     return implement_issues.run_all("claude", "fake-claude", SETTINGS, GIT, "fake-gh", repo,
-                                    "main", issues, run_dir)
+                                    "main", branch_prefix, issues, run_dir)
 
 
 def test_stops_at_first_unmerged_issue_and_comments_on_it(
         repo: Path, tmp_path: Path, fake_agent: dict[int, str],
         comments: list[tuple[int, str]]) -> None:
-    fake_agent.update({1: "detoxer-result: merged https://pr/1",
-                       2: "detoxer-result: stopped needs a decision",
-                       3: "detoxer-result: merged https://pr/3"})
+    fake_agent.update({1: "implement-result: merged https://pr/1",
+                       2: "implement-result: stopped needs a decision",
+                       3: "implement-result: merged https://pr/3"})
     run_dir = tmp_path / "run"
     results = _run_all(repo, [1, 2, 3], run_dir)
     assert results == [(1, "merged", "https://pr/1"), (2, "stopped", "needs a decision"),
                        (3, "not-started", "an earlier issue was not merged")]
     assert [issue for issue, _body in comments] == [2]
-    assert "stopped - needs a decision" in comments[0][1]
+    assert comments[0][1].startswith(
+        "Unattended implementation stopped on this issue: stopped - needs a decision")
     worktree = run_dir / "worktree"
     assert worktree.is_dir()
     assert Path((worktree / "ran-here.txt").read_text(encoding="utf-8")) == worktree
     assert _git(repo, "branch", "--show-current") == "work"
-    assert "detoxer/issue-3" not in _git(repo, "branch", "--list", "detoxer/*")
+    assert "batch/issue-3" not in _git(repo, "branch", "--list", "batch/*")
     summary = (run_dir / "summary.md").read_text(encoding="utf-8")
-    for line in ("- #1: merged https://pr/1", "- #2: stopped needs a decision",
+    for line in ("# Unattended implementation run", "- #1: merged https://pr/1", "- #2: stopped needs a decision",
                  "- #3: not-started an earlier issue was not merged", "(kept for inspection)"):
         assert line in summary
 
 
 def test_all_merged_removes_the_worktree(repo: Path, tmp_path: Path, fake_agent: dict[int, str],
                                          comments: list[tuple[int, str]]) -> None:
-    fake_agent.update({1: "detoxer-result: merged https://pr/1",
-                       2: "detoxer-result: merged https://pr/2"})
+    fake_agent.update({1: "implement-result: merged https://pr/1",
+                       2: "implement-result: merged https://pr/2"})
     run_dir = tmp_path / "run"
     assert [r for _i, r, _d in _run_all(repo, [1, 2], run_dir)] == ["merged", "merged"]
     assert not (run_dir / "worktree").exists()
     assert comments == []
     assert "(removed)" in (run_dir / "summary.md").read_text(encoding="utf-8")
-    assert _git(repo, "branch", "--list", "detoxer/*").split() == ["detoxer/issue-1",
-                                                                     "detoxer/issue-2"]
+    assert _git(repo, "branch", "--list", "batch/*").split() == ["batch/issue-1",
+                                                                     "batch/issue-2"]
+
+
+def test_branch_prefix_names_the_branch(repo: Path, tmp_path: Path, fake_agent: dict[int, str],
+                                        comments: list[tuple[int, str]]) -> None:
+    fake_agent[42] = "implement-result: merged https://pr/42"
+    assert _run_all(repo, [42], tmp_path / "run", "sweep") == [
+        (42, "merged", "https://pr/42")]
+    assert _git(repo, "branch", "--list", "sweep/*").split() == ["sweep/issue-42"]
+    assert _git(repo, "branch", "--list", "batch/*") == ""
 
 
 def test_existing_branch_fails_the_issue(repo: Path, tmp_path: Path, fake_agent: dict[int, str],
                                          comments: list[tuple[int, str]]) -> None:
-    _git(repo, "branch", "detoxer/issue-1")
-    fake_agent[1] = "detoxer-result: merged https://pr/1"
+    _git(repo, "branch", "batch/issue-1")
+    fake_agent[1] = "implement-result: merged https://pr/1"
     results = _run_all(repo, [1], tmp_path / "run")
     assert results[0][:2] == (1, "failed")
     assert results[0][2].startswith("git switch:")
@@ -204,13 +215,13 @@ def test_failed_session_without_result_line(repo: Path, tmp_path: Path,
                                             comments: list[tuple[int, str]]) -> None:
     fake_agent[1] = "crashed"
     assert _run_all(repo, [1], tmp_path / "run") == [
-        (1, "failed", "the session ended without a detoxer-result line")]
+        (1, "failed", "the session ended without an implement-result line")]
 
 
 def test_unknown_base_is_a_setup_error(repo: Path, tmp_path: Path) -> None:
     with pytest.raises(implement_issues.SetupError, match="git fetch"):
         implement_issues.run_all("claude", "fake-claude", SETTINGS, GIT, "fake-gh", repo,
-                                 "no-such-branch", [1], tmp_path / "run")
+                                 "no-such-branch", "batch", [1], tmp_path / "run")
 
 
 def test_detach_restarts_itself_without_detach(tmp_path: Path,
@@ -224,7 +235,8 @@ def test_detach_restarts_itself_without_detach(tmp_path: Path,
             started.append((command, options))
 
     monkeypatch.setattr(implement_issues.subprocess, "Popen", FakePopen)
-    argv = ["--agent", "claude", "--base", "main", "--repo", "R", "--issues", "1", "2"]
+    argv = ["--agent", "claude", "--base", "main", "--repo", "R", "--branch-prefix", "sweep",
+            "--issues", "1", "2"]
     assert implement_issues.detach(argv, tmp_path) == 4321
     command, options = started[0]
     assert command[:2] == [sys.executable, str(SCRIPT)]
@@ -243,9 +255,30 @@ def test_main_missing_tool_is_exit_1(repo: Path, monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(implement_issues.shutil, "which",
                         lambda name: None if name in ("claude", "gh") else real_which(name))
     monkeypatch.setattr(sys, "argv", ["implement_issues.py", "--agent", "claude", "--base", "main",
-                                      "--repo", str(repo), "--issues", "1"])
+                                      "--repo", str(repo), "--branch-prefix", "batch",
+                                      "--issues", "1"])
     assert implement_issues.main() == 1
     assert capsys.readouterr().err == "error: not found in PATH: claude, gh\n"
+
+
+def test_main_empty_branch_prefix_is_exit_1(monkeypatch: pytest.MonkeyPatch,
+                                            capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(sys, "argv", ["implement_issues.py", "--agent", "claude", "--base", "main",
+                                      "--branch-prefix", "", "--issues", "1"])
+    assert implement_issues.main() == 1
+    assert capsys.readouterr().err == "error: --branch-prefix is empty\n"
+
+
+def test_main_invalid_settings_is_exit_1(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                         capsys: pytest.CaptureFixture[str]) -> None:
+    shutil.copy2(SKILL_DIR / "config.conf", tmp_path / "config.conf")
+    (tmp_path / "config.local.conf").write_text("UNATTENDED_CODEX_SANDBOX=none\n",
+                                                encoding="utf-8")
+    monkeypatch.setattr(implement_issues, "SKILL_DIR", tmp_path)
+    monkeypatch.setattr(sys, "argv", ["implement_issues.py", "--agent", "codex", "--base", "main",
+                                      "--branch-prefix", "sweep", "--issues", "1"])
+    assert implement_issues.main() == 1
+    assert capsys.readouterr().err.startswith(f"error: {tmp_path / 'config.local.conf'}: line 1:")
 
 
 def test_comment_passes_the_body_as_a_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
