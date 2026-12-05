@@ -75,6 +75,9 @@ everywhere. Update it before ending every turn and right after every
 - `awaiting-external-dependency: #<m> -> #<n> ...`: each **Dependency
   outside the Run** (step 3) still waiting for the user's reply; its Tasks
   stay held until then.
+- `question-status: <question-handle> | none`: the question-status terminal kept open
+  while a question to the user is unanswered (`SKILL.md` **Asking the
+  user**).
 - `skill-checkout-frozen: <sha|no>` as `local_main.py freeze` printed it
   (needed by `local_main.py finish` at the end of the Run).
 - Per Task: phase, dispatch ID, worktree, branch, PR URL, review count, open
@@ -192,7 +195,10 @@ way. If one arrives during an active turn, finish the current operation first.
    as the Run's Issue set; never list Issues again to expand that set.
    Never repeat a dispatch, phase, or
    merge the checkpoint or live state shows as done or in progress; a second
-   wake for the same event is not a new event.
+   wake for the same event is not a new event. Match `question-status:` to
+   the pending questions: `stop` it when none remains unanswered, `start`
+   one when a question is pending and it is `none` (`SKILL.md` **Asking the
+   user**).
 7. Handle due `wake-at:` times (pending CI, a reviewer retry per
    **On wake-up** in `review-quota-retry.md`), then start ready work within
    quota, `MAX_IMPL_WORKERS`, and `MAX_MERGE_WORKERS`.
