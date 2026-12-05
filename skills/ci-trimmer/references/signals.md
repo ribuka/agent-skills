@@ -13,7 +13,7 @@ reporting the measurement.
 | `wall: min= median= max=` | Over the recent 20 runs: earliest job start to latest job completion; queue time is not included. This is the whole CI time. |
 | `critical: <job> last=<count>/<n>` | The job that completed last in most recent runs: the job that decides the whole CI time. |
 | `job: <job> min= median= max=` | Each job's own time over the recent runs, longest median first. |
-| `step: <job> <step> median=` | The critical job's steps. |
+| `step: <job> <step> median=` | The critical job's steps in run order; steps sharing a name stay separate lines. |
 | `shards: <group> jobs= spread_median= spread_max=` | Jobs named `<group> (<i>/<n>)`; spread is the longest minus the shortest shard in one run. |
 | `trend: ...` | The critical job's median over the recent 20 runs against the previous 20 runs; `growing=yes` when the recent median exceeds the previous 75th percentile. `skipped (...)` when there are fewer than 40 runs. |
 | `per-pr: median=<x>` | How many times CI runs per pull request branch; multiplies the value of every second saved. |

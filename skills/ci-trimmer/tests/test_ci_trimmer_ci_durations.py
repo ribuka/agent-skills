@@ -322,3 +322,18 @@ def test_shard_group_and_p75() -> None:
     assert ci_durations.shard_group("E2E") is None
     assert ci_durations.p75([1, 2, 3, 4, 5]) == 4
     assert ci_durations.p75([7]) == 7
+
+
+def test_steps_with_the_same_name_stay_separate() -> None:
+    start = CUTOFF
+    job = _job(1, "test", start, 140)
+    job["steps"] = [
+        {"name": "Run tests", "number": 1, "conclusion": "success", "startedAt": _iso(start),
+         "completedAt": _iso(start + timedelta(seconds=120))},
+        {"name": "Run tests", "number": 2, "conclusion": "success",
+         "startedAt": _iso(start + timedelta(seconds=120)),
+         "completedAt": _iso(start + timedelta(seconds=130))}]
+    run = {"databaseId": 7, "createdAt": _iso(start), "event": "push", "headBranch": "main"}
+    block = ci_durations.summarize(1, [ci_durations.measure_run(run, [job])], [])
+    assert [(row["step"], row["median"]) for row in block["steps"]] == [
+        ("Run tests", 120), ("Run tests", 10)]

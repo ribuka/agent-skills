@@ -39,7 +39,8 @@ one blank line (a block with 0 runs has only its first two lines):
     recent: <run-id>	<createdAt>	<event>	<headBranch>	wall=<s>	critical=<job>
     pytest: <run-id>	<createdAt>	tests=<n>	seconds=<s>
 
-`step:` lines are the critical job's steps; `shards:` only for shard groups;
+`step:` lines are the critical job's steps in run order (steps of the same
+name stay separate lines); `shards:` only for shard groups;
 `recent:` the newest 5 runs; `pytest:` only with `--pytest-summary`, one per
 recent and previous run whose job of that name logged a pytest summary line
 (`<n> passed ... in <s>s`). Too few runs print
@@ -152,7 +153,8 @@ def measure_run(run: dict, jobs: list[dict]) -> dict:
         for step in sorted(job.get("steps") or [], key=lambda s: s.get("number", 0)):
             span = _timed(step)
             if span is not None:
-                steps[step["name"]] = (span[1] - span[0]).total_seconds()
+                # Step names need not be unique within a job: key by (number, name).
+                steps[(step.get("number", 0), step["name"])] = (span[1] - span[0]).total_seconds()
         result["steps"][job["name"]] = steps
     return result
 
@@ -205,12 +207,13 @@ def _job_stats(recent: list[dict]) -> list[dict]:
 
 
 def _step_stats(recent: list[dict], job: str) -> list[dict]:
-    durations: dict[str, list[float]] = {}
+    durations: dict[tuple[int, str], list[float]] = {}
     for run in recent:
-        for step, seconds in run["steps"].get(job, {}).items():
-            durations.setdefault(step, []).append(seconds)
-    return [{"job": job, "step": step, "median": _whole(statistics.median(values))}
-            for step, values in durations.items()]
+        for key, seconds in run["steps"].get(job, {}).items():
+            durations.setdefault(key, []).append(seconds)
+    return [{"job": job, "number": number, "step": name,
+             "median": _whole(statistics.median(values))}
+            for (number, name), values in sorted(durations.items())]
 
 
 def _shard_stats(recent: list[dict]) -> list[dict]:
