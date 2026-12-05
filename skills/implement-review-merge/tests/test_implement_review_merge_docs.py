@@ -342,3 +342,9 @@ def test_unattended_runs_document_the_runner_contract() -> None:
         assert phrase in unattended
     for caller in ("detoxer", "lookback"):
         assert caller not in SKILL_MD.read_text(encoding="utf-8")
+
+
+def test_skill_does_not_name_its_callers() -> None:
+    paths = [SKILL_MD, *(SKILL_DIR / "references").glob("*.md")]
+    for path in paths:
+        assert "refine-issue" not in path.read_text(encoding="utf-8"), path

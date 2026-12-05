@@ -1,6 +1,6 @@
 ---
 name: refine-issue
-description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no GitHub remote) or update the existing one with `gh issue edit`. Use when asked to refine, clarify, or write up an issue, e.g. "refine-issue #42", "この要望を issue にして", "issue 12 を詰めて".
+description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no GitHub remote) or update the existing one with `gh issue edit`; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when asked to refine, clarify, or write up an issue, e.g. "refine-issue #42", "この要望を issue にして", "issue 12 を詰めて".
 disable-model-invocation: false
 ---
 
@@ -62,6 +62,12 @@ The template's section headings (`## Background`, `## Goal`,
 
 If the input is both (an issue number plus extra requests), use Update mode
 and treat the extra requests as additional requirements.
+
+**`--implement`:** when the arguments include `--implement`, or the user's
+own message asks to implement the issue after filing it (e.g.
+"起票してから実装まで", "実装まで進めて"), run step 10 after step 9. It works
+in both modes and combines with `--no-interview`; without
+`--no-interview`, interview first as usual.
 
 ## Workflow
 
@@ -274,3 +280,31 @@ gh repo view --json nameWithOwner --jq .nameWithOwner
 
 Report the issue URL or the file path, and list the decisions made in the
 interview and the decisions marked `[auto]`.
+
+### 10. Implement (only with `--implement`)
+
+- If step 8 saved a markdown file instead of a GitHub issue, do not
+  implement; report that there is no GitHub issue to implement and end.
+- Implement the issue this run created (Create mode) or updated (Update
+  mode). When the work was split into several issues, implement them one at
+  a time in the order they were created, repeating the steps below for each.
+
+For each issue:
+
+1. Prepare a new branch from the latest default branch:
+   - If `git status --porcelain` prints anything, do not implement; report
+     the uncommitted changes and stop.
+   - Get the default branch with
+     `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`,
+     then run `git fetch origin`.
+   - Name the branch `issue-<number>`. If that name already exists locally
+     (`git show-ref --verify --quiet refs/heads/<name>`) or on origin
+     (`git ls-remote --exit-code --heads origin <name>`), use the first
+     free one of `issue-<number>-2`, `issue-<number>-3`, ...
+   - `git switch -c <name> origin/<default-branch>`.
+2. Run the implement-review-merge skill in Standalone mode to implement the
+   issue on that branch through to merge. Put `Closes #<number>` in the pull
+   request body.
+3. If the issue was not merged (including when that skill stopped to ask
+   the user), stop there and report the issues left filed but not
+   implemented, by number.
