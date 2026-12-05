@@ -36,8 +36,14 @@ the fingerprint kind of [candidate.md](candidate.md).
   `step:` medians; for an existing shard group, the test step is one
   shard's test step times the current number of shards. Take the smallest
   `N` that brings one shard below the next job's median: more shards do
-  not shorten the whole CI time and only add setup and billed minutes. The
-  new whole CI time is about `max(next job, one shard)`.
+  not shorten the whole CI time and only add setup and billed minutes.
+  When no `N` can (the next job's median is at most the setup, e.g. there
+  is no other job), take the largest `N` whose step up from `N - 1` shards
+  still saves at least the critical job's recent `max - min` (the test step
+  divided by `N - 1` minus the test step divided by `N`); that saving
+  shrinks as `N` grows, so the `N` is finite. When even 2 shards save less
+  than that over 1, there is no `shard` candidate. The new whole CI time is
+  about `max(next job, one shard)`.
 - **Watch:** how the tests are divided: recorded durations (e.g.
   pytest-split) balance time but need the durations file kept current; the
   remainder of the collection order divided by `N` needs no file but

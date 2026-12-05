@@ -135,6 +135,16 @@ def test_signals_leave_out_occasional_jobs_and_flag_a_long_critical_job_alone() 
     assert "occasional jobs left out" in signals
 
 
+def test_shard_count_is_finite_even_when_no_shard_gets_below_the_next_job() -> None:
+    remedies = _flat(REFERENCES / "remedies.md")
+    assert "Take the smallest `N` that brings one shard below the next job's median" in remedies
+    assert ("When no `N` can (the next job's median is at most the setup, e.g. there is no "
+            "other job), take the largest `N` whose step up from `N - 1` shards still saves at "
+            "least the critical job's recent `max - min`") in remedies
+    assert "When even 2 shards save less than that over 1, there is no `shard` candidate" \
+        in remedies
+
+
 def test_report_shows_the_runs_of_each_job() -> None:
     report = _flat(REFERENCES / "report.md")
     assert "| Job | Min | Median | Max | Runs |" in report
