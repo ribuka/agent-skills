@@ -803,7 +803,9 @@ Use these checks in steps 12 and 14, against the current PR head:
     no longer finds the terminal it recorded, so it cannot prove the
     process is gone), and what the user should do (in the Orca UI, check
     whether an agent terminal is still running in that worktree, and close
-    it if one is). Finally delete this Run's
+    it if one is). If the checkpoint's `question-status:` is not `none`,
+    close it with `question_status.py stop` (**Asking the user**).
+    Finally delete this Run's
     files with these commands only, from the Coordinator's working
     repository:
     - Temporary directory:
@@ -975,6 +977,26 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   - **Options:** each choice and its consequence.
   - **Recommendation:** the option you recommend and why.
   - **Example reply:** a short reply the user can copy (e.g. `#32: A`).
+- **Show the pending question in Orca.** Ending a turn marks the
+  Coordinator done in Orca like any other turn, so a question alone shows
+  nowhere on Orca's home screens and sends no notification. While any
+  question is unanswered, keep one question-status terminal open for the
+  Run:
+  `uv run --no-project <skill-dir>/scripts/question_status.py start --orca <orca> --title "返事待ち: <Issue/PR numbers>" --message "<one-line summary and example reply>"`.
+  It opens a separate Orca terminal in this worktree that Orca lists as
+  blocked (ブロック中) under that title and sends a needs-input push
+  notification for. Nothing waits on it: end the turn as usual. Record the
+  printed handle as `question-status: <handle>` in the checkpoint.
+  - When a question is added while one is open, run `stop` (below), then
+    `start` again covering every pending question; this notifies again.
+  - When no question remains unanswered, run
+    `uv run --no-project <skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <handle>`
+    and record `question-status: none`.
+  - `start` prints `question-status: started <handle>`; `stop` prints
+    `question-status: stopped <handle>`, or `question-status: gone <handle>`
+    when Orca no longer knows the handle (nothing left to close). On exit
+    `1` (`error: <reason>`), state the error in one line and continue; the
+    question in the final message still stands.
 - Explain terms the user may not know (e.g. Git submodules) inside the
   question.
 - Ask related pending questions together in one message, numbered, instead
