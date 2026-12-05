@@ -41,9 +41,32 @@ def test_merge_prep_worker_starts_from_spec_in_pr_worktree() -> None:
     merge_prep_step = skill.split("13. When a merge-preparation worker slot is free", 1)[1].split("14. ", 1)[0]
     assert "`start_worker.py`" in merge_prep_step
     assert ('`--spec "<handoff>" --task-title "#<issue> PR #<pr> merge prep" '
-            "--worktree branch:<branch> --agent <agent> --model <merge-model> "
+            "--worktree id:<worktree-id> --agent <agent> --model <merge-model> "
             "--effort <merge-effort>`") in merge_prep_step
     assert "do not pass `--task <task_id>`" in merge_prep_step
+
+
+
+def test_existing_worktrees_are_selected_by_worktree_id() -> None:
+    docs = [SKILL_MD, *sorted((SKILL_DIR / "references").glob("*.md"))]
+    for doc in docs:
+        assert "branch:<branch>" not in doc.read_text(encoding="utf-8"), doc.name
+    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    merge_prep_step = skill.split("13. When a merge-preparation worker slot is free", 1)[1].split(" 14. ", 1)[0]
+    for text in ("`worktree:` line of its implementation start",
+                 "`workspace` field of `worker-show --dispatch <implementation-dispatch-id> --json`",
+                 "`selector_ambiguous`"):
+        assert text in merge_prep_step
+    starting = skill.split("### Starting workers", 1)[1].split("A ready receipt", 1)[0]
+    for text in ("`worktree:`", "the worktree ID from a `worktree: <id>` line",
+                 "`error: <code>[: <message>]`", "`next: <step>`", "never repeat the same arguments"):
+        assert text in starting
+    waiting = " ".join(WAITING.read_text(encoding="utf-8").split())
+    assert "worktree ID (`<repoId>::<absolute path>`, from `start_worker.py`'s `worktree:` line)" in waiting
+    for ref in (QUOTA_PAUSE, SKILL_DIR / "references" / "review-quota-retry.md"):
+        text = " ".join(ref.read_text(encoding="utf-8").split())
+        assert "--worktree id:<worktree-id>" in text
+        assert "`SKILL.md` step 13 says" in text
 
 
 def test_findings_status_and_followup_candidates() -> None:
@@ -293,7 +316,7 @@ def test_provider_is_explicit_for_config_workers_and_quota() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
     assert "resolve_config.py --agent <agent>" in skill
     assert "Always pass `--agent <agent>`" in skill
-    assert "--worktree branch:<branch> --agent <agent>" in skill
+    assert "--worktree id:<worktree-id> --agent <agent>" in skill
     assert "check --provider <agent>" in skill
     assert "Codex skips Claude setup" in skill
     assert "Codex workers use the Claude reviewer" in " ".join(skill.split())
@@ -610,7 +633,7 @@ def test_workers_start_through_detailed_receipt_classifier() -> None:
         assert code in section
     assert "do not rerun" in section
     assert "never route around the breaker" in flat.lower()
-    assert "record the dispatch ID in the checkpoint at once" in flat
+    assert "record the dispatch ID, and the worktree ID from a `worktree: <id>` line when one is printed, in the checkpoint at once" in flat
 
 
 def test_worker_list_reads_every_detailed_page() -> None:
@@ -805,7 +828,7 @@ def test_checkpoint_holds_resume_state() -> None:
     section = " ".join(waiting.split("## Checkpoint", 1)[1].split("\n## ", 1)[0].split())
     for item in ("Run ID, agent, absolute `<orca>` path",
                  "`coordinator-terminal: <handle>`: the Coordinator terminal handle",
-                 "dispatch ID, worktree, branch, PR URL, review count",
+                 "dispatch ID, worktree ID (`<repoId>::<absolute path>`, from `start_worker.py`'s `worktree:` line), branch, PR URL, review count",
                  "IDs of the messages already processed",
                  "head SHA, and absolute deadline",
                  "`wake-at: <ISO-8601 time with offset> <reason>`",
@@ -898,9 +921,9 @@ def test_quota_paused_worker_resume_is_chosen_by_context_size() -> None:
     assert "## Worker stopped by the quota pause" in reference
     for text in ("worker-keep-open --dispatch <dispatch_id>",
                  "at or above the threshold, or `unknown`",
-                 "--task <task_id> --retry-of <dispatch_id> --worktree branch:<branch> "
+                 "--task <task_id> --retry-of <dispatch_id> --worktree id:<worktree-id> "
                  "--terminal <worker-terminal>",
-                 "--task <task_id> --retry-of <dispatch_id> --worktree branch:<branch> "
+                 "--task <task_id> --retry-of <dispatch_id> --worktree id:<worktree-id> "
                  "--agent <agent> --model <model> --effort <effort>",
                  "Do not create a new Task with `--spec`"):
         assert text in reference
@@ -1538,7 +1561,7 @@ def test_worker_terminal_placeholder_differs_from_coordinator_handle() -> None:
     pause = " ".join(QUOTA_PAUSE.read_text(encoding="utf-8").split())
     assert "--terminal <handle>" not in pause
     assert "the worker's terminal handle (`<worker-terminal>`)" in pause
-    assert "where `<worker-terminal>` is the worker's terminal handle you recorded" in pause
+    assert "`<worker-terminal>` is the worker's terminal handle you recorded" in pause
 
 
 def test_waiting_section_warns_about_agent_sleep() -> None:

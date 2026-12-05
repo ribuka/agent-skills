@@ -11,14 +11,20 @@ worker-start's exit code (with --full it exits 1 for anything but ready):
   failed      state "failed" or any other "outcome_unknown": do not rerun.
   invalid     no JSON, an error envelope, or a field the decision needs is
               missing or malformed: treat it as a failed start; do not rerun.
+              For an error envelope, its `error.code` / `error.message` and
+              each of `error.data.nextSteps` are printed as `error:` /
+              `next:` lines.
 
 A ready start whose `launch.effective` model or effort differs from the
 requested `--model` / `--effort` is reported as `launch-mismatch`.
 
 Output: `start: <class>` followed by the fields the Coordinator records
-(`dispatch`, `task`, `run`, `effective`, `failed-stage`, `error`, `next`,
-`next-command`). Exit status: 0 ready, 1 failed, 2 invalid, 3 unobserved,
-4 ready with a launch mismatch.
+(`dispatch`, `worktree`, `task`, `run`, `effective`, `failed-stage`, `error`,
+`next`, `next-command`). `worktree` is the `id` of the receipt's first
+`effects` entry of kind `worktree` (`<repoId>::<absolute path>`, for
+`--worktree id:<id>`), printed in every class whose receipt has one.
+Exit status: 0 ready, 1 failed, 2 invalid, 3 unobserved, 4 ready with a
+launch mismatch.
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from orca_command import run_stdout
 TIMEOUT_SECONDS = 900
 EXIT = {"ready": 0, "failed": 1, "invalid": 2, "unobserved": 3, "mismatch": 4}
 OWN_FLAGS = ("--json", "--full")
+NO_RECEIPT = "error: worker-start returned no detailed receipt"
 
 
 def option(args: list[str], name: str) -> str | None:
@@ -44,18 +51,50 @@ def option(args: list[str], name: str) -> str | None:
     return None
 
 
+def error_lines(envelope: object) -> list[str]:
+    """Return the `error:` and `next:` lines for an Orca error envelope."""
+    error = envelope.get("error") if isinstance(envelope, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    if not isinstance(code, str) or not code:
+        return [NO_RECEIPT]
+    message = error.get("message")
+    lines = [f"error: {code}: {message}" if isinstance(message, str) and message
+             and message != code else f"error: {code}"]
+    data = error.get("data")
+    steps = data.get("nextSteps") if isinstance(data, dict) else None
+    if isinstance(steps, list):
+        lines.extend(f"next: {step}" for step in steps if isinstance(step, str) and step)
+    return lines
+
+
+def worktree_id(result: dict) -> str | None:
+    """Return the id of the receipt's first worktree effect, if any."""
+    effects = result.get("effects")
+    for effect in effects if isinstance(effects, list) else []:
+        if (isinstance(effect, dict) and effect.get("kind") == "worktree"
+                and isinstance(effect.get("id"), str) and effect["id"]):
+            return effect["id"]
+    return None
+
+
 def classify(out: str, requested: dict[str, str | None]) -> tuple[str, list[str]]:
     """Return (class, output lines) for a worker-start --json --full receipt."""
     try:
-        result = json.loads(out)["result"]
-    except (ValueError, KeyError, TypeError):
-        return "invalid", ["error: worker-start returned no detailed receipt"]
+        envelope = json.loads(out)
+    except ValueError:
+        return "invalid", [NO_RECEIPT]
+    if not isinstance(envelope, dict) or "result" not in envelope:
+        return "invalid", error_lines(envelope)
+    result = envelope["result"]
     if not isinstance(result, dict):
         return "invalid", ["error: worker-start receipt has no result object"]
     state, dispatch = result.get("state"), result.get("dispatchId")
     if not isinstance(state, str) or not isinstance(dispatch, str) or not dispatch:
         return "invalid", ["error: receipt is missing state or dispatchId"]
     lines = [f"dispatch: {dispatch}"]
+    worktree = worktree_id(result)
+    if worktree:
+        lines.append(f"worktree: {worktree}")
     for key, label in (("taskId", "task"), ("runId", "run")):
         if isinstance(result.get(key), str):
             lines.append(f"{label}: {result[key]}")

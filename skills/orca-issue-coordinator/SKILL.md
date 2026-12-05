@@ -145,8 +145,10 @@ uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <worker
 
 It runs `worker-start ... --json --full` once and judges the detailed receipt
 by its `state` / `stage` fields, not by `worker-start`'s exit code. It prints
-`start: <class>` and the `dispatch:`, `task:`, `run:`, and `effective:` lines;
-record the dispatch ID in the checkpoint at once. Exit codes:
+`start: <class>` and the `dispatch:`, `worktree:`, `task:`, `run:`, and
+`effective:` lines; record the dispatch ID, and the worktree ID from a
+`worktree: <id>` line when one is printed, in the checkpoint at once. Exit
+codes:
 
 - `0` ready: the receipt's `launch.effective` matches the requested agent,
   model, and effort.
@@ -158,7 +160,12 @@ record the dispatch ID in the checkpoint at once. Exit codes:
   `references/recovery-and-cleanup.md`.
 - `2` invalid (no detailed receipt, or a field the decision needs is missing):
   treat it as a failed start and do not rerun; reconcile with
-  `list_workers.py` (step 10) before anything else.
+  `list_workers.py` (step 10) before anything else. When Orca returned an
+  error, its code and next steps follow as `error: <code>[: <message>]` and
+  `next: <step>` lines. When a `next:` line says how to fix the arguments
+  (such as a more exact selector) and the reconciliation shows no worker
+  started, start once more with the arguments fixed as it says; never
+  repeat the same arguments.
 - `4` launch mismatch: the worker runs with other launch preferences than
   requested. Handle it like a provider rejection (below).
 
@@ -518,7 +525,7 @@ only after the user confirms.
    until the earlier PR is merged or waiting for the user (step 5).
 9. Then save the checkpoint and end the turn; Orca wakes you (see
    **Waiting**). Never run a watcher, a waiter, or a `check` loop.
-10. Track each Task's worktree, branch, PR URL, review status, review count,
+10. Track each Task's worktree ID, branch, PR URL, review status, review count,
     blockers, CI-verified head and CI result, and `unmet/unverified
     acceptance criteria:`. Apply **Unmet or unverified acceptance
     criteria** below to each handoff. Verify reports
@@ -635,7 +642,14 @@ Use these checks in steps 12 and 14, against the current PR head:
     **Orchestration worker / Merge preparation** mode in the PR's existing
     worktree, with `start_worker.py` (**Starting workers**) and these
     arguments, using the merge-preparation model and effort from step 0:
-    `--spec "<handoff>" --task-title "#<issue> PR #<pr> merge prep" --worktree branch:<branch> --agent <agent> --model <merge-model> --effort <merge-effort>`.
+    `--spec "<handoff>" --task-title "#<issue> PR #<pr> merge prep" --worktree id:<worktree-id> --agent <agent> --model <merge-model> --effort <merge-effort>`.
+    `<worktree-id>` is the Task's worktree ID in the checkpoint (the
+    `worktree:` line of its implementation start). When the checkpoint has
+    none, take it from the `workspace` field of
+    `worker-show --dispatch <implementation-dispatch-id> --json`. Never
+    select an existing worktree with a `branch:` selector: another repository
+    can have a worktree of the same branch name, and the start fails with
+    `selector_ambiguous`.
     The Implementation Task is already completed and cannot be started again,
     so do not pass `--task <task_id>`. Do not reuse the implementation
     worker's conversation. The `<handoff>` is short:
