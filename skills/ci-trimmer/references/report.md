@@ -28,9 +28,9 @@ One subsection per workflow, from the `ci_durations.py` output:
 | Trend | recent median <s>, previous median <s>, previous p75 <s>, growing <yes/no>, or skipped (<reason>) |
 | Per pull request | <x> runs |
 
-| Job | Min | Median | Max |
-|-----|-----|--------|-----|
-| <job> | <s> | <s> | <s> |
+| Job | Min | Median | Max | Runs |
+|-----|-----|--------|-----|------|
+| <job> | <s> | <s> | <s> | <k>/<n> |
 
 | Shard group | Jobs | Spread median | Spread max |
 |-------------|------|---------------|------------|
@@ -48,7 +48,7 @@ Leave out the shard table when there are no shard groups.
 | Signal | Present | Evidence |
 |--------|---------|----------|
 | Growing | yes / no / skipped | the `trend:` line |
-| Structural imbalance | yes / no | the `shards:` or `step:` lines |
+| Structural imbalance | yes / no | the `job:`, `shards:`, or `step:` lines |
 | Near timeout | yes / no | `timeout-minutes`, the critical job's max and `max - min` |
 
 ## Cause
