@@ -75,7 +75,7 @@ everywhere. Update it before ending every turn and right after every
 - `awaiting-external-dependency: #<m> -> #<n> ...`: each **Dependency
   outside the Run** (step 3) still waiting for the user's reply; its Tasks
   stay held until then.
-- `question-status: <handle> | none`: the question-status terminal kept open
+- `question-status: <question-handle> | none`: the question-status terminal kept open
   while a question to the user is unanswered (`SKILL.md` **Asking the
   user**).
 - `skill-checkout-frozen: <sha|no>` as `local_main.py freeze` printed it

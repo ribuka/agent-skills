@@ -804,7 +804,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     process is gone), and what the user should do (in the Orca UI, check
     whether an agent terminal is still running in that worktree, and close
     it if one is). If the checkpoint's `question-status:` is not `none`,
-    close it with `question_status.py stop` (**Asking the user**).
+    close it with `question_status.py stop --terminal <question-handle>`
+    (**Asking the user**).
     Finally delete this Run's
     files with these commands only, from the Coordinator's working
     repository:
@@ -986,14 +987,17 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   It opens a separate Orca terminal in this worktree that Orca lists as
   blocked (ブロック中) under that title and sends a needs-input push
   notification for. Nothing waits on it: end the turn as usual. Record the
-  printed handle as `question-status: <handle>` in the checkpoint.
+  printed handle as `question-status: <question-handle>` in the checkpoint.
+  `<question-handle>` is always that checkpoint value, never the
+  Coordinator's own `<handle>`: `stop` closes the whole tab of the terminal
+  it is given.
   - When a question is added while one is open, run `stop` (below), then
     `start` again covering every pending question; this notifies again.
   - When no question remains unanswered, run
-    `uv run --no-project <skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <handle>`
+    `uv run --no-project <skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <question-handle>`
     and record `question-status: none`.
-  - `start` prints `question-status: started <handle>`; `stop` prints
-    `question-status: stopped <handle>`, or `question-status: gone <handle>`
+  - `start` prints `question-status: started <question-handle>`; `stop` prints
+    `question-status: stopped <question-handle>`, or `question-status: gone <question-handle>`
     when Orca no longer knows the handle (nothing left to close). On exit
     `1` (`error: <reason>`), state the error in one line and continue; the
     question in the final message still stands.

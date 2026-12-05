@@ -326,14 +326,16 @@ def test_pending_questions_show_in_orca_without_blocking_the_coordinator() -> No
     section = " ".join(skill.split("## Asking the user", 1)[1].split("\n## ", 1)[0].split())
     for phrase in ("**Show the pending question in Orca.**",
                    "<skill-dir>/scripts/question_status.py start --orca <orca> --title",
-                   "<skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <handle>",
+                   "<skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <question-handle>",
                    "blocked (ブロック中)", "needs-input push notification",
                    "Nothing waits on it: end the turn as usual.",
-                   "`question-status: <handle>`", "`question-status: none`",
-                   "`question-status: started <handle>`", "`question-status: gone <handle>`"):
+                   "never the Coordinator's own `<handle>`",
+                   "`question-status: <question-handle>`", "`question-status: none`",
+                   "`question-status: started <question-handle>`", "`question-status: gone <question-handle>`"):
         assert phrase in section, phrase
     step = skill.split("17. Mark only confirmed merged Issues", 1)[1].split("## Quota control", 1)[0]
-    assert step.index("`question_status.py stop`") < step.index("scripts/cleanup_run.py")
+    assert (step.index("`question_status.py stop --terminal <question-handle>`")
+            < step.index("scripts/cleanup_run.py"))
     waiting = " ".join(WAITING.read_text(encoding="utf-8").split())
     resume = waiting.split("## On every resume", 1)[1].split("\n## ", 1)[0]
     assert "Match `question-status:` to the pending questions" in resume
@@ -812,7 +814,7 @@ def test_checkpoint_holds_resume_state() -> None:
                  "do not run the check again",
                  "find that dispatch with `list_workers.py` instead of starting a second worker",
                  "`awaiting-external-dependency: #<m> -> #<n> ...`",
-                 "`question-status: <handle> | none`",
+                 "`question-status: <question-handle> | none`",
                  "for removals the user chose for a **Dependency outside the Run** (step 3)",
                  "copy them as reported, never summarized"):
         assert item in section, item
