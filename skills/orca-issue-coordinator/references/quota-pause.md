@@ -181,8 +181,9 @@ phases or duplicating dispatches:
   conversation** method and whose kept-open terminal is still available:
   start it again in its own conversation with `start_worker.py`
   (`SKILL.md` **Starting workers**) and
-  `--task <task_id> --retry-of <dispatch_id> --worktree branch:<branch> --terminal <worker-terminal>`,
-  where `<worker-terminal>` is the worker's terminal handle you recorded (no
+  `--task <task_id> --retry-of <dispatch_id> --worktree id:<worktree-id> --terminal <worker-terminal>`,
+  where `<worktree-id>` is the Task's worktree ID, found as `SKILL.md` step 13
+  says, and `<worker-terminal>` is the worker's terminal handle you recorded (no
   `--model` / `--effort`; they cannot combine with `--terminal`). After
   verifying its next `worker_done`, release the terminal you kept open as
   `SKILL.md` step 11 says.
@@ -197,8 +198,9 @@ phases or duplicating dispatches:
     depends on a merge-preparation Task, so its failed Task blocks nothing.
   - **Implementation:** retry the same failed Task with one fresh worker in
     the existing worktree (within `MAX_IMPL_WORKERS`), with `start_worker.py` and
-    `--task <task_id> --retry-of <dispatch_id> --worktree branch:<branch> --agent <agent> --model <model> --effort <effort>`
-    (the phase's model and effort from `SKILL.md` step 0). Do not create a
+    `--task <task_id> --retry-of <dispatch_id> --worktree id:<worktree-id> --agent <agent> --model <model> --effort <effort>`
+    (the phase's model and effort from `SKILL.md` step 0; `<worktree-id>` as
+    `SKILL.md` step 13 says). Do not create a
     new Task with `--spec`: the failed Task would stay failed and block the
     Tasks that depend on it. The retried Task keeps its brief; the new
     worker asks for the handoff, then rebuilds the state (PR, review count,

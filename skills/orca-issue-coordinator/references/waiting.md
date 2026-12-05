@@ -80,7 +80,8 @@ everywhere. Update it before ending every turn and right after every
   user**).
 - `skill-checkout-frozen: <sha|no>` as `local_main.py freeze` printed it
   (needed by `local_main.py finish` at the end of the Run).
-- Per Task: phase, dispatch ID, worktree, branch, PR URL, review count, open
+- Per Task: phase, dispatch ID, worktree ID (`<repoId>::<absolute path>`,
+  from `start_worker.py`'s `worktree:` line), branch, PR URL, review count, open
   findings, blockers, `unmet/unverified acceptance criteria:` with reasons,
   `restated acceptance criteria:`,
   any draft comment for remaining criteria (comment URL, criteria, reasons,
