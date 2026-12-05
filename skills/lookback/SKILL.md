@@ -1,6 +1,6 @@
 ---
 name: lookback
-description: Look back on how a skill actually ran - read the sessions that used it since it took its current form (or the current session), find where the run went wrong or wasted effort, separate one-off agent mistakes from problems in the skill itself, and file the skill problems worth fixing as implementation-ready GitHub issues (refined with the refine-issue skill), skipping ones already filed or rejected. Never edits the skill. Use when asked to review or reflect on a skill's runs, e.g. "lookback orca-issue-coordinator", "/lookback", "このスキルの実行を振り返って", "今回の作業を振り返って改善点を起票して".
+description: Look back on how a skill actually ran - read the sessions that used it since it took its current form (or the current session), find where the run went wrong or wasted effort, separate one-off agent mistakes from problems in the skill itself, and file the skill problems worth fixing as implementation-ready GitHub issues (refined with the refine-issue skill), skipping ones already filed or rejected. Never edits the skill itself; optionally implements the filed issues through to merge when configured. Use when asked to review or reflect on a skill's runs, e.g. "lookback orca-issue-coordinator", "/lookback", "このスキルの実行を振り返って", "今回の作業を振り返って改善点を起票して".
 disable-model-invocation: true
 ---
 
@@ -11,9 +11,11 @@ invocation reviews one skill (or the skills used in the current session).
 
 ## Rules
 
-- Read-only on every skill and every repository: never edit, format, or
-  commit files. The only writes are issues (with the fingerprint marker in
-  their bodies), labels, and issue comments, all in step 6.
+- Steps 1-7 are read-only on every skill and every repository: never
+  edit, format, or commit files. Their only writes are issues (with the
+  fingerprint marker in their bodies), labels, and issue comments, all in
+  step 6. Code changes happen only in step 8, by the implementer it
+  starts, and only when `IMPLEMENT_FILED_ISSUES` is `true`.
 - Review only runs of the skill in its current form. A finding from a run
   of an older version is noise unless the current `SKILL.md`, references,
   and scripts still allow it. Check every finding against the current files
@@ -37,7 +39,7 @@ invocation reviews one skill (or the skills used in the current session).
 | (none) | Review the current session: every skill invoked in it, with this conversation as the evidence. |
 | `<skill>` | Review the past sessions that used `<skill>` since it took its current form. |
 | `--since <ref\|date>` | Start the window at that commit or date instead (e.g. to include runs before a typo fix). |
-| `--dry-run` | Skip filing (step 6); report every finding as unfiled. |
+| `--dry-run` | Skip filing and implementing (steps 6 and 8); report every finding as unfiled. |
 
 ## Configuration
 
@@ -56,6 +58,8 @@ report its `error:` line and stop.
 | `MAX_ISSUES_PER_RUN` | Upper bound on findings filed in one run. |
 | `ISSUE_LABEL` | Label put on every filed issue; also used to find past ones. |
 | `CONFIRM_BEFORE_PUBLISH` | `true`: ask for approval of each finding before it is filed. |
+| `IMPLEMENT_FILED_ISSUES` | `true`: after the report, implement each filed issue through to merge (step 8). |
+| `IMPLEMENT_WITH` | How step 8 implements: `new-session` or `orca`. |
 
 ## Workflow
 
@@ -160,3 +164,52 @@ Delete the temporary files afterwards.
 Write the report in your final response, with the sections and tables in
 [report.md](references/report.md). The session log is the only place
 unfiled findings are kept.
+
+If `IMPLEMENT_FILED_ISSUES` is `false`, stop here.
+
+### 8. Implement (only when `IMPLEMENT_FILED_ISSUES` is `true`)
+
+Skip this step with `--dry-run` or when step 6 filed no issue. Otherwise
+implement the issues step 6 created, all in `repo`, by `IMPLEMENT_WITH`,
+highest score first (issues split from one finding in the order
+refine-issue created them). A finding that was not filed (rejected at
+approval, or not filed for any other reason) is not implemented.
+
+**`new-session` (default):** start the unattended runner of the
+implement-review-merge skill, detached, and do not wait for it. It
+implements the issues one at a time in the given order, each in a new
+unattended session of the agent running this one (`claude` or `codex`)
+that runs the implement-review-merge skill in Standalone mode, on a new
+branch `lookback/issue-<number>` from the latest `origin/<default-branch>`,
+in its own git worktree (this checkout is not touched). It stops at the
+first issue that is not merged and comments the reason on that issue; the
+rest stay filed and not started.
+
+```bash
+uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py \
+  --agent <claude|codex> --base <default-branch> --branch-prefix lookback --detach \
+  --repo <repo> --issues <number> <number> ...
+```
+
+It prints `started: <pid>` and `summary: <path>` (the run summary, written
+when the run ends) and exits 0; exit 1 means nothing was started (`error:`
+on stderr; the issues stay filed). Report the two lines, or the error;
+this session's work ends here.
+
+**`orca`:** hand the filed issues to a new Orca agent that runs the
+orca-issue-coordinator skill as the Coordinator (its workers implement them
+in parallel and it merges them one at a time), and do not wait for it.
+Select the Orca executable as the orca-cli skill says (`ORCA_CLI_COMMAND`
+if set, otherwise `orca`), then start the agent running this one
+(`claude` or `codex`) in this checkout, as a terminal: the Coordinator must
+run in an Orca terminal.
+
+```bash
+<orca> agent launch --agent <claude|codex> --surface terminal --json \
+  --prompt "Use the orca-issue-coordinator skill to coordinate GitHub issues #<number> #<number> ... through to merge."
+```
+
+The handoff is done when `result.launch.prompt.outcome` is `journaled` or
+`handed-to-terminal`: report the agent handle (`result.launch.outcome.handle`)
+and the issue numbers; this session's work ends here. If the launch fails
+(e.g. Orca is not running), report its error; the issues stay filed.

@@ -21,17 +21,14 @@ import json
 import sys
 from pathlib import Path
 
-INTEGER_KEYS = ("MAX_ISSUES_PER_RUN", "SCAN_WINDOW_DAYS", "IMPLEMENT_TIMEOUT_SECONDS")
+INTEGER_KEYS = ("MAX_ISSUES_PER_RUN", "SCAN_WINDOW_DAYS")
 EMPTY_ALLOWED_KEYS = ("SCAN_WINDOW_DAYS",)
 BOOLEAN_KEYS = ("CONFIRM_BEFORE_PUBLISH", "IMPLEMENT_FILED_ISSUES")
 CHOICE_KEYS = {
     "IMPLEMENT_WITH": ("new-session", "orca"),
-    "CLAUDE_PERMISSION_MODE": ("acceptEdits", "auto", "bypassPermissions", "dontAsk"),
-    "CODEX_SANDBOX": ("workspace-write", "danger-full-access"),
 }
 CONFIG_KEYS = ("MAX_ISSUES_PER_RUN", "SCAN_WINDOW_DAYS", "ISSUE_LABEL",
-               "CONFIRM_BEFORE_PUBLISH", "IMPLEMENT_FILED_ISSUES", "IMPLEMENT_WITH",
-               "IMPLEMENT_TIMEOUT_SECONDS", "CLAUDE_PERMISSION_MODE", "CODEX_SANDBOX")
+               "CONFIRM_BEFORE_PUBLISH", "IMPLEMENT_FILED_ISSUES", "IMPLEMENT_WITH")
 CONFIG_FILES = ("config.conf", "config.local.conf")
 SKILL_DIR = Path(__file__).resolve().parent.parent
 

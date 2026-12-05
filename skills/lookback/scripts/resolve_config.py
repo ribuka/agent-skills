@@ -21,8 +21,10 @@ import sys
 from pathlib import Path
 
 INTEGER_KEYS = ("MAX_SESSIONS", "MAX_ISSUES_PER_RUN")
-BOOLEAN_KEYS = ("CONFIRM_BEFORE_PUBLISH",)
-CONFIG_KEYS = ("MAX_SESSIONS", "MAX_ISSUES_PER_RUN", "ISSUE_LABEL", "CONFIRM_BEFORE_PUBLISH")
+BOOLEAN_KEYS = ("CONFIRM_BEFORE_PUBLISH", "IMPLEMENT_FILED_ISSUES")
+CHOICE_KEYS = {"IMPLEMENT_WITH": ("new-session", "orca")}
+CONFIG_KEYS = ("MAX_SESSIONS", "MAX_ISSUES_PER_RUN", "ISSUE_LABEL", "CONFIRM_BEFORE_PUBLISH",
+               "IMPLEMENT_FILED_ISSUES", "IMPLEMENT_WITH")
 CONFIG_FILES = ("config.conf", "config.local.conf")
 SKILL_DIR = Path(__file__).resolve().parent.parent
 
@@ -37,6 +39,8 @@ def _check_value(key: str, value: str, where: str) -> None:
         raise ConfigError(f"{where}: {key}={value} is not an integer >= 1")
     if key in BOOLEAN_KEYS and value not in ("true", "false"):
         raise ConfigError(f"{where}: {key}={value} is not true or false")
+    if key in CHOICE_KEYS and value not in CHOICE_KEYS[key]:
+        raise ConfigError(f"{where}: {key}={value} is not one of {' | '.join(CHOICE_KEYS[key])}")
 
 
 def read_config_file(path: Path) -> dict[str, str]:

@@ -75,7 +75,6 @@ stop without scanning.
 | `CONFIRM_BEFORE_PUBLISH` | `true`: ask for approval of each candidate before it is refined and filed. |
 | `IMPLEMENT_FILED_ISSUES` | `true`: after filing, implement each filed issue through to merge (step 8). |
 | `IMPLEMENT_WITH` | How step 8 implements: `new-session` or `orca`. |
-| `IMPLEMENT_TIMEOUT_SECONDS`, `CLAUDE_PERMISSION_MODE`, `CODEX_SANDBOX` | Used by `implement_issues.py` (`new-session`) only. |
 
 ## Workflow
 
@@ -207,18 +206,18 @@ Skip this step with `--dry-run` or when no issue was filed. Otherwise
 implement the filed issues by `IMPLEMENT_WITH`, highest score first
 (issues split from one candidate in the order refine-issue created them).
 
-**`new-session` (default):** start the coordinator script, detached, and
-do not wait for it. It implements the issues one at a time in the given
-order, each in a new unattended session of the agent running this one
-(`claude` or `codex`) that runs the implement-review-merge skill in
-Standalone mode, on a new branch `detoxer/issue-<number>` from the latest
+**`new-session` (default):** start the unattended runner of the
+implement-review-merge skill, detached, and do not wait for it. It
+implements the issues one at a time in the given order, each in a new
+unattended session of the agent running this one (`claude` or `codex`)
+that runs the implement-review-merge skill in Standalone mode, on a new branch `detoxer/issue-<number>` from the latest
 `origin/<default-branch>`, in its own git worktree (this checkout is not
 touched). It stops at the first issue that is not merged and comments the
 reason on that issue; the rest stay filed and not started.
 
 ```bash
-uv run --no-project ~/.agents/skills/detoxer/scripts/implement_issues.py \
-  --agent <claude|codex> --base <default-branch> --detach \
+uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py \
+  --agent <claude|codex> --base <default-branch> --branch-prefix detoxer --detach \
   --issues <number> <number> ...
 ```
 

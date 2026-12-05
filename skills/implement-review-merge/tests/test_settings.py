@@ -27,9 +27,20 @@ def test_shipped_config_sets_every_key(config: ModuleType) -> None:
 
 def test_without_local_config_uses_config_conf(config: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "config.conf").write_text(
-        "SYNC_LOCAL_MAIN_AFTER_MERGE=false\nCI_REGISTRATION_TIMEOUT_SECONDS=42\n", encoding="utf-8")
+        "SYNC_LOCAL_MAIN_AFTER_MERGE=false\nCI_REGISTRATION_TIMEOUT_SECONDS=42\n"
+        "UNATTENDED_TIMEOUT_SECONDS=60\nUNATTENDED_CLAUDE_PERMISSION_MODE=acceptEdits\n"
+        "UNATTENDED_CODEX_SANDBOX=workspace-write\n", encoding="utf-8")
     assert config.read_config(tmp_path) == {
-        "SYNC_LOCAL_MAIN_AFTER_MERGE": False, "CI_REGISTRATION_TIMEOUT_SECONDS": 42}
+        "SYNC_LOCAL_MAIN_AFTER_MERGE": False, "CI_REGISTRATION_TIMEOUT_SECONDS": 42,
+        "UNATTENDED_TIMEOUT_SECONDS": 60, "UNATTENDED_CLAUDE_PERMISSION_MODE": "acceptEdits",
+        "UNATTENDED_CODEX_SANDBOX": "workspace-write"}
+
+
+def test_shipped_unattended_defaults(config: ModuleType) -> None:
+    values = config.read_config(SKILL_DIR)
+    assert values["UNATTENDED_TIMEOUT_SECONDS"] == 7200
+    assert values["UNATTENDED_CLAUDE_PERMISSION_MODE"] == "bypassPermissions"
+    assert values["UNATTENDED_CODEX_SANDBOX"] == "danger-full-access"
 
 
 def test_local_config_overrides_one_key(config: ModuleType, tmp_path: Path) -> None:
@@ -47,6 +58,11 @@ def test_local_config_overrides_one_key(config: ModuleType, tmp_path: Path) -> N
     ("# c\nCI_REGISTRATION_TIMEOUT_SECONDS=\n", 2,
      "empty value for CI_REGISTRATION_TIMEOUT_SECONDS"),
     ("no equals sign\n", 1, "expected KEY=value"),
+    ("UNATTENDED_TIMEOUT_SECONDS=0\n", 1, "UNATTENDED_TIMEOUT_SECONDS must be a positive integer"),
+    ("UNATTENDED_CLAUDE_PERMISSION_MODE=foo\n", 1, "UNATTENDED_CLAUDE_PERMISSION_MODE must be one "
+     "of acceptEdits | auto | bypassPermissions | dontAsk"),
+    ("UNATTENDED_CODEX_SANDBOX=foo\n", 1,
+     "UNATTENDED_CODEX_SANDBOX must be one of workspace-write | danger-full-access"),
 ])
 def test_invalid_lines_name_file_and_line(config: ModuleType, tmp_path: Path, name: str,
                                           content: str, line: int, problem: str) -> None:
