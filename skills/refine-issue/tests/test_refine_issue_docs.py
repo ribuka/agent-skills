@@ -31,8 +31,26 @@ def test_output_format_matches_template() -> None:
 def test_skill_does_not_name_its_callers() -> None:
     for path in (SKILL_MD, TEMPLATE):
         text = path.read_text(encoding="utf-8")
-        assert "orca-issue-coordinator" not in text
-        assert "implement-review-merge" not in text
+        for caller in ("orca-issue-coordinator", "detoxer", "ci-trimmer", "lookback"):
+            assert caller not in text
+
+
+def test_implement_option_continues_in_the_same_session() -> None:
+    flat = _flat(SKILL_MD)
+    inputs = flat.split("## Inputs", 1)[1].split("## Workflow", 1)[0]
+    for phrase in ("`--implement`", "combines with `--no-interview`", "both modes"):
+        assert phrase in inputs
+    step = flat.split("### 10. Implement (only with `--implement`)", 1)[1]
+    for phrase in ("saved a markdown file", "in the order they were created",
+                   "`git status --porcelain`", "`issue-<number>`", "`issue-<number>-2`",
+                   "`git ls-remote --exit-code --heads origin <name>`",
+                   "`git switch -c <name> origin/<default-branch>`",
+                   "implement-review-merge skill in Standalone mode",
+                   "`Closes #<number>`", "was not merged", "stop there"):
+        assert phrase in step
+    frontmatter = SKILL_MD.read_text(encoding="utf-8").split("\n---", 1)[0]
+    description = frontmatter.split("description:", 1)[1]
+    assert "`--implement`" in description
 
 
 def test_investigation_reads_related_issues_and_prs() -> None:

@@ -27,8 +27,8 @@ How to decide what to verify, how to verify it, and what to report as
 
 ## Restating a criterion's check
 
-Issues written by `refine-issue` give each acceptance criterion an
-`Intent:` (the criterion) and a `Check:` / `Passing:` (one way to check it).
+An Issue may give each acceptance criterion an `Intent:` (the criterion)
+and a `Check:` / `Passing:` (one way to check it).
 
 - When a `Check:` or `Passing:` cannot hold as written (it contradicts the
   Specification or a fact of the current code, a count is wrong, a needed
