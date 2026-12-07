@@ -87,13 +87,18 @@ compatibility from a successful synthetic shell test.
   `{"sent":true|false}`, and always exit 1, including send failure or timeout.
   This is an automation precheck, so its nonzero exit must not be treated as
   an instruction to run the automation's agent. It never schedules anything.
+- `wake-chat --orca <absolute-executable> --session <orca_session_id:ID> --text <text>`:
+  send `<text>` to an Orca chat once with `<orca> agent send <session> <text> --json`,
+  print `{"sent":true}` only when Orca accepted it for that same chat (otherwise
+  `{"sent":false,"error":"<reason>"}`), and always exit 1, as `wake` does.
 - `clear-checkpoint --provider claude|codex --operation <operation-id>`: delete
   `<operation-id>.md` under that provider's `checkpoint_dir` once the operation
   completes. Operation IDs start with a letter or digit and contain only
   letters, digits, `_`, `.`, and `-`. Exit 0 when deleted or already absent,
   1 when deletion failed, 2 on an invalid ID; `--state-dir` applies as for `check`.
 - `check --threshold <percent> --max-age 180 --state-dir "<path>"`: override policy
-  for one call. To change the threshold for every caller (including the
+  for one call. `--max-age` applies to statusLine evidence only; Orca evidence
+  stays fresh for a fixed 360 seconds. To change the threshold for every caller (including the
   statusLine), set `THRESHOLD` in `config.local.conf` (git-ignored, beside
   `config.conf`) instead.
   If changing the display policy, also edit the statusLine command's corresponding

@@ -55,10 +55,15 @@ def agent_show_json(kind: str = "chat", places: list | None = None, ok: bool = T
                                             "places": [place()] if places is None else places}})
 
 
+AGENT_SEND_HELP = ("orca agent send\n\nUsage: orca agent send <id> <text> [--now] "
+                   "[--retry-request <id>] [--json]\n\nSend a message to a chat agent\n")
+
+
 @pytest.fixture
 def cp(monkeypatch: pytest.MonkeyPatch):
     module = load_module()
-    orca_responses: dict[str, tuple[int, str, str]] = {ORCA: (0, status_json(), "")}
+    orca_responses: dict[str, tuple[int, str, str]] = {
+        ORCA: (0, status_json(), ""), "agent send": (0, AGENT_SEND_HELP, "")}
     responses: dict[str, tuple[int, str]] = {
         "gh": (0, "Logged in to github.com"),
         "rev-parse": (0, CHECKOUT),
@@ -80,8 +85,8 @@ def cp(monkeypatch: pytest.MonkeyPatch):
 
     def fake_run_split(cmd: list[str]) -> tuple[int, str, str]:
         calls.append(cmd)
-        if cmd[1:3] == ["agent", "show"]:
-            return orca_responses["agent show"]
+        if cmd[1:3] in (["agent", "show"], ["agent", "send"]):
+            return orca_responses[" ".join(cmd[1:3])]
         return orca_responses[cmd[0]]
 
     executables = {"orca": ORCA}
@@ -106,7 +111,8 @@ def test_all_checks_pass(cp, capsys: pytest.CaptureFixture[str]) -> None:
         "preconditions: ok",
         f"skill-checkout: {CHECKOUT}",
         f"orca-executable: {ORCA}",
-        "coordinator-terminal: term_test",
+        "coordinator-surface: terminal",
+        "coordinator-id: term_test",
     ]
     assert [ORCA, "status", "--json"] in cp.calls
     assert ["gh", "auth", "status"] in cp.calls
@@ -126,7 +132,9 @@ def test_prints_coordinator_terminal_after_orca_executable(
     assert cp.main(args()) == 0
     lines = capsys.readouterr().out.splitlines()
     index = lines.index(f"orca-executable: {ORCA}")
-    assert lines[index + 1] == "coordinator-terminal: term_1f1de89c-d8bd-49c2"
+    assert lines[index + 1:] == ["coordinator-surface: terminal",
+                                 "coordinator-id: term_1f1de89c-d8bd-49c2"]
+    assert "coordinator-terminal:" not in "\n".join(lines)
 
 
 def test_skill_dir_is_the_resolved_script_parent(cp) -> None:
@@ -216,13 +224,15 @@ def test_unverifiable_skill_checkout_stops(cp, capsys: pytest.CaptureFixture[str
     assert expected in capsys.readouterr().out
 
 
-def test_outside_orca_terminal_stops(cp, monkeypatch: pytest.MonkeyPatch,
-                                     capsys: pytest.CaptureFixture[str]) -> None:
+def test_outside_orca_terminal_and_chat_stops(cp, monkeypatch: pytest.MonkeyPatch,
+                                              capsys: pytest.CaptureFixture[str]) -> None:
     monkeypatch.delenv("ORCA_TERMINAL_HANDLE")
     assert cp.main(args()) == 1
     out = capsys.readouterr().out
-    assert "STOP: not running inside an Orca terminal" in out
+    assert ("STOP: not running inside an Orca terminal (ORCA_TERMINAL_HANDLE is not set) or a "
+            f"local Orca chat (`{ORCA} status --json` names no caller.orcaSessionId)") in out
     assert "Do not work around it." in out
+    assert not any(cmd[1:3] == ["agent", "show"] for cmd in cp.calls)
 
 
 def test_blank_terminal_handle_stops(cp, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -241,32 +251,61 @@ def chat(cp, monkeypatch: pytest.MonkeyPatch):
 
 
 @pytest.mark.parametrize("agent", ["claude", "codex"])
-def test_local_chat_asks_for_terminal_handoff(chat, capsys: pytest.CaptureFixture[str],
-                                              agent: str) -> None:
+def test_local_chat_is_the_chat_surface(chat, capsys: pytest.CaptureFixture[str],
+                                        agent: str) -> None:
     chat.orca_responses["agent show"] = (0, agent_show_json(places=[place(agent=agent)]),
                                          CRASHPAD_WARNING)
-    assert chat.main(args()) == 2
+    assert chat.main(args()) == 0
     assert capsys.readouterr().out.splitlines() == [
-        "preconditions: handoff",
+        "preconditions: ok",
+        f"skill-checkout: {CHECKOUT}",
         f"orca-executable: {ORCA}",
-        f"chat-session: {SESSION}",
-        f"chat-agent: {agent}",
-        f"chat-worktree: {WORKTREE}",
+        "coordinator-surface: chat",
+        f"coordinator-id: {SESSION}",
     ]
     assert [ORCA, "agent", "show", SESSION, "--json"] in chat.calls
+    assert [ORCA, "agent", "send", "--help"] in chat.calls
 
 
-def test_chat_with_another_failure_stops_without_handoff(
+def test_chat_worker_with_terminal_handle_is_the_chat_surface(
+        chat, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "structworker_da79b54f")
+    assert chat.main(args()) == 0
+    out = capsys.readouterr().out
+    assert "coordinator-surface: chat" in out
+    assert f"coordinator-id: {SESSION}" in out
+    assert "structworker_" not in out
+
+
+def test_terminal_agent_with_session_is_the_terminal_surface(
+        cp, capsys: pytest.CaptureFixture[str]) -> None:
+    cp.orca_responses[ORCA] = (0, status_json(caller={"orcaSessionId": SESSION}), "")
+    cp.orca_responses["agent show"] = (0, agent_show_json(kind="terminal"), "")
+    assert cp.main(args()) == 0
+    out = capsys.readouterr().out
+    assert "coordinator-surface: terminal" in out
+    assert "coordinator-id: term_test" in out
+    assert not any(cmd[1:3] == ["agent", "send"] for cmd in cp.calls)
+
+
+def test_terminal_without_session_never_runs_agent_show(
+        cp, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cp.main(args()) == 0
+    assert "coordinator-surface: terminal" in capsys.readouterr().out
+    assert not any(cmd[1:3] == ["agent", "show"] for cmd in cp.calls)
+
+
+def test_chat_with_another_failure_reports_only_that_failure(
         chat, capsys: pytest.CaptureFixture[str]) -> None:
     chat.responses["gh"] = (1, "not logged in")
     assert chat.main(args()) == 1
     out = capsys.readouterr().out
-    assert out.count("STOP:") == 2
-    assert "handoff" not in out
-    assert not any(cmd[1:3] == ["agent", "show"] for cmd in chat.calls)
+    assert out.count("STOP:") == 1
+    assert "STOP: `gh auth status` failed" in out
+    assert "coordinator-surface" not in out
 
 
-def test_chat_with_failed_runtime_check_stops_without_handoff(chat) -> None:
+def test_chat_with_failed_runtime_check_stops_without_agent_show(chat) -> None:
     chat.orca_responses[ORCA] = (0, status_json(
         capabilities=[], caller={"orcaSessionId": SESSION}), "")
     assert chat.main(args()) == 1
@@ -276,43 +315,92 @@ def test_chat_with_failed_runtime_check_stops_without_handoff(chat) -> None:
 @pytest.mark.parametrize(("status_caller", "show", "reason"), [
     (None, None, "names no caller.orcaSessionId"),
     ({"orcaSessionId": "  "}, None, "names no caller.orcaSessionId"),
-    ({"orcaSessionId": SESSION}, (1, "", "unknown session"), "failed (exit 1): unknown session"),
-    ({"orcaSessionId": SESSION}, (0, "not json", ""), "returned unexpected output"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(ok=False), ""), "did not return ok"),
     ({"orcaSessionId": SESSION}, (0, agent_show_json(kind="terminal"), ""),
-     "is a `terminal`, not a chat"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[]), ""), "open in 0 places"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(), place()]), ""),
-     "open in 2 places"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(hostId="ssh-box")]), ""),
-     "runs on host `ssh-box`, not `local`"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(agent="gemini")]), ""),
-     "runs agent `gemini`"),
-    ({"orcaSessionId": SESSION}, (0, agent_show_json(places=[place(worktreeId="")]), ""),
-     "has no worktreeId"),
+     f"the caller {SESSION} is not a chat"),
 ])
-def test_unconfirmed_chat_stops_with_reason(chat, capsys: pytest.CaptureFixture[str],
-                                            status_caller: dict | None,
-                                            show: tuple[int, str, str] | None,
-                                            reason: str) -> None:
+def test_neither_terminal_nor_chat_stops_with_reason(
+        chat, capsys: pytest.CaptureFixture[str], status_caller: dict | None,
+        show: tuple[int, str, str] | None, reason: str) -> None:
     chat.orca_responses[ORCA] = (0, status_json(caller=status_caller), "")
     if show is not None:
         chat.orca_responses["agent show"] = show
     assert chat.main(args()) == 1
     out = capsys.readouterr().out
     assert "STOP: not running inside an Orca terminal" in out
-    assert "not handed off to a terminal:" in out
     assert reason in out
-    assert "preconditions: handoff" not in out
+    assert "coordinator-surface" not in out
     if show is None:
         assert not any(cmd[1:3] == ["agent", "show"] for cmd in chat.calls)
 
 
-def test_terminal_caller_never_runs_agent_show(cp, capsys: pytest.CaptureFixture[str]) -> None:
-    cp.orca_responses[ORCA] = (0, status_json(caller={"orcaSessionId": SESSION}), "")
-    assert cp.main(args()) == 0
-    assert "coordinator-terminal: term_test" in capsys.readouterr().out
-    assert not any(cmd[1:3] == ["agent", "show"] for cmd in cp.calls)
+@pytest.mark.parametrize(("show", "reason"), [
+    ((1, "", "unknown session"), "failed (exit 1): unknown session"),
+    ((0, "not json", ""), "returned unexpected output"),
+    ((0, agent_show_json(ok=False), ""), "did not return ok"),
+    ((0, agent_show_json(places=[]), ""), "open in 0 places"),
+    ((0, agent_show_json(places=[place(), place()]), ""), "open in 2 places"),
+    ((0, agent_show_json(places=[place(hostId="ssh-box")]), ""),
+     "runs on host `ssh-box`, not `local`"),
+    ((0, agent_show_json(places=[place(agent="gemini")]), ""), "runs agent `gemini`"),
+    ((0, agent_show_json(places=[place(worktreeId="")]), ""), "has no worktreeId"),
+])
+@pytest.mark.parametrize("handle", [None, "structworker_da79b54f"])
+def test_unconfirmed_chat_stops_even_with_terminal_handle(
+        chat, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        show: tuple[int, str, str], reason: str, handle: str | None) -> None:
+    if handle:
+        monkeypatch.setenv("ORCA_TERMINAL_HANDLE", handle)
+    chat.orca_responses["agent show"] = show
+    assert chat.main(args()) == 1
+    out = capsys.readouterr().out
+    assert reason in out
+    assert "coordinator-surface" not in out
+    assert not any(cmd[1:3] == ["agent", "send"] for cmd in chat.calls)
+
+
+@pytest.mark.parametrize("response", [
+    (1, "", "Unknown command: agent send"),
+    (0, "orca agent\n\nUsage: orca agent <command> [options]\n", ""),
+    (0, "Send a message: orca agent send <id> <text>\n", ""),
+])
+def test_chat_without_agent_send_stops(chat, capsys: pytest.CaptureFixture[str],
+                                       response: tuple[int, str, str]) -> None:
+    chat.orca_responses["agent send"] = response
+    assert chat.main(args()) == 1
+    out = capsys.readouterr().out
+    assert f"STOP: `{ORCA} agent send --help` (exit {response[0]}) does not offer" in out
+    assert "ask the user to update Orca" in out
+
+
+@pytest.mark.parametrize("surface, session, expected", [
+    ("chat", SESSION, ["coordinator-surface: chat", f"coordinator-id: {SESSION}"]),
+    ("terminal", None, ["coordinator-surface: terminal", "coordinator-id: term_test"]),
+])
+def test_identity_prints_only_surface_and_id(cp, monkeypatch: pytest.MonkeyPatch,
+                                            capsys: pytest.CaptureFixture[str], surface: str,
+                                            session: str | None, expected: list[str]) -> None:
+    if session:
+        monkeypatch.delenv("ORCA_TERMINAL_HANDLE")
+        cp.orca_responses[ORCA] = (0, status_json(caller={"orcaSessionId": session}), "")
+        cp.orca_responses["agent show"] = (0, agent_show_json(), "")
+    cp.responses["gh"] = (1, "not logged in")
+    cp.responses["rev-list"] = (0, "0 3")
+    assert cp.main(args("--identity")) == 0
+    assert capsys.readouterr().out.splitlines() == expected
+    assert not any(cmd[0] in ("gh", "git") for cmd in cp.calls)
+
+
+def test_identity_stops_on_unknown_surface_or_runtime(cp, monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.delenv("ORCA_TERMINAL_HANDLE")
+    assert cp.main(args("--identity")) == 1
+    assert "STOP: not running inside an Orca terminal" in capsys.readouterr().out
+    monkeypatch.setenv("ORCA_TERMINAL_HANDLE", "term_test")
+    cp.orca_responses[ORCA] = (0, status_json(reachable=False), "")
+    assert cp.main(args("--identity")) == 1
+    out = capsys.readouterr().out
+    assert "Orca runtime is not reachable" in out
+    assert "coordinator-surface" not in out
 
 
 CRASHPAD_WARNING = ("[1107/130026.817:ERROR:third_party/crashpad/crashpad/util/win/"

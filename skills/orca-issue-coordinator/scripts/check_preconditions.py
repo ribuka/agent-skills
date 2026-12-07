@@ -2,9 +2,18 @@
 """Check the preconditions for running orca-issue-coordinator.
 
 Checks:
-  1. This process runs inside an Orca terminal (ORCA_TERMINAL_HANDLE is set),
-     so ORCA Orchestration can identify the Coordinator as the sender. Its value
-     is printed as `coordinator-terminal:` on success.
+  1. The Coordinator's surface, which ORCA Orchestration identifies it by:
+     - `chat`: `<orca> status --json` names a `caller.orcaSessionId`, and
+       `<orca> agent show <id> --json` reports a `chat` open in exactly one
+       local place, running `claude` or `codex`, with a worktree. A chat worker
+       (whose ORCA_TERMINAL_HANDLE is a `structworker_` handle) is a chat too.
+       A chat also needs `<orca> agent send --help` to exit 0 with a Usage line
+       naming `agent send <id> <text>`: timed wake-ups reach the chat with it.
+     - `terminal`: not a chat, and ORCA_TERMINAL_HANDLE is set.
+     Anything else fails, including an `agent show` that cannot be read or a
+     `chat` that fails one of the conditions above. On success it prints
+     `coordinator-surface: <chat|terminal>` and `coordinator-id: <id>`, where
+     `<id>` is the `orca_session_id:` ID of the chat or the terminal handle.
   2. The Orca executable the Coordinator selected (`--orca`, a name or a path)
      resolves to an absolute path, its runtime is reachable
      (`<orca> status --json`), and it advertises
@@ -21,17 +30,12 @@ Checks:
      running Run to finish, and gives the `local_main.py finish` command that
      restores it only for when the user confirms that no such Run is running.
 
-When check 1 is the only failure and the caller is a local Orca chat
-(`<orca> status --json` names its `caller.orcaSessionId`, and
-`<orca> agent show <id> --json` reports exactly one local `chat` place of a
-`claude` or `codex` agent with a worktree), the script asks for a handoff to an
-Orca terminal instead of stopping and prints `preconditions: handoff`,
-`orca-executable:`, `chat-session:`, `chat-agent:`, and `chat-worktree:`.
+With `--identity`, only check 1 runs (it still needs the Orca runtime to be
+reachable) and only the `coordinator-surface:` and `coordinator-id:` lines are
+printed: a resumed Coordinator compares them with its checkpoint.
 
-Exit status: 0 when every check passes, 2 with `preconditions: handoff` when
-the Coordinator must hand off to an Orca terminal before creating a Run, 1 when
-any check fails. On failure the Coordinator must stop and report to the user;
-it must not work around it.
+Exit status: 0 when every check passes, 1 when any check fails. On failure the
+Coordinator must stop and report to the user; it must not work around it.
 """
 
 from __future__ import annotations
@@ -80,13 +84,6 @@ def run(cmd: list[str]) -> tuple[int, str]:
     return code, join_output(stdout, stderr)
 
 
-def check_orca_terminal() -> str | None:
-    if os.environ.get("ORCA_TERMINAL_HANDLE", "").strip():
-        return None
-    return ("not running inside an Orca terminal (ORCA_TERMINAL_HANDLE is not set); "
-            "start this skill from an Orca terminal")
-
-
 def resolve_orca(selected: str) -> tuple[str | None, str | None]:
     """Return (absolute executable path, failure message) for the selected Orca CLI."""
     found = shutil.which(selected)
@@ -124,39 +121,59 @@ def check_orca_runtime(orca: str) -> tuple[str | None, str | None]:
     return None, session
 
 
-def check_chat_caller(orca: str, session: str | None) -> tuple[dict[str, str] | None, str]:
-    """Return (handoff fields, "") for a local Orca chat caller, or (None, reason)."""
-    if session is None:
-        return None, f"`{orca} status --json` names no caller.orcaSessionId"
+def chat_failure(orca: str, session: str) -> tuple[bool, str | None]:
+    """Return (is a chat, failure message) for the caller session from `agent show`."""
     code, stdout, stderr = run_split([orca, "agent", "show", session, "--json"])
     if code != 0:
-        return None, (f"`{orca} agent show {session} --json` failed (exit {code}): "
-                      f"{join_output(stdout, stderr)}")
+        return False, (f"`{orca} agent show {session} --json` failed (exit {code}): "
+                       f"{join_output(stdout, stderr)}")
     try:
         reply = json.loads(stdout)
         result = reply["result"]
         kind = result["kind"]
         places = result["places"]
     except (ValueError, KeyError, TypeError):
-        return None, f"`{orca} agent show {session} --json` returned unexpected output"
+        return False, f"`{orca} agent show {session} --json` returned unexpected output"
     if reply.get("ok") is not True:
-        return None, f"`{orca} agent show {session} --json` did not return ok"
+        return False, f"`{orca} agent show {session} --json` did not return ok"
     if kind != "chat":
-        return None, f"the caller {session} is a `{kind}`, not a chat"
+        return False, None
     if not isinstance(places, list) or len(places) != 1 or not isinstance(places[0], dict):
         count = len(places) if isinstance(places, list) else "no"
-        return None, f"the chat {session} is open in {count} places, not exactly one"
+        return True, f"the chat {session} is open in {count} places, not exactly one"
     place = places[0]
     if place.get("hostId") != "local":
-        return None, f"the chat {session} runs on host `{place.get('hostId')}`, not `local`"
+        return True, f"the chat {session} runs on host `{place.get('hostId')}`, not `local`"
     agent = place.get("agent")
     if agent not in CHAT_AGENTS:
-        return None, f"the chat {session} runs agent `{agent}`, not claude or codex"
+        return True, f"the chat {session} runs agent `{agent}`, not claude or codex"
     worktree = place.get("worktreeId")
     if not isinstance(worktree, str) or not worktree.strip():
-        return None, f"the chat {session} has no worktreeId"
-    return {"chat-session": session, "chat-agent": agent,
-            "chat-worktree": worktree.strip()}, ""
+        return True, f"the chat {session} has no worktreeId"
+    code, stdout, stderr = run_split([orca, "agent", "send", "--help"])
+    if code != 0 or not any(line.strip().startswith("Usage:") and "agent send <id> <text>" in line
+                            for line in stdout.splitlines()):
+        return True, (f"`{orca} agent send --help` (exit {code}) does not offer "
+                      "`agent send <id> <text>`, which timed wake-ups of a chat Coordinator "
+                      "need; ask the user to update Orca")
+    return True, None
+
+
+def check_surface(orca: str, session: str | None) -> tuple[tuple[str, str] | None, str | None]:
+    """Return ((surface, coordinator ID), None) or (None, failure message)."""
+    if session is not None:
+        is_chat, failure = chat_failure(orca, session)
+        if failure:
+            return None, failure
+        if is_chat:
+            return ("chat", session), None
+    handle = os.environ.get("ORCA_TERMINAL_HANDLE", "").strip()
+    if handle:
+        return ("terminal", handle), None
+    caller = f"the caller {session} is not a chat" if session else (
+        f"`{orca} status --json` names no caller.orcaSessionId")
+    return None, (f"not running inside an Orca terminal (ORCA_TERMINAL_HANDLE is not set) or a "
+                  f"local Orca chat ({caller}); start this skill from an Orca terminal or chat")
 
 
 def check_gh_auth() -> str | None:
@@ -246,29 +263,27 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--orca", required=True,
                         help="the Orca executable selected for this session (name or path)")
+    parser.add_argument("--identity", action="store_true",
+                        help="check and print only the Coordinator's surface and ID")
     args = parser.parse_args(argv)
-    checkout, checkout_failure = check_skill_checkout()
     orca, orca_failure = resolve_orca(args.orca)
     session = None
     if orca_failure is None:
         orca_failure, session = check_orca_runtime(orca)
-    terminal_failure = check_orca_terminal()
-    others = [msg for msg in (orca_failure, check_gh_auth(), checkout_failure) if msg]
-    if terminal_failure and not others:
-        handoff, reason = check_chat_caller(orca, session)
-        if handoff is not None:
-            print("preconditions: handoff")
-            print(f"orca-executable: {orca}")
-            for key, value in handoff.items():
-                print(f"{key}: {value}")
-            return 2
-        terminal_failure += f" (not handed off to a terminal: {reason})"
-    failures = [msg for msg in (terminal_failure, *others) if msg]
+    surface, surface_failure = (None, None) if orca_failure else check_surface(orca, session)
+    if args.identity:
+        failures = [msg for msg in (orca_failure, surface_failure) if msg]
+    else:
+        checkout, checkout_failure = check_skill_checkout()
+        failures = [msg for msg in (surface_failure, orca_failure, check_gh_auth(),
+                                    checkout_failure) if msg]
     if not failures:
-        print("preconditions: ok")
-        print(f"skill-checkout: {checkout}")
-        print(f"orca-executable: {orca}")
-        print(f"coordinator-terminal: {os.environ['ORCA_TERMINAL_HANDLE'].strip()}")
+        if not args.identity:
+            print("preconditions: ok")
+            print(f"skill-checkout: {checkout}")
+            print(f"orca-executable: {orca}")
+        print(f"coordinator-surface: {surface[0]}")
+        print(f"coordinator-id: {surface[1]}")
         return 0
     for msg in failures:
         print(f"STOP: {msg}")

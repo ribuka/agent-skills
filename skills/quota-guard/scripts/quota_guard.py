@@ -46,6 +46,12 @@ ORCA_RECORD = "orca.json"
 ORCA_LOCK = "orca.lock"
 ORCA_REUSE_SECONDS = 30
 ORCA_TIMEOUT_SECONDS = 10
+# Orca refetches its usage about every five minutes (asking does not make it
+# refetch), so an Orca record stays fresh this long; `--max-age` covers only
+# statusLine records. Where no statusLine runs (an Orca chat), Orca is the only
+# evidence, and a shorter limit would be UNKNOWN for part of every refetch cycle.
+ORCA_MAX_AGE_SECONDS = 360
+AGENT_SEND_TIMEOUT_SECONDS = 60
 
 
 def valid_threshold(value: float) -> bool:
@@ -334,7 +340,9 @@ def check(root: Path, now: float, threshold: float, retry_minutes: int,
     reset = max((r["window"]["resets_at"] for r in records), default=None)
     records = [r for r in records
                if reset - r["window"]["resets_at"] <= RESET_TOLERANCE]
-    fresh = [r for r in records if 0 <= now - r["source_at"] <= max_age
+    fresh = [r for r in records
+             if 0 <= now - r["source_at"] <= (ORCA_MAX_AGE_SECONDS if r.get("source") == "orca"
+                                              else max_age)
              and r["window"]["resets_at"] > now
              and (orca_ready or r.get("source") != "orca")]
     high = [r for r in records if r["window"]["used_percentage"] >= threshold]
@@ -505,6 +513,47 @@ def wake(terminal: str, text: str, executable: str) -> int:
     return 1
 
 
+SESSION_PREFIX = "orca_session_id:"
+
+
+def wake_chat(session: str, text: str, executable: str) -> int:
+    """Send a resume prompt to an Orca chat; always fail the precheck to skip its agent.
+
+    `sent` is true only when Orca accepted the message for that same chat.
+    """
+    want = session.removeprefix(SESSION_PREFIX)
+    try:
+        completed = subprocess.run(
+            [executable, "agent", "send", session, text, "--json"], capture_output=True,
+            text=True, encoding="utf-8", errors="replace", timeout=AGENT_SEND_TIMEOUT_SECONDS,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(json.dumps({"sent": False, "error": f"agent send did not run: {error}"}))
+        return 1
+    try:
+        reply = json.loads(completed.stdout)
+    except ValueError:
+        reply = None
+    if not isinstance(reply, dict):
+        error = f"agent send exited {completed.returncode} without a JSON reply"
+    elif reply.get("ok") is not True:
+        failure = reply.get("error")
+        error = (failure.get("code") if isinstance(failure, dict) else None) or "not ok"
+    else:
+        result = reply.get("result") if isinstance(reply.get("result"), dict) else {}
+        receipt = result.get("receipt") if isinstance(result.get("receipt"), dict) else {}
+        got = str(receipt.get("orcaSessionId") or "").removeprefix(SESSION_PREFIX)
+        if result.get("status") != "accepted":
+            error = f"status {result.get('status')!r}, not accepted"
+        elif got != want:
+            error = f"accepted by session {got or 'unknown'}, not {want}"
+        else:
+            print(json.dumps({"sent": True}))
+            return 1
+    print(json.dumps({"sent": False, "error": error}))
+    return 1
+
+
 def clear_checkpoint(root: Path, operation: str) -> tuple[int, dict]:
     """Delete one finished operation's checkpoint; absent counts as success."""
     if not OPERATION_ID.fullmatch(operation):
@@ -643,7 +692,11 @@ def main():
     wake_parser.add_argument("--terminal", required=True)
     wake_parser.add_argument("--text", required=True)
     wake_parser.add_argument("--orca", required=True, help="Resolved Orca executable absolute path")
-    default = Path.home() / ".claude" / "quota-guard"
+    chat_parser = sub.add_parser("wake-chat")
+    chat_parser.add_argument("--session", required=True, help="orca_session_id: ID of the chat")
+    chat_parser.add_argument("--text", required=True)
+    chat_parser.add_argument("--orca", required=True, help="Resolved Orca executable absolute path")
+    default =Path.home() / ".claude" / "quota-guard"
     for name in ("statusline", "check", "configure", "clear-checkpoint"):
         item = sub.add_parser(name)
         item.add_argument("--state-dir", type=Path)
@@ -663,6 +716,8 @@ def main():
     try:
         if args.action == "wake":
             return wake(args.terminal, args.text, args.orca)
+        if args.action == "wake-chat":
+            return wake_chat(args.session, args.text, args.orca)
         # Orca reports the account Orca selected; another --state-dir is another account.
         default_state_dir = args.state_dir is None
         if args.state_dir is None:

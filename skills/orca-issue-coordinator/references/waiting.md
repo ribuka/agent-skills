@@ -1,16 +1,18 @@
 # Waiting, receiving, and timed wake-ups
 
-Use this for both Claude Code and Codex Coordinators. `<orca>`, `<handle>`,
-`<run-id>`, `<agent>`, and `<quota-check>` mean the same as in `SKILL.md`;
-`<orca>` is always the absolute path printed as `orca-executable:`, and
-`<handle>` is always the checkpoint's `coordinator-terminal:` value.
+Use this for both Claude Code and Codex Coordinators, in a terminal or a
+chat. `<orca>`, `<surface>`, `<coordinator-id>`, `<run-id>`, `<agent>`, and
+`<quota-check>` mean the same as in `SKILL.md`; `<orca>` is always the
+absolute path printed as `orca-executable:`, and `<surface>` and
+`<coordinator-id>` are always the checkpoint's `coordinator-surface:` and
+`coordinator-id:` values.
 
 ## Wait by ending the turn
 
 After starting every worker the Run can start within `MAX_IMPL_WORKERS` and
 `MAX_MERGE_WORKERS`, save the
-checkpoint (below) and **end the turn**. Orca wakes this terminal when a worker
-reports. Never wait in a tool call:
+checkpoint (below) and **end the turn**. Orca wakes this Coordinator (its
+terminal or chat) when a worker reports. Never wait in a tool call:
 
 - No waiter, watcher, or polling script, in the foreground or the background,
   and no `check --wait` or repeated `check`: a plain `check` takes the mail,
@@ -60,9 +62,11 @@ everywhere. Update it before ending every turn and right after every
 `worker-start`, merge, or reservation change. It holds:
 
 - Run ID, agent, absolute `<orca>` path, and the resolved worker settings.
-- `coordinator-terminal: <handle>`: the Coordinator terminal handle, first the
-  value `check_preconditions.py` printed (`SKILL.md` step 0). Only
-  **Re-bind to this terminal** (**On every resume**) rewrites it.
+- `coordinator-surface: <surface>` and `coordinator-id: <coordinator-id>`,
+  first the values `check_preconditions.py` printed (`SKILL.md` step 0).
+  The surface never changes during a Run. Only **Re-bind to this
+  Coordinator** (**On every resume**) rewrites a terminal's
+  `coordinator-id:`; a chat's never changes.
 - `issues: #<n> #<n> ...`: the Issue set fixed in step 2. Update this line
   only for additions explicitly instructed by the user, before dispatch, and
   for removals the user chose for a **Dependency outside the Run** (step 3).
@@ -119,13 +123,19 @@ future reservation per Run, at the earliest `wake-at:` time:
 Wake text (the same for both agents):
 `Resume the existing Run <run-id> from <absolute-checkpoint-path>. Follow ~/.agents/skills/orca-issue-coordinator/references/waiting.md: check quota first, reconcile once, then end the turn if still waiting.`
 
-**Claude Code:** run `CronList` and look for `coordinator-wait:<run-id>`; remove
+The scheduler depends on the agent and `<surface>`:
+
+- **Claude Code in a terminal:** Cron. Do not use an Orca automation.
+- **Codex, and either agent in a chat:** an Orca automation. Do not use
+  `CronCreate` / `CronList`, even when a chat offers them.
+
+**Cron:** run `CronList` and look for `coordinator-wait:<run-id>`; remove
 an obsolete one with `CronDelete`. Create one one-shot (`recurring: false`)
 `CronCreate` at the time, in the scheduler's local timezone, whose prompt
 contains the marker `coordinator-wait:<run-id>` and the wake text. A fired
 one-shot is gone.
 
-**Codex:** use an Orca automation; do not use `CronCreate` / `CronList`.
+**Orca automation:**
 Check `<orca> automations list --json` first and remove an obsolete
 `coordinator-wait:<run-id>` with `<orca> automations remove <id>`. Do not load
 `orca-cli` or read `automations create --help`; this command is complete
@@ -135,17 +145,25 @@ embedded single quotes in PowerShell):
 ```sh
 <orca> automations create --name 'coordinator-wait:<run-id>' \
   --trigger '<minute> <hour> <day> <month> *' --timezone '<local-IANA-timezone>' \
-  --provider codex --prompt 'Unused: precheck always exits nonzero' \
-  --precheck 'uv run --no-project "<absolute-quota-guard-dir>/scripts/quota_guard.py" wake --orca "<orca>" --terminal "<handle>" --text "<wake text>"' \
+  --provider <agent> --prompt 'Unused: precheck always exits nonzero' \
+  --precheck '<wake precheck>' \
   --precheck-timeout 120 --workspace 'path:<absolute-repo-path>' \
   --missed-run-grace-minutes 60 --enabled
 ```
 
-`quota-guard`'s `wake` sends the text to the Coordinator terminal and always
-exits non-zero, so no separate automation agent starts. It does not read the
-inbox or worker state. Record the returned ID and verify it with
-`automations list`. The five-field cron recurs every year, so the first thing a
-woken Codex Coordinator does is remove that automation (**On every resume**).
+`<wake precheck>` is, for a terminal:
+`uv run --no-project "<absolute-quota-guard-dir>/scripts/quota_guard.py" wake --orca "<orca>" --terminal "<coordinator-id>" --text "<wake text>"`;
+for a chat:
+`uv run --no-project "<absolute-quota-guard-dir>/scripts/quota_guard.py" wake-chat --orca "<orca>" --session "<coordinator-id>" --text "<wake text>"`.
+Never pass a chat's ID to `wake --terminal`, even for a chat worker that has
+`ORCA_TERMINAL_HANDLE`.
+
+`quota-guard`'s `wake` / `wake-chat` sends the text to this Coordinator's
+terminal or chat and always exits non-zero, so no separate automation agent
+starts. It does not read the inbox or worker state. Record the returned ID and
+verify it with `automations list`. The five-field cron recurs every year, so
+the first thing a Coordinator woken by it does is remove that automation
+(**On every resume**).
 If the automation cannot be created, report that resumption at that time must
 be manual.
 
@@ -154,40 +172,53 @@ be manual.
 A notification, a user message, or a timed wake-up all resume the Run the same
 way. If one arrives during an active turn, finish the current operation first.
 
-1. **Re-bind to this terminal.** Read this terminal's handle (Claude Code:
-   `$ORCA_TERMINAL_HANDLE` in bash; Codex: `$env:ORCA_TERMINAL_HANDLE` in
-   PowerShell) and compare it with the checkpoint's `coordinator-terminal:`.
-   If they are equal, do nothing. Otherwise:
-   1. Run `<orca> orchestration run-use --id <run-id> --json` once.
-   2. On success, rewrite the checkpoint's `coordinator-terminal:` to this
-      handle; `<handle>` is this value from now on. While the quota is paused,
-      also rewrite the terminal handle in the quota checkpoint (`<run-id>.md`
-      under `checkpoint_dir`, **On PAUSED_QUOTA or UNKNOWN** in
-      `quota-pause.md`).
-   3. Re-target the reservation: if the checkpoint's `reservation:` is not
-      `none` and its time has not come yet (one whose time has come is
-      removed by the steps below), re-create it to wake this terminal. While
-      the quota is paused, this is the `quota-guard:<run-id>` wake-up.
-      - **Codex:** remove the automation with `<orca> automations remove <id>`
-        and confirm with `<orca> automations list --json` that it is gone,
-        then create it again with the same name and time, passing the new
-        `<handle>` to `--terminal` (**Timed wake-ups** above, or
-        `quota-pause.md` for `quota-guard:<run-id>`). Record the new ID.
-      - **Claude Code:** run `CronList` and look for the reservation's marker;
-        if it is missing, `CronCreate` it again at the same time with the
-        same marker.
-   4. State in one line of the turn's final message that the Run was
-      re-bound to this terminal.
+1. **Re-bind to this Coordinator.** Run
+   `uv run --no-project <skill-dir>/scripts/check_preconditions.py --orca <orca> --identity`.
+   It prints only `coordinator-surface:` and `coordinator-id:` for this
+   conversation (exit `1` with `STOP:` lines when it cannot tell; report
+   them and do not advance the Run).
+   - **Chat:** if the printed surface is `chat` and the ID equals the
+     checkpoint's `coordinator-id:`, do nothing. Otherwise do not run
+     `run-use`, do not create another chat or terminal, and do not guess
+     that another session continues this one: report the checkpoint's and
+     the printed surface and ID to the user (`SKILL.md` **Asking the user**)
+     and do not advance the Run.
+   - **Terminal:** a printed surface other than `terminal` stops the same
+     way. If the ID equals the checkpoint's `coordinator-id:`, do nothing.
+     Otherwise:
+     1. Run `<orca> orchestration run-use --id <run-id> --json` once.
+     2. On success, rewrite the checkpoint's `coordinator-id:` to the printed
+        ID; `<coordinator-id>` is this value from now on. While the quota is
+        paused, also rewrite the Coordinator ID in the quota checkpoint
+        (`<run-id>.md` under `checkpoint_dir`, **On PAUSED_QUOTA or
+        UNKNOWN** in `quota-pause.md`).
+     3. Re-target the reservation: if the checkpoint's `reservation:` is not
+        `none` and its time has not come yet (one whose time has come is
+        removed by the steps below), re-create it to wake this terminal.
+        While the quota is paused, this is the `quota-guard:<run-id>`
+        wake-up.
+        - **Orca automation:** remove the automation with
+          `<orca> automations remove <id>` and confirm with
+          `<orca> automations list --json` that it is gone, then create it
+          again with the same name and time, passing the new
+          `<coordinator-id>` to `--terminal` (**Timed wake-ups** above, or
+          `quota-pause.md` for `quota-guard:<run-id>`). Record the new ID.
+        - **Cron:** run `CronList` and look for the reservation's marker; if
+          it is missing, `CronCreate` it again at the same time with the
+          same marker.
+     4. State in one line of the turn's final message that the Run was
+        re-bound to this terminal.
 
-   If `run-use` fails, do not repeat it: report its `error:` line to the user
-   (`SKILL.md` **Asking the user**) and do not advance the Run. When `check`
-   or another orchestration command fails with `consumer_fenced` (the Run is
-   bound to another terminal), do sub-steps 1-4 as above, then retry the
-   failed command once.
+     If `run-use` fails, do not repeat it: report its `error:` line to the
+     user (`SKILL.md` **Asking the user**) and do not advance the Run. When
+     `check` or another orchestration command fails with `consumer_fenced`
+     (the Run is bound to another terminal), do sub-steps 1-4 as above, then
+     retry the failed command once. A chat Coordinator that gets
+     `consumer_fenced` stops and reports it instead.
 2. If the quota is paused, follow `quota-pause.md` first.
-3. If a `coordinator-wait:<run-id>` time has come: in Codex remove that
-   automation now (resolve a failure before creating another); in Claude Code
-   it is already gone. Record `reservation: none`.
+3. If a `coordinator-wait:<run-id>` time has come: with an Orca automation
+   remove it now (resolve a failure before creating another); a fired Cron
+   one-shot is already gone. Record `reservation: none`.
 4. Run `<quota-check>`; continue only on exit `0` (see `SKILL.md`
    **Quota control**).
 5. Process the messages as in **Receive messages**.
@@ -230,6 +261,6 @@ fresh review, test, and sync verification.
 
 ## Run completion
 
-Remove the Run's reservation (Codex: `<orca> automations remove <id>`; Claude
-Code: `CronDelete`) and confirm it is gone before `SKILL.md` step 17 deletes
+Remove the Run's reservation (Orca automation: `<orca> automations remove <id>`;
+Cron: `CronDelete`) and confirm it is gone before `SKILL.md` step 17 deletes
 the Run's files. Report a removal that keeps failing instead of leaving it.

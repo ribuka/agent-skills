@@ -34,8 +34,9 @@ run:
 uv run --no-project <skill-dir>/scripts/check_preconditions.py --orca <selected-executable>
 ```
 
-It verifies that this conversation runs inside an Orca terminal, that the
-selected executable resolves and its runtime is reachable and advertises
+It verifies that this conversation runs inside a local Orca chat (Claude Chat
+or Codex Chat, including a chat worker) whose `<orca> agent send` exists, or
+an Orca terminal, that the selected executable resolves and its runtime is reachable and advertises
 `orchestration.worker-auto-release.v1`, that `gh auth status` succeeds, and
 that the git checkout the skills are installed from is on branch `main` and is
 neither behind `origin/main` nor carrying commits or uncommitted skill changes
@@ -44,29 +45,31 @@ When `<agent>` is `codex`, the user must have added
 `-c check_for_update_on_startup=false` to Codex's default arguments in Orca's
 settings, so a worker's Codex never shows its update prompt. The script does
 not verify this; do not read Orca's internal files to check it.
-If it exits `2` and prints `preconditions: handoff`, this conversation is a
-local Orca chat and only the terminal check failed: hand the invocation off to
-an Orca terminal by following
-[Chat handoff](references/chat-handoff.md), and run nothing else of this skill
-(no freeze, settings, guides, or `run-create`) in the chat.
 If it exits `1`, the sender is unknown, or `run-create` later fails with
 `no_active_sender_terminal`, **stop immediately** and report the `STOP:` lines
 to the user. Never work around a failed precondition: do not try another Orca
-executable, do not create a substitute Coordinator terminal
-(`terminal create`; the chat handoff after exit `2` is the only exception),
-do not pass another terminal's handle to `--from`, and do
+executable, do not create a substitute Coordinator terminal or chat
+(`terminal create`), do not pass another terminal's handle or session to
+`--from` or `--terminal`, do not turn a chat session ID into a terminal
+handle, and do
 not unset, replace, or switch `gh` credentials (e.g. clearing `GH_TOKEN`). If
 a sandbox denies access (e.g. `runtime_access_denied`), rerun the same command
 outside the sandbox; that is not a failed precondition.
 
-On success it prints `skill-checkout: <path>`, `orca-executable: <path>`, and
-`coordinator-terminal: <handle>`; keep all three. `<orca>` below is that
+On success it prints `skill-checkout: <path>`, `orca-executable: <path>`,
+`coordinator-surface: <chat|terminal>`, and `coordinator-id: <id>`; keep all
+four. `<orca>` below is that
 absolute executable path: use it for every Orca command, in the checkpoint,
 and in every reservation, and never select the executable again (e.g. with
-`Get-Command`). `<handle>` below is the Coordinator terminal handle: the
-`coordinator-terminal:` value, and after the Run is re-bound to a new
-terminal (**Re-bind to this terminal** in [Waiting](references/waiting.md)),
-the checkpoint's `coordinator-terminal:` value.
+`Get-Command`). `<surface>` below is the `coordinator-surface:` value: `chat`
+when this conversation is a local Orca chat (a chat worker is a chat too,
+even though it has `ORCA_TERMINAL_HANDLE`), otherwise `terminal`.
+`<coordinator-id>` below is how Orca reaches this Coordinator: the chat's
+`orca_session_id:<id>`, or the terminal handle. It is the
+`coordinator-id:` value, and after a terminal Run is re-bound to a new
+terminal (**Re-bind to this Coordinator** in [Waiting](references/waiting.md)),
+the checkpoint's `coordinator-id:` value. Workers start on whatever surface
+the user's Orca settings choose; a chat Coordinator does not change that.
 
 Then, once, from the Coordinator's working repository, pin the skill checkout:
 
@@ -1003,8 +1006,8 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   notification for. Nothing waits on it: end the turn as usual. Record the
   printed handle as `question-status: <question-handle>` in the checkpoint.
   `<question-handle>` is always that checkpoint value, never the
-  Coordinator's own `<handle>`: `stop` closes the whole tab of the terminal
-  it is given.
+  Coordinator's own `<coordinator-id>`: `stop` closes the whole tab of the
+  terminal it is given.
   - When a question is added while one is open, run `stop` (below), then
     `start` again covering every pending question; this notifies again.
   - When no question remains unanswered, run
@@ -1049,14 +1052,15 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
 - Reserve a timed wake-up only for a known time (pending CI, a reviewer quota
   retry, the quota resumption), at most one per Run, at the earliest such
   time.
-- Every resume (notification, user message, or timed wake-up) first re-binds
-  the Run to this terminal if its handle changed, then checks quota,
+- Every resume (notification, user message, or timed wake-up) first confirms
+  this Coordinator still owns the Run (a terminal re-binds the Run if its
+  handle changed; a chat whose session changed stops), then checks quota,
   reconciles the checkpoint with live state once, and never repeats a
   dispatch, phase, or merge already done.
 - Orca's Agent sleep suspends a waiting Coordinator. Worker reports that
   arrive while it is suspended are not processed until the user resumes the
   Coordinator. A resumed conversation may run in another terminal: continue
-  with **Re-bind to this terminal** in [Waiting](references/waiting.md)
+  with **Re-bind to this Coordinator** in [Waiting](references/waiting.md)
   before anything else.
 
 ## Token budget

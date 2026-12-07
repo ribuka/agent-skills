@@ -40,11 +40,21 @@ live provider. `--max-age` applies only to Claude. Codex checkpoints default to
 
 ## Pause without consuming model turns
 
+This procedure serves Codex in an Orca terminal and any agent (Claude or
+Codex) in an Orca chat.
+
 1. Save the operation's durable checkpoint under the returned `checkpoint_dir`.
    Include the operation ID, authorized work, progress, helper path, provider,
-   terminal handle, and all information needed to reconcile live state.
-2. If `ORCA_TERMINAL_HANDLE` is absent, do not create an automation. Report the
-   checkpoint path and that manual resumption is required, then end the turn.
+   wake target, and all information needed to reconcile live state.
+2. Choose the wake target. In an Orca chat (including a chat worker, which
+   also has `ORCA_TERMINAL_HANDLE`), the target is the chat's
+   `orca_session_id:<id>` (`result.caller.orcaSessionId` of
+   `orca status --json`; `orca agent show <id> --json` reports `kind: chat`)
+   and the precheck uses `wake-chat --session`.
+   Otherwise, in an Orca terminal, the target is `ORCA_TERMINAL_HANDLE` and the
+   precheck uses `wake --terminal`. If there is neither, do not create an
+   automation. Report the checkpoint path and that manual resumption is
+   required, then end the turn.
 3. Load `orca-cli` and resolve its executable for this session. Use that
    executable for all `orca` placeholders below. Resolve its absolute path
    now and embed it in the precheck's required `--orca` argument; do not rely
@@ -57,12 +67,14 @@ live provider. `--max-age` applies only to Claude. Codex checkpoints default to
    it; never remove another operation's automation.
 5. Prepare resume text containing the automation name, absolute checkpoint
    path, and this instruction: "First remove this automation by its ID, load
-   the checkpoint, run check --provider codex again, and resume the saved
+   the checkpoint, run check --provider <provider> again, and resume the saved
    authorized operation only on READY after reconciling live state. Otherwise
    checkpoint and schedule one retry, then end the turn."
 6. Create the automation using the returned `cron`, the machine's actual local
    timezone (matching `wake_local`), an absolute helper path, and the saved
-   Coordinator terminal handle. Example (POSIX shell quoting shown):
+   wake target. `--provider` names this session's agent (`codex` or
+   `claude`); its agent never starts. Example for a terminal (POSIX shell
+   quoting shown):
 
    ```sh
    orca automations create --name 'quota-guard:<operation-id>' \
@@ -73,11 +85,15 @@ live provider. `--max-age` applies only to Claude. Codex checkpoints default to
      --missed-run-grace-minutes 60 --enabled
    ```
 
+   For a chat, the precheck is instead
+   `uv run --no-project "<absolute-skill-dir>/scripts/quota_guard.py" wake-chat --orca "<absolute-orca-executable>" --session "<orca_session_id:ID>" --text "<resume-text>"`.
+
    Use the invoking shell's literal argument quoting; never interpolate raw
    checkpoint paths or resume text as shell code. In PowerShell, pass the
    precheck as one single-quoted argument and escape embedded single quotes
-   by doubling them. `wake` passes terminal/text as separate subprocess
-   arguments; it always exits 1, whether delivery succeeds, fails, or times out.
+   by doubling them. `wake` and `wake-chat` pass the target and text as
+   separate subprocess arguments; they always exit 1, whether delivery
+   succeeds, fails, or times out.
    Thus the run is `skipped_precheck` and no automation agent starts. Do not
    append a command that converts this precheck to success.
 7. Record the returned automation ID in the checkpoint. Verify the matching
@@ -95,8 +111,9 @@ run `orca automations remove <id>`. The five-field cron recurs annually, so
 remove it even if work is already complete or the next check still blocks.
 If removal fails, resolve it before scheduling a replacement. Inspect delivery
 with `orca automations runs` when needed; `skipped_precheck` alone does not
-prove delivery (inspect `wake`'s `sent` result). A missing/closed terminal needs
-manual resumption. Run `check --provider codex` again. Only on READY reconcile
+prove delivery (inspect the `sent` result of `wake` or `wake-chat`). A
+missing/closed terminal or chat needs manual resumption. Run `check` for this
+session's provider again. Only on READY reconcile
 the checkpoint with live repositories/workers and resume; otherwise save state
 and create at most one new wake-up using the new result. This does not relax
 the caller's approval/review requirements or authorize new restricted work.
@@ -105,5 +122,7 @@ the caller's approval/review requirements or authorize new restricted work.
 
 [Official Codex app-server documentation](https://developers.openai.com/codex/app-server)
 documents initialization and `account/rateLimits/read`. Orca automation/precheck
-and terminal-send behavior was verified in Issue #58 with Orca 1.4.222; use the
+and terminal-send behavior was verified in Issue #58 with Orca 1.4.222, and
+`agent send` to an idle Claude and Codex chat from a precheck in Issue #105
+with Orca 1.4.291 (the command exists since 1.4.287); use the
 installed `orca-cli` guide and `--help` to confirm the current command schema.
