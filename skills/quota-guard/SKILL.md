@@ -83,8 +83,9 @@ The following initialization steps apply only to Claude Code.
   schedule a wake-up (see **Pause and resume**).
   Otherwise the result's `threshold` is the value applied; callers that need
   it read it there.
-  Claude evidence age limit: 180 seconds (`--max-age`), for statusLine and
-  Orca evidence alike.
+  Claude evidence age limit: 180 seconds (`--max-age`) for statusLine
+  evidence, and a fixed 360 seconds for Orca evidence, because Orca refetches
+  its usage only about every five minutes (asking does not make it refetch).
   Codex also blocks an exhausted secondary window (100%). A server limit signal
   without an identifiable blocking window is UNKNOWN; never continue on it.
 - Treat the threshold as a boundary check, not a guaranteed hard cap. Existing workers can
@@ -110,12 +111,14 @@ The following initialization steps apply only to Claude Code.
    Include a stable marker `quota-guard:<operation-id>`, the checkpoint path,
    and an explicit instruction to run `check`, reconcile live state, and resume
    only on READY. Never cancel another operation's scheduled tasks.
-   In Codex, use the Orca automation procedure in [codex.md](references/codex.md)
-   instead: deduplicate by operation name, use `wake` as the nonzero precheck,
-   and remove the recurring automation first on wake-up. Without
-   `ORCA_TERMINAL_HANDLE`, save the checkpoint and report manual resumption;
-   do not create an automation.
-   `wake` is the precheck command:
+   In Codex, and in an Orca chat (Claude Chat or Codex Chat, including a chat
+   worker), use the Orca automation procedure in [codex.md](references/codex.md)
+   instead of `CronCreate`: deduplicate by operation name, use `wake` (a
+   terminal) or `wake-chat` (a chat) as the nonzero precheck, and remove the
+   recurring automation first on wake-up. Without a wake target there,
+   save the checkpoint and report manual resumption; do not create an
+   automation.
+   `wake` is the precheck command for an Orca terminal:
    `uv run --no-project "<skill-dir>/scripts/quota_guard.py" wake --orca <absolute-orca-executable> --terminal <handle> --text <text>`.
    All three arguments are required. It sends `<text>` with Enter to the Orca
    terminal `<handle>` with that executable's `terminal send`, prints
@@ -123,6 +126,15 @@ The following initialization steps apply only to Claude Code.
    failed, or timed out, so the automation never starts its own agent
    (exit `2` means invalid arguments). It reads no quota, inbox, or worker
    state.
+   `wake-chat` is the precheck command for an Orca chat:
+   `uv run --no-project "<skill-dir>/scripts/quota_guard.py" wake-chat --orca <absolute-orca-executable> --session <orca_session_id:ID> --text <text>`.
+   All three arguments are required. It sends `<text>` to that chat once with
+   `<orca> agent send <session> <text> --json` (Orca queues it behind a running
+   turn) and prints `{"sent": true}` only when Orca accepted it for that same
+   chat; otherwise `{"sent": false, "error": "<reason>"}`. Like `wake`, it
+   always exits `1` (exit `2` means invalid arguments) and reads no quota,
+   inbox, or worker state. A chat worker also has `ORCA_TERMINAL_HANDLE`, but
+   terminal verbs do not reach a chat: use `wake-chat` for it too.
 4. End this turn. Do not wait using `/loop`, repeated model calls, or long sleeps.
 5. On wake-up, run `check` again. Resume only on READY after reconciling the
    saved state with the actual repositories/workers. Otherwise schedule one retry;

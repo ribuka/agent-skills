@@ -109,12 +109,31 @@ def test_high_orca_value_pauses_over_low_statusline(home, orca, monkeypatch, cap
 
 
 def test_orca_freshness_is_measured_from_updated_at(home, orca, monkeypatch, capsys):
-    orca.output = orca_output(updated_ms=(NOW - 181) * 1000)
+    assert guard.ORCA_MAX_AGE_SECONDS == 360
+    orca.output = orca_output(updated_ms=(NOW - 360) * 1000)
     code, result = run_check(monkeypatch, capsys)
+    assert (code, result["state"], result["reason"]) == (0, "READY", "recent_orca_evidence")
+    orca.output = orca_output(updated_ms=(NOW - 361) * 1000)
+    code, result = run_check(monkeypatch, capsys, NOW + guard.ORCA_REUSE_SECONDS)
     assert (code, result["state"], result["reason"]) == (
         20, "UNKNOWN", "missing_or_stale_telemetry")
+
+
+def test_max_age_does_not_change_the_orca_limit(home, orca, monkeypatch, capsys):
+    orca.output = orca_output(updated_ms=(NOW - 300) * 1000)
+    code, result = run_check(monkeypatch, capsys, NOW, "--max-age", "60")
+    assert (code, result["state"]) == (0, "READY")
+    code, result = run_check(monkeypatch, capsys, NOW + 61, "--max-age", "900")
+    assert (code, result["state"], result["orca"]) == (20, "UNKNOWN", "fetched")
+
+
+def test_statusline_records_keep_max_age(home, orca, monkeypatch, capsys):
+    orca.found = False
+    record_local(home, 5, NOW - 181)
+    code, result = run_check(monkeypatch, capsys)
+    assert (code, result["state"]) == (20, "UNKNOWN")
     code, result = run_check(monkeypatch, capsys, NOW, "--max-age", "300")
-    assert (code, result["state"], result["orca"]) == (0, "READY", "reused")
+    assert (code, result["state"], result["reason"]) == (0, "READY", "recent_local_evidence")
 
 
 def invalid_outputs() -> list:
