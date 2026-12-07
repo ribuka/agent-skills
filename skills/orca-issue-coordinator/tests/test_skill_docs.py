@@ -352,7 +352,7 @@ def test_pending_questions_show_in_orca_without_blocking_the_coordinator() -> No
                    "<skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <question-handle>",
                    "blocked (ブロック中)", "needs-input push notification",
                    "Nothing waits on it: end the turn as usual.",
-                   "never the Coordinator's own `<handle>`",
+                   "never the Coordinator's own `<coordinator-id>`",
                    "`question-status: <question-handle>`", "`question-status: none`",
                    "`question-status: started <question-handle>`", "`question-status: gone <question-handle>`"):
         assert phrase in section, phrase
@@ -776,15 +776,25 @@ def test_timed_wake_ups_are_limited_and_exclusive() -> None:
     assert "If removal fails, resolve that before creating another" in section
     assert "Never touch another Run's reservations" in section
     assert "one-shot (`recurring: false`) `CronCreate`" in section
-    assert "do not use `CronCreate` / `CronList`" in section
-    assert 'quota_guard.py" wake --orca "<orca>" --terminal "<handle>"' in section
+    assert "**Claude Code in a terminal:** Cron. Do not use an Orca automation." in section
+    assert ("**Codex, and either agent in a chat:** an Orca automation. Do not use "
+            "`CronCreate` / `CronList`, even when a chat offers them.") in section
+    assert ('quota_guard.py" wake --orca "<orca>" --terminal "<coordinator-id>" '
+            '--text "<wake text>"`') in section
+    assert ('quota_guard.py" wake-chat --orca "<orca>" --session "<coordinator-id>" '
+            '--text "<wake text>"`') in section
+    assert "Never pass a chat's ID to `wake --terminal`" in section
+    assert "--provider <agent>" in section
     assert "recurs every year" in section
     pause = QUOTA_PAUSE.read_text(encoding="utf-8")
     flat_pause = " ".join(pause.split())
     assert "first remove the Run's `coordinator-wait:<run-id>`" in flat_pause
     assert "Do not create a `coordinator-wait` reservation while paused" in flat_pause
     assert "remove the recorded quota automation first" in flat_pause
-    assert "Do not use `CronCreate` / `CronList` in Codex" in flat_pause
+    assert "**Orca automation** (Codex, or either agent in a chat)" in flat_pause
+    assert ("use its `wake --terminal` precheck (terminal) or `wake-chat --session` precheck "
+            "(chat) with the saved `<coordinator-id>`") in flat_pause
+    assert "**Cron** (Claude Code in a terminal)" in flat_pause
 
 
 def test_ci_pending_uses_one_shot_reservation_with_deadline() -> None:
@@ -827,7 +837,10 @@ def test_checkpoint_holds_resume_state() -> None:
     waiting = WAITING.read_text(encoding="utf-8")
     section = " ".join(waiting.split("## Checkpoint", 1)[1].split("\n## ", 1)[0].split())
     for item in ("Run ID, agent, absolute `<orca>` path",
-                 "`coordinator-terminal: <handle>`: the Coordinator terminal handle",
+                 "`coordinator-surface: <surface>` and `coordinator-id: <coordinator-id>`, "
+                 "first the values `check_preconditions.py` printed",
+                 "The surface never changes during a Run",
+                 "a chat's never changes",
                  "dispatch ID, worktree ID (`<repoId>::<absolute path>`, from `start_worker.py`'s `worktree:` line), branch, PR URL, review count",
                  "IDs of the messages already processed",
                  "head SHA, and absolute deadline",
@@ -856,6 +869,9 @@ def test_token_budget_defers_to_common_receive_rules() -> None:
 def test_quota_guard_documents_wake_contract() -> None:
     quota = " ".join(QUOTA_GUARD_MD.read_text(encoding="utf-8").split())
     assert "wake --orca <absolute-orca-executable> --terminal <handle> --text <text>`" in quota
+    assert ("wake-chat --orca <absolute-orca-executable> --session <orca_session_id:ID> "
+            "--text <text>`") in quota
+    assert '`{"sent": false, "error": "<reason>"}`' in quota
     assert "always exits `1`" in quota
     assert "exit `2` means invalid arguments" in quota
     assert "orca-issue-coordinator" not in quota
@@ -1480,86 +1496,125 @@ def test_plan_reports_each_relation_the_explicit_order_overrode() -> None:
         assert phrase in step6, phrase
 
 
+def _resume(waiting: str) -> str:
+    return " ".join(waiting.split("## On every resume", 1)[1].split("\n## ", 1)[0].split())
+
+
 def _rebind(waiting: str) -> str:
-    resume = " ".join(waiting.split("## On every resume", 1)[1].split("\n## ", 1)[0].split())
-    return resume.split("1. **Re-bind to this terminal.**", 1)[1].split(
+    return _resume(waiting).split("1. **Re-bind to this Coordinator.**", 1)[1].split(
         "2. If the quota is paused", 1)[0]
 
 
-def test_skill_md_defines_handle_from_preconditions() -> None:
+def _terminal_rebind(waiting: str) -> str:
+    return _rebind(waiting).split("- **Terminal:**", 1)[1]
+
+
+def test_skill_md_defines_surface_and_id_from_preconditions() -> None:
     skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
     step0 = skill.split("## 0. Check preconditions", 1)[1].split("## 1. Plan and dispatch", 1)[0]
-    assert ("prints `skill-checkout: <path>`, `orca-executable: <path>`, and "
-            "`coordinator-terminal: <handle>`; keep all three") in step0
-    assert ("`<handle>` below is the Coordinator terminal handle: the `coordinator-terminal:` "
-            "value, and after the Run is re-bound to a new terminal (**Re-bind to this terminal** "
-            "in [Waiting](references/waiting.md)), the checkpoint's `coordinator-terminal:` "
-            "value") in step0
+    for text in ("runs inside a local Orca chat (Claude Chat or Codex Chat, including a chat "
+                 "worker) whose `<orca> agent send` exists, or an Orca terminal",
+                 "`coordinator-surface: <chat|terminal>`, and `coordinator-id: <id>`; keep all four",
+                 "a chat worker is a chat too, even though it has `ORCA_TERMINAL_HANDLE`",
+                 "the chat's `orca_session_id:<id>`, or the terminal handle",
+                 "(**Re-bind to this Coordinator** in [Waiting](references/waiting.md)), the "
+                 "checkpoint's `coordinator-id:` value",
+                 "Workers start on whatever surface the user's Orca settings choose",
+                 "do not turn a chat session ID into a terminal handle"):
+        assert text in step0, text
+    for stale in ("coordinator-terminal", "<handle>", "preconditions: handoff", "chat-handoff",
+                  "exits `2`"):
+        assert stale not in skill, stale
     waiting = " ".join(WAITING.read_text(encoding="utf-8").split())
     intro = waiting.split("## Wait by ending the turn", 1)[0]
-    assert "`<handle>` is always the checkpoint's `coordinator-terminal:` value" in intro
+    assert ("`<surface>` and `<coordinator-id>` are always the checkpoint's "
+            "`coordinator-surface:` and `coordinator-id:` values") in intro
+
+
+def test_no_doc_names_the_old_terminal_only_fields() -> None:
+    for path in (SKILL_MD, WAITING, QUOTA_PAUSE, REVIEW_RETRY):
+        text = path.read_text(encoding="utf-8")
+        for stale in ("coordinator-terminal", "<handle>", "Re-bind to this terminal"):
+            assert stale not in text, (path.name, stale)
 
 
 def test_resume_rebinds_the_run_before_quota_and_messages() -> None:
     waiting = WAITING.read_text(encoding="utf-8")
-    resume = " ".join(waiting.split("## On every resume", 1)[1].split("\n## ", 1)[0].split())
-    rebind_at = resume.index("**Re-bind to this terminal.**")
+    resume = _resume(waiting)
+    rebind_at = resume.index("**Re-bind to this Coordinator.**")
     assert rebind_at < resume.index("follow `quota-pause.md` first")
     assert rebind_at < resume.index("Run `<quota-check>`")
     assert rebind_at < resume.index("Process the messages")
     rebind = _rebind(waiting)
-    for text in ("`$ORCA_TERMINAL_HANDLE` in bash", "`$env:ORCA_TERMINAL_HANDLE` in PowerShell",
-                 "compare it with the checkpoint's `coordinator-terminal:`",
-                 "If they are equal, do nothing",
+    assert ("`uv run --no-project <skill-dir>/scripts/check_preconditions.py --orca <orca> "
+            "--identity`") in rebind
+    terminal = _terminal_rebind(waiting)
+    for text in ("If the ID equals the checkpoint's `coordinator-id:`, do nothing",
                  "Run `<orca> orchestration run-use --id <run-id> --json` once",
-                 "rewrite the checkpoint's `coordinator-terminal:` to this handle",
-                 "`<handle>` is this value from now on",
+                 "rewrite the checkpoint's `coordinator-id:` to the printed ID",
+                 "`<coordinator-id>` is this value from now on",
                  "the Run was re-bound to this terminal",
                  "fails with `consumer_fenced`", "retry the failed command once"):
-        assert text in rebind, text
-    assert rebind.index("run-use --id <run-id>") < rebind.index(
-        "rewrite the checkpoint's `coordinator-terminal:`")
+        assert text in terminal, text
+    assert terminal.index("run-use --id <run-id>") < terminal.index(
+        "rewrite the checkpoint's `coordinator-id:`")
+
+
+def test_chat_rebind_stops_instead_of_run_use() -> None:
+    rebind = _rebind(WAITING.read_text(encoding="utf-8"))
+    chat = rebind.split("- **Chat:**", 1)[1].split("- **Terminal:**", 1)[0]
+    for text in ("if the printed surface is `chat` and the ID equals the checkpoint's "
+                 "`coordinator-id:`, do nothing",
+                 "do not run `run-use`, do not create another chat or terminal",
+                 "do not guess that another session continues this one",
+                 "do not advance the Run"):
+        assert text in chat, text
+    assert "A chat Coordinator that gets `consumer_fenced` stops and reports it instead" in rebind
+    terminal = _terminal_rebind(WAITING.read_text(encoding="utf-8"))
+    assert "a printed surface other than `terminal` stops the same way" in terminal
 
 
 def test_rebind_updates_quota_checkpoint_and_retargets_reservations() -> None:
-    rebind = _rebind(WAITING.read_text(encoding="utf-8"))
-    assert ("While the quota is paused, also rewrite the terminal handle in the quota checkpoint "
+    rebind = _terminal_rebind(WAITING.read_text(encoding="utf-8"))
+    assert ("While the quota is paused, also rewrite the Coordinator ID in the quota checkpoint "
             "(`<run-id>.md` under `checkpoint_dir`") in rebind
     for text in ("if the checkpoint's `reservation:` is not `none`",
                  "the `quota-guard:<run-id>` wake-up",
-                 "**Codex:** remove the automation with `<orca> automations remove <id>`",
+                 "**Orca automation:** remove the automation with "
+                 "`<orca> automations remove <id>`",
                  "`<orca> automations list --json` that it is gone",
-                 "create it again with the same name and time, passing the new `<handle>` to "
-                 "`--terminal`",
-                 "**Claude Code:** run `CronList` and look for the reservation's marker",
+                 "create it again with the same name and time, passing the new "
+                 "`<coordinator-id>` to `--terminal`",
+                 "**Cron:** run `CronList` and look for the reservation's marker",
                  "`CronCreate` it again at the same time with the same marker"):
         assert text in rebind, text
     pause = " ".join(QUOTA_PAUSE.read_text(encoding="utf-8").split())
     checkpoint = pause.split("## On PAUSED_QUOTA or UNKNOWN", 1)[1].split("2. Ask every", 1)[0]
-    assert "the Coordinator terminal handle (`<handle>`)" in checkpoint
-    assert "saved Coordinator terminal (`<handle>`)" in pause
+    assert "the Coordinator's `<surface>` and `<coordinator-id>`" in checkpoint
 
 
 def test_rebind_failure_stops_the_run() -> None:
-    rebind = _rebind(WAITING.read_text(encoding="utf-8"))
+    rebind = _terminal_rebind(WAITING.read_text(encoding="utf-8"))
     assert ("If `run-use` fails, do not repeat it: report its `error:` line to the user "
             "(`SKILL.md` **Asking the user**) and do not advance the Run") in rebind
+    assert "exit `1` with `STOP:` lines when it cannot tell" in _rebind(
+        WAITING.read_text(encoding="utf-8"))
 
 
 def test_quota_pause_rebinds_first_by_reference_only() -> None:
     pause = QUOTA_PAUSE.read_text(encoding="utf-8")
-    rebind = "do **Re-bind to this terminal** (**On every resume** in [Waiting](waiting.md))"
+    rebind = "do **Re-bind to this Coordinator** (**On every resume** in [Waiting](waiting.md))"
     paused = " ".join(pause.split("## While paused", 1)[1].split("\n## ", 1)[0].split())
     assert paused.split("2. ", 1)[0].endswith(f"1. Before anything else, {rebind}. ")
     wake = " ".join(pause.split("## On wake-up", 1)[1].split("\n## ", 1)[0].split())
     assert wake.startswith(f"Before anything else, {rebind}.")
-    for copied in ("run-use", "coordinator-terminal:", "consumer_fenced"):
+    for copied in ("run-use", "coordinator-id:", "consumer_fenced", "--identity"):
         assert copied not in pause
 
 
-def test_worker_terminal_placeholder_differs_from_coordinator_handle() -> None:
+def test_worker_terminal_placeholder_differs_from_coordinator_id() -> None:
     pause = " ".join(QUOTA_PAUSE.read_text(encoding="utf-8").split())
-    assert "--terminal <handle>" not in pause
+    assert "--terminal <coordinator-id>" not in pause
     assert "the worker's terminal handle (`<worker-terminal>`)" in pause
     assert "`<worker-terminal>` is the worker's terminal handle you recorded" in pause
 
@@ -1569,34 +1624,20 @@ def test_waiting_section_warns_about_agent_sleep() -> None:
     section = skill.split("## Waiting", 1)[1].split("## Token budget", 1)[0]
     for text in ("Orca's Agent sleep suspends a waiting Coordinator",
                  "not processed until the user resumes the Coordinator",
-                 "**Re-bind to this terminal** in [Waiting](references/waiting.md) before "
+                 "**Re-bind to this Coordinator** in [Waiting](references/waiting.md) before "
                  "anything else",
-                 "first re-binds the Run to this terminal if its handle changed"):
+                 "first confirms this Coordinator still owns the Run (a terminal re-binds the "
+                 "Run if its handle changed; a chat whose session changed stops)"):
         assert text in section, text
     plan = skill.split("6. Before the first dispatch", 1)[1].split("## 2.", 1)[0]
     assert "sleep" not in plan.lower()
 
 
-CHAT_HANDOFF = SKILL_DIR / "references" / "chat-handoff.md"
-
-
-def test_skill_md_hands_chat_off_before_any_run_step() -> None:
+def test_chat_handoff_is_gone() -> None:
+    for path in (SKILL_DIR / "references" / "chat-handoff.md",
+                 SKILL_DIR / "scripts" / "handoff_to_terminal.py",
+                 SKILL_DIR / "tests" / "test_handoff_terminal.py"):
+        assert not path.exists(), path
     skill = SKILL_MD.read_text(encoding="utf-8")
-    assert CHAT_HANDOFF.is_file()
-    handoff = skill.index("If it exits `2` and prints `preconditions: handoff`")
-    assert "[Chat handoff](references/chat-handoff.md)" in skill[handoff:]
-    assert "If it exits `1`, the sender is unknown" in skill
-    assert "the chat handoff after exit `2` is the only exception" in skill
-    assert handoff < skill.index("local_main.py freeze")
-
-
-def test_chat_handoff_reference_keeps_the_procedure() -> None:
-    reference = CHAT_HANDOFF.read_text(encoding="utf-8")
-    for detail in ("Do not run `local_main.py freeze`, `resolve_config.py`",
-                   "scripts/handoff_to_terminal.py --orca <orca-executable>",
-                   "always pass your exact model ID", "`$orca-issue-coordinator <args>`",
-                   "--model-source user", "`prompt: unconfirmed`",
-                   "Never send the prompt again", "the terminal Coordinator owns it"):
-        assert detail in reference
-    for code in ("- `0`:", "- `3`:", "- `1`:"):
-        assert code in reference
+    for stale in ("Chat handoff", "handoff_to_terminal", "is the only exception"):
+        assert stale not in skill, stale

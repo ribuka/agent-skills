@@ -3,8 +3,8 @@
 Read this when `<quota-check>` returns PAUSED_QUOTA or UNKNOWN, when a
 worker reports `worker-quota-paused:`, when a worker's `escalation` carries
 `failureKind=usageLimitReached`, or when the Coordinator is woken while
-a Run is paused. `<quota-check>`, `<run-id>`, `<orca>`, `<handle>`, and
-`<skill-dir>` mean the same as in `SKILL.md`. While paused, no new work starts:
+a Run is paused. `<quota-check>`, `<run-id>`, `<orca>`, `<surface>`,
+`<coordinator-id>`, and `<skill-dir>` mean the same as in `SKILL.md`. While paused, no new work starts:
 no dispatch, merge preparation, merge, or re-dispatch, and the normal rule to
 continue other independent Tasks does not apply.
 
@@ -101,7 +101,8 @@ first turn ends.
 ## On PAUSED_QUOTA or UNKNOWN
 
 1. Write the checkpoint to `<run-id>.md` under the result's
-   `checkpoint_dir`: Run ID, the Coordinator terminal handle (`<handle>`),
+   `checkpoint_dir`: Run ID, the Coordinator's `<surface>` and
+   `<coordinator-id>`,
    each Task's phase, dispatch ID, worktree, branch, PR URL, review count,
    blockers, and pending actions, plus the quota helper path and state directory.
    For each worker asked to stop, record the work left in that phase.
@@ -119,15 +120,18 @@ first turn ends.
    `quota-guard` config file): create no wake-up or automation; keep the
    checkpoint and tell the user the result's `reason` and that the Run needs
    manual resumption after the file is fixed. Skip the rest of this step.
-   **Codex:** follow the
-   `quota-guard` skill's Codex Orca automation procedure: deduplicate the
-   `quota-guard:<run-id>` name, use its `wake` precheck with the saved
-   Coordinator terminal (`<handle>`) and the absolute `<orca>` from the checkpoint, record the automation ID,
+   The scheduler is the one **Timed wake-ups** in [Waiting](waiting.md)
+   picks for the agent and `<surface>`.
+   **Orca automation** (Codex, or either agent in a chat): follow the
+   `quota-guard` skill's Orca automation procedure: deduplicate the
+   `quota-guard:<run-id>` name, use its `wake --terminal` precheck (terminal)
+   or `wake-chat --session` precheck (chat) with the saved
+   `<coordinator-id>` and the absolute `<orca>` from the checkpoint, record the automation ID,
    and verify it.
    Include this reference's installed path and the checkpoint in the wake text.
    On wake-up remove that automation before checking quota. Do not use
-   `CronCreate` / `CronList` in Codex.
-   **Claude Code:** ensure exactly one wake-up (see **While paused**): if none exists,
+   `CronCreate` / `CronList`.
+   **Cron** (Claude Code in a terminal): ensure exactly one wake-up (see **While paused**): if none exists,
    create one one-shot (`recurring: false`) wake-up at the result's
    `cron`, containing the marker `quota-guard:<run-id>`, the checkpoint
    path, the path of this file
@@ -140,7 +144,7 @@ first turn ends.
    use its `cron`.
 4. End the turn.
 
-If the current agent's scheduler or target terminal is unavailable, keep the checkpoint and tell
+If the scheduler or the Coordinator's terminal or chat is unavailable, keep the checkpoint and tell
 the user that manual resumption is required.
 
 ## While paused
@@ -148,11 +152,12 @@ the user that manual resumption is required.
 Whatever wakes the Coordinator (a worker message, a user message, or any
 other notification):
 
-1. Before anything else, do **Re-bind to this terminal** (**On every
+1. Before anything else, do **Re-bind to this Coordinator** (**On every
    resume** in [Waiting](waiting.md)).
-2. In Codex, reconcile the recorded automation with `<orca> automations list
-   --json` and keep exactly one quota wake-up per Run, following `quota-guard`.
-   In Claude Code, run `CronList` and look for `quota-guard:<run-id>`. If it exists, do not
+2. With an Orca automation, reconcile the recorded automation with
+   `<orca> automations list --json` and keep exactly one quota wake-up per
+   Run, following `quota-guard`. With Cron, run `CronList` and look for
+   `quota-guard:<run-id>`. If it exists, do not
    create another; never create a second wake-up for one Run. If it is
    missing, create it as in **On PAUSED_QUOTA or UNKNOWN** step 3.
 3. Receive the messages as in **Receive messages** in [Waiting](waiting.md)
@@ -163,10 +168,10 @@ other notification):
 
 ## On wake-up
 
-Before anything else, do **Re-bind to this terminal** (**On every resume** in
-[Waiting](waiting.md)). Then, in Codex, remove the recorded quota automation
-first (its cron recurs); resolve removal failures before creating another. In
-Claude Code, the fired one-shot is gone. Run `<quota-check>`. If it is not READY, create
+Before anything else, do **Re-bind to this Coordinator** (**On every resume**
+in [Waiting](waiting.md)). Then, with an Orca automation, remove the recorded
+quota automation first (its cron recurs); resolve removal failures before
+creating another. A fired Cron one-shot is gone. Run `<quota-check>`. If it is not READY, create
 exactly one new provider-specific wake-up as in **On PAUSED_QUOTA or UNKNOWN** and end
 the turn. On READY, reconcile the checkpoint with live `task-list`,
 `list_workers.py`, branches, and PRs, then resume without repeating completed
