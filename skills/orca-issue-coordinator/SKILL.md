@@ -1065,7 +1065,9 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
     | Y is `last` | If Y is not dispatched, Y also waits for X's PR to be merged. If Y is dispatched, dispatch X after Y's PR is merged; X's brief gets Y's criterion (step 3's **Last** brief rule). |
     | `distant-same-file` | Run them in parallel (step 3). |
 
-    When X and Y are both **Last**, step 3's **Last** rules order them.
+    When X and Y are both **Last** and Y is not dispatched, step 3's
+    **Last** rules order them. When Y is dispatched, the "Y is `last`" row
+    holds whatever the Issue numbers: X waits for Y's PR to be merged.
     Record each Task held by this table in a `held:` line
     (Run checkpoint), naming what it waits for; remove the line once
     released.
