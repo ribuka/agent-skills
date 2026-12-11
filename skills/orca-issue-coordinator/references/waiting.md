@@ -68,17 +68,18 @@ everywhere. Update it before ending every turn and right after every
   Coordinator** (**On every resume**) rewrites a terminal's
   `coordinator-id:`; a chat's never changes.
 - `issues: #<n> #<n> ...`: the Issue set fixed in step 2. Update this line
-  only for additions explicitly instructed by the user, before dispatch, and
-  for removals the user chose for a **Dependency outside the Run** (step 3).
+  only for Issues the user explicitly adds to the Run (before their
+  dispatch) and Issues the user answers to remove from the Run (step 3).
 - `pre-dispatch-check: running <dispatch-id> | done | skipped (<reason>) | disabled`
   (step 3), followed by the pre-dispatch check worker's report lines,
   unchanged: copy them as reported, never summarized. On resume, use them
   and do not run the check again; only the user adding Issues (**Rules**)
   starts a new one. If it is still `running`, find that dispatch with
   `list_workers.py` instead of starting a second worker.
-- `awaiting-external-dependency: #<m> -> #<n> ...`: each **Dependency
-  outside the Run** (step 3) still waiting for the user's reply; its Tasks
-  stay held until then.
+- `held: #<n> ... (<what was asked>)`: one line per question to the user
+  that holds Tasks until the reply (e.g. a **Dependency outside the Run**,
+  `SKILL.md` step 3), naming the held Tasks' Issues and what was asked.
+  Remove the line once the reply releases them.
 - `question-status: <question-handle> | none`: the question-status terminal kept open
   while a question to the user is unanswered (`SKILL.md` **Asking the
   user**).
