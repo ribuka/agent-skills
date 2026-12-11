@@ -10,7 +10,16 @@ the report.
 
 ## Inputs
 
-The brief gives the repository and the Issue numbers of the Run.
+The brief gives the repository and the Issue numbers of the Run. When the
+user adds Issues during a Run, it gives two lists instead:
+
+- **Issues to check:** the added Issues. Check them as this reference says.
+- **Issues for relations only:** the Run's Issues whose pull request is not
+  merged yet. An earlier check already covered them. Report only their
+  relations to the Issues to check (`functional-dependency`, `ordering`,
+  `last`, `distant-same-file`): never a `brief-note` for them, and never a
+  relation between two of them. Report `last: #<n>` for one of them only
+  when an Issue to check could break its criterion.
 
 ## Read
 
@@ -61,7 +70,8 @@ brief-note: #<n> | evidence: <path:line ... or an Issue quote> | change: <the ch
   reference to the old name remains in docs and tests") that another
   Issue's change could break.
 - `distant-same-file`: both Issues edit the same file, in parts far apart.
-- `brief-note`: a change the Issue does not state but needs for its goal,
+- `brief-note` (never for an Issue for relations only, **Inputs**): a
+  change the Issue does not state but needs for its goal,
   however many fixes fit (e.g. the Issue adds a menu item, but a test
   asserts the old list of menu items; the Issue renames a configuration
   key, but does not say whether saved files with the old key are migrated

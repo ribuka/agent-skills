@@ -223,7 +223,8 @@ only after the user confirms.
        `<quota-check> && uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <arguments>`,
        with exactly these arguments:
        `--spec "<brief>" --task-title "pre-dispatch check" --worktree current --agent <agent> --model <pre-dispatch-check-model> --effort <pre-dispatch-check-effort>`.
-       The `<brief>` holds only the repository, the Issue numbers, and the
+       The `<brief>` holds only the repository, the Issue numbers (split
+       into two lists after the user adds Issues, **Rules**), and the
        instruction to read and follow
        `~/.agents/skills/orca-issue-coordinator/references/pre-dispatch-check.md`.
      - This worker does not count toward `MAX_IMPL_WORKERS` or
@@ -392,9 +393,7 @@ only after the user confirms.
    **Dependency outside the Run**, name both Issues and the Tasks it holds,
    and ask about it (step 3).
    When the user adds Issues during the Run (**Rules**), present the plan
-   for them the same way, and list, one line per change, each **brief
-   addendum** to send and each `undelivered-brief-note:` recorded, with
-   its Task.
+   for them the same way, with the existing Tasks each one waits for.
    Then start dispatching without waiting for approval,
    unless step 3 requires asking for the order (an **Explicit order** that
    breaks a functional dependency). A **Dependency outside the Run** holds
@@ -586,11 +585,6 @@ Use these checks in steps 12 and 14, against the current PR head:
       the reviewed commit and the head in its handoff. Once the limit is
       reached, follow **Limit reached with unreviewed fix commits**
       (**Rules**) instead.
-    - **Uncovered brief note:** while the Task has an
-      `undelivered-brief-note:` not recorded as `covered` (**Rules**), do
-      not take this shortcut: run step 13 with the change in its handoff,
-      or, when the PR has no cross-review left for it, ask the user as
-      **Rules** says.
 13. When a merge-preparation worker slot is free (within
     `MAX_MERGE_WORKERS`; implementation workers do not count) and after a READY
     quota `check`, start a **new** worker for
@@ -614,9 +608,6 @@ Use these checks in steps 12 and 14, against the current PR head:
       `follow-up candidates:`, `unmet/unverified acceptance criteria:`, and
       `restated acceptance criteria:`
       from the Implementation handoff.
-    - Each `undelivered-brief-note:` the PR does not cover (**Rules**):
-      the change, step 7's instructions to the worker, and that the worker
-      treats it as `newly written`.
     - When the latest cross-review did not see the head (**Unreviewed
       head** in steps 12 and 14): the reviewed commit and the head, and the
       task to run cross-review on the unreviewed commits and address its
@@ -646,10 +637,6 @@ Use these checks in steps 12 and 14, against the current PR head:
       resolution: a cross-review ran after it with no unresolved must findings.
       If that review is missing, has unresolved must findings, or could not run
       because the limit was reached, block the PR and ask the user.
-    - For each `undelivered-brief-note:` not `covered` (**Rules**): the PR
-      now makes the change, and a cross-review that saw it has no
-      unresolved must findings; then record it as `covered`. Unless the
-      user chose **Merge without the change**, do not merge without it.
     - A rebase in merge preparation can change the head without a new
       review; accept that
       difference only when the merge-preparation worker reported a `none`
@@ -874,8 +861,7 @@ with the Task; no terminal handle is needed.
   `start_worker.py` instead.
 - Use `send` only for a worker still working its Dispatch: answering its
   question, asking it to stop, asking it to resume after a quota stop
-  as the quota pause reference (**Quota control**) defines, and sending one
-  **brief addendum** right after it starts (**Rules**).
+  as the quota pause reference (**Quota control**) defines.
 
 ### Answering worker questions
 
@@ -1058,45 +1044,36 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
 
 - Do not add or dispatch Issues that appear during the Run, regardless of
   who created them, and do not ask whether to add them. The only exception
-  is an explicit instruction from the user in chat naming Issue numbers:
-  apply step 3's dependency/overlap assessment (with
-  `PRE_DISPATCH_CHECK: true`, a new pre-dispatch check worker for the added
-  Issues and every Issue of the Run not yet merged) and step 5's DAG rules to
-  those Issues, then update the checkpoint's `issues:` line before dispatch.
-  Apply new relations from that check only to Tasks not yet dispatched, by
-  holding their dispatch (a created Task keeps its `--deps`); ask the user
-  about a relation that would hold a Task already dispatched. Deliver each
-  new `brief-note` from that check (and each change another rule adds to a
-  brief, such as step 3's **Last** rules) by the Task's state:
-  - **No Task yet:** write it into the brief when you create the Task
-    (step 7).
-  - **Created but not dispatched** (a Dependent Task made with
-    `task-create`, whose brief cannot change): send it as a **brief
-    addendum**. Write the change, with step 7's instructions to the worker,
-    to a file in the Run's temporary directory, and record
-    `brief-addendum: pending <file>` on the Task's checkpoint line. Never
-    cancel and recreate the Task for it (step 4). When `start_worker.py
-    --task <task_id>` exits `0` (ready), send the file in the same turn,
-    once, to that Dispatch with the subject `Brief addendum for #<n>`
-    (**Messaging workers**); when it exits `3` (unobserved), send it in
-    the turn that confirms the worker started (its Orca notification, or
-    `list_workers.py` showing it live). Then record
-    `brief-addendum: sent <message-id>`. On resume, send a `pending`
-    addendum whose Task is already dispatched; never resend a `sent` one.
-  - **Already dispatched:** never send it to a worker that is working.
-    Record `undelivered-brief-note: <change>` with the check's report line,
-    unchanged, on the Task's checkpoint line. When you verify the Task's
-    Implementation handoff (step 10), check from the PR body and its diff
-    (`gh pr diff <pr> --name-only`, then the parts concerned) whether the
-    PR makes the change; if it does, record it as `covered`. If it does
-    not, add the change, with step 7's instructions to the worker, to the
-    merge-preparation handoff (step 13); that worker treats it as
-    `newly written` and repeats cross-review within `MAX_REVIEWS`, as the
-    re-review criteria say. When the PR has no cross-review left for it,
-    do not add the change: block the PR and ask the user (**Asking the
-    user**) for one of: **One extra review** to add the change (as in
-    **Limit reached with unreviewed fix commits**), **Merge without the
-    change** and list it under **起票候補** (step 17), or **Stop** the PR.
+  is an explicit instruction from the user in chat naming Issue numbers.
+  Add those Issues (each called X below) behind the existing Tasks they
+  relate to, so that no existing Task changes:
+  - Assess them as step 3 does and apply step 5's DAG rules, then update
+    the checkpoint's `issues:` line before dispatch. With
+    `PRE_DISPATCH_CHECK: true`, start a new pre-dispatch check worker
+    (step 3) whose brief lists the added Issues as **Issues to check** and
+    every other Issue of the Run whose PR is not merged yet as **Issues
+    for relations only**. With `PRE_DISPATCH_CHECK: false`, decide from the
+    step 2 summary as step 3 says.
+  - For a relation between X and an Issue Y of the Run whose PR is not
+    merged yet:
+
+    | Relation | Handling |
+    | --- | --- |
+    | X functionally depends on Y, or `ordering` | Dispatch X after Y's PR is merged. |
+    | Y functionally depends on X | If Y is not dispatched, hold its dispatch until X's PR is merged (a created Task keeps its `--deps`). If Y is dispatched, ask the user (**Asking the user**); until the reply, do not dispatch X or merge Y's PR. |
+    | X is `last` | Handle X as a **Last** Task (steps 3 and 5): dispatch it after the other Tasks' PRs are merged. |
+    | Y is `last` | If Y is not dispatched, Y also waits for X's PR to be merged. If Y is dispatched, dispatch X after Y's PR is merged; X's brief gets Y's criterion (step 3's **Last** brief rule). |
+    | `distant-same-file` | Run them in parallel (step 3). |
+
+    When X and Y are both **Last** and Y is not dispatched, step 3's
+    **Last** rules order them. When Y is dispatched, the "Y is `last`" row
+    holds whatever the Issue numbers: X waits for Y's PR to be merged.
+    Record each Task held by this table in a `held:` line
+    (Run checkpoint), naming what it waits for; remove the line once
+    released.
+  - Create no Task for X before its check reports. Write X's `brief-note`
+    lines into its brief when you create its Task (step 7). Never deliver
+    a brief change to an existing Task, whatever its state.
   Never treat silence as consent (e.g. "reply if you want to stop it").
 - Report Issue provenance only as verified facts: author account and
   creation time. Do not infer who requested or why someone created an Issue;

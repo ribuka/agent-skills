@@ -76,10 +76,12 @@ everywhere. Update it before ending every turn and right after every
   and do not run the check again; only the user adding Issues (**Rules**)
   starts a new one. If it is still `running`, find that dispatch with
   `list_workers.py` instead of starting a second worker.
-- `held: #<n> ... (<what was asked>)`: one line per question to the user
-  that holds Tasks until the reply (e.g. a **Dependency outside the Run**,
-  `SKILL.md` step 3), naming the held Tasks' Issues and what was asked.
-  Remove the line once the reply releases them.
+- `held: #<n> ... (<reason>)`: one line per hold, naming the held Tasks'
+  Issues and the reason: a question to the user that holds Tasks until the
+  reply (e.g. a **Dependency outside the Run**, `SKILL.md` step 3), with
+  what was asked, or a wait for a PR to be merged after the user added
+  Issues (`SKILL.md` **Rules**), with that PR. Remove the line once the
+  reply or the merge releases them.
 - `question-status: <question-handle> | none`: the question-status terminal kept open
   while a question to the user is unanswered (`SKILL.md` **Asking the
   user**).
@@ -94,10 +96,7 @@ everywhere. Update it before ending every turn and right after every
   `follow-up candidates:` from each handoff, unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
-  for each unfound-terminal release (`SKILL.md` step 11),
-  `brief-addendum: pending <file> | sent <message-id>` and
-  `undelivered-brief-note: <change> | covered` for a change from a check
-  after the user added Issues (`SKILL.md` **Rules**), and the IDs
+  for each unfound-terminal release (`SKILL.md` step 11), and the IDs
   of the messages already processed.
 - Pending CI: PR, head SHA, and absolute deadline.
 - Every pending time as its own line
