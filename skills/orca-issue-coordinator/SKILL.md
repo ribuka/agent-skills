@@ -291,9 +291,10 @@ only after the user confirms.
      repository (e.g. "no reference to the old name remains in docs and
      tests") that another Issue's change could break. Record it in the task
      DAG as a functional dependency on every other Task of the Run except
-     the Tasks that functionally depend on it, directly or through other
-     Tasks, and the **Last** Tasks ordered after it (step 5); leaving them
-     out keeps the DAG free of cycles. Dispatch it only after every PR it
+     the **Last** Tasks ordered after it and every Task that functionally
+     depends, directly or through other Tasks, on it or on one of those
+     later **Last** Tasks (step 5); leaving them out keeps the DAG free of
+     cycles. Dispatch it only after every PR it
      depends on is **merged**; if any of those Tasks stops, it waits too.
      Order several **Last** Issues by their functional dependencies,
      directly or through other Tasks, and the rest by Issue number, lowest
@@ -361,12 +362,13 @@ only after the user confirms.
    earlier PR is waiting for the user's decision or held by the user's
    choice. Merge preparation (step 13) resolves the resulting conflicts.
    A **Last** Task (step 3) is a Dependent Task whose `--deps` lists every
-   other Task of the Run except the Tasks that functionally depend on it,
-   directly or through other Tasks, and the **Last** Tasks ordered after
-   it, so the DAG has no cycle; every other Task is a Dependent Task too.
-   For example, with **Last** #127 → #128 → #129 and #130 depending on
-   #129, #127's `--deps` leaves out #128, #129, and #130, #129's lists
-   every Task but #130, and #130's lists only #129.
+   other Task of the Run except the **Last** Tasks ordered after it and
+   every Task that functionally depends, directly or through other Tasks,
+   on it or on one of those later **Last** Tasks, so the DAG has no cycle;
+   every other Task is a Dependent Task too. For example, with **Last**
+   #127 → #129 set by Issue number and #130 depending on #129, #127's
+   `--deps` leaves out #129 and #130, #129's lists every Task but #130,
+   and #130's lists only #129.
    Dispatch it only after the PRs of every Task in its `--deps` have been
    **merged**.
 6. Before the first dispatch, briefly present the execution plan to the
