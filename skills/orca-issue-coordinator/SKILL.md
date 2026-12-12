@@ -759,8 +759,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     no longer finds the terminal it recorded, so it cannot prove the
     process is gone), and what the user should do (in the Orca UI, check
     whether an agent terminal is still running in that worktree, and close
-    it if one is). If the checkpoint's `question-status:` is not `none`,
-    close it with `question_status.py stop --terminal <question-handle>`
+    it if one is). Codex only: if the checkpoint's `question-status:` is
+    not `none`, close it with `question_status.py stop --terminal <question-handle>`
     (**Asking the user**).
     Finally delete this Run's
     files with these commands only, from the Coordinator's working
@@ -922,18 +922,38 @@ with the Task; no terminal handle is needed.
 These rules apply to every question to the user, in both Codex and Claude
 Code Coordinators (blockers, decisions, model choices, or anything else).
 
-- **Write the full question in the final message of the turn.** Never rely
-  only on `request_user_input_async`, `AskUserQuestion`, or another
-  input UI: later terminal input (Orca notifications, wake text) and
-  later turns can hide or scroll it away. You may also open such a UI, but
-  the final message must stand on its own.
+- **Write the full question in a message.** Never rely only on
+  `request_user_input_async`, `AskUserQuestion`, or another input UI:
+  later terminal input (Orca notifications, wake text) and later turns can
+  hide or scroll it away, so the message must stand on its own. Codex
+  writes it in the final message of the turn; Claude Code writes it in
+  the message just before `AskUserQuestion` (below).
 - Use this format:
   - **Background:** what happened and why a decision is needed, with the
     Issue/PR numbers.
   - **Options:** each choice and its consequence.
   - **Recommendation:** the option you recommend and why.
   - **Example reply:** a short reply the user can copy (e.g. `#32: A`).
-- **Show the pending question in Orca.** Ending a turn marks the
+- **Claude Code: ask with `AskUserQuestion`.** Orca treats a pending
+  `AskUserQuestion` as the Coordinator needing input and sends a push
+  notification for it.
+  - First start the work that does not wait on the answer (dispatches,
+    merges, and reservations already decided) and save the checkpoint:
+    nothing else runs until the user answers.
+  - Write the full question in a message, then call `AskUserQuestion` in
+    the same turn. Its options follow the **Options**, the recommended one
+    first. Put every pending question in that one call (at most 4);
+    ask the rest in the next call after the answer.
+  - While it waits, the Coordinator is stopped: worker reports that arrive
+    meanwhile stay unread. After the answer, resume as
+    [Waiting](references/waiting.md) **On every resume** says (it receives
+    those reports with **Receive messages**) before acting on the answer.
+  - If it returns without the user's answer (dismissed, or input that is
+    not an answer), the question stays unanswered: end the turn with the
+    reminder line below and treat the user's next message as the reply.
+  - Claude Code never uses `question_status.py` and never records
+    `question-status:` in the checkpoint.
+- **Codex: show the pending question in Orca.** Ending a turn marks the
   Coordinator done in Orca like any other turn, so a question alone shows
   nowhere on Orca's home screens and sends no notification. While any
   question is unanswered, keep one question-status terminal open for the
@@ -961,7 +981,7 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
 - Ask related pending questions together in one message, numbered, instead
   of one at a time.
 - **Keep other work going while waiting.** While any question is
-  unanswered, keep dispatching and processing other Tasks that do not
+  unanswered and no `AskUserQuestion` is waiting, keep dispatching and processing other Tasks that do not
   functionally depend on the affected PR (step 3), within `MAX_IMPL_WORKERS` /
   `MAX_MERGE_WORKERS` and
   the quota (not while it is PAUSED_QUOTA or UNKNOWN). Only the affected
