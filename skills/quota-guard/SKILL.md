@@ -166,7 +166,16 @@ The following initialization steps apply only to Claude Code.
   on its own after a format change; when Orca cannot be read now, a saved
   Orca value can still pause but never makes the result READY. The result's `orca` field says what
   happened: `fetched`, `reused`, `skipped_state_dir`, `not_found`, `failed`,
-  or `invalid`.
+  `error` (the output had the expected shape, but Orca reported that it could
+  not read Claude usage), or `invalid`. With `error`, the result also has
+  `orca_error`, holding only those of `status`, `failure_kind`, and `message`
+  that Orca gave as strings.
+- When `check` is UNKNOWN and `orca` is `error`, tell the user the
+  `orca_error` values as they are. If `failure_kind` is `stale-token`, also
+  tell the user that one exchange in an interactive terminal Claude Code
+  session on the same account refreshes Orca's token. Ask the user to do it;
+  never start that exchange yourself, because it would be a model request made
+  only to read usage.
   For Codex, use the documented experimental app-server `account/rateLimits/read`.
   A 60-second helper timer is not a guaranteed 60-second upstream fetch.
 - For Claude, reject missing, malformed, expired, or stale low-usage evidence. Repeated

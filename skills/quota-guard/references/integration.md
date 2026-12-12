@@ -75,8 +75,13 @@ compatibility from a successful synthetic shell test.
   For Claude, the result also has `orca`: `fetched` (read now), `reused`
   (read under 30 seconds ago), `skipped_state_dir` (`--state-dir` given; Orca
   reports the account Orca selected), `not_found` (`orca` not on `PATH`),
-  `failed` (could not run, timed out after 10 seconds, or exited non-zero), or
-  `invalid` (the output did not have the expected shape). Except after
+  `failed` (could not run, timed out after 10 seconds, or exited non-zero),
+  `error` (the output had the expected shape, but Orca's `rateLimits.claude`
+  `status` was a string other than `ok`), or `invalid` (the output did not
+  have the expected shape). With `error`, the result also has `orca_error`:
+  an object with only those of `status` (`claude.status`), `failure_kind`
+  (`claude.usageMetadata.failureKind`), and `message` (`claude.error`) that
+  Orca gave as strings; no other Orca value is copied. Except after
   `fetched` and `reused`, only statusLine evidence can make the result READY;
   a saved Orca value at or above the threshold still pauses, as stale high
   statusLine evidence does. A READY whose chosen

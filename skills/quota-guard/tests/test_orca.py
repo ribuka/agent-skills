@@ -147,7 +147,8 @@ def invalid_outputs() -> list:
 
     session = ("result", "rateLimits", "claude", "session")
     return [
-        "not json", [], orca_output(ok=False), orca_output(status="error"),
+        "not json", [], orca_output(ok=False), orca_output(status=None),
+        orca_output(status=1), without(("result", "rateLimits", "claude", "status")),
         without(session), orca_output(used=101), orca_output(used=True),
         orca_output(used="7"), orca_output(window=10080),
         without(session + ("resetsAt",)),
@@ -164,7 +165,73 @@ def test_invalid_orca_output_falls_back_to_statusline(home, orca, monkeypatch, c
     assert (code, result["reason"], result["used_percentage"]) == (
         0, "recent_local_evidence", 10)
     assert result["orca"] == "invalid"
+    assert "orca_error" not in result
     assert not (home / "sessions" / "orca.json").exists()
+
+
+STALE_TOKEN = {"provider": "claude", "session": None, "weekly": None,
+               "error": "Claude usage updates the next time Claude runs.",
+               "status": "error",
+               "usageMetadata": {"failureKind": "stale-token", "accountId": "acct-1",
+                                 "email": "someone@example.com",
+                                 "credentialSource": "profile"}}
+
+
+def orca_error_output(**claude) -> dict:
+    """Orca's current shape, reporting that it could not read Claude usage."""
+    data = orca_output()
+    data["result"]["rateLimits"]["claude"] = claude
+    return data
+
+
+def test_orca_error_reports_orcas_reason(home, orca, monkeypatch, capsys):
+    orca.output = orca_error_output(**STALE_TOKEN)
+    code, result = run_check(monkeypatch, capsys)
+    assert (code, result["state"], result["reason"]) == (
+        20, "UNKNOWN", "missing_or_stale_telemetry")
+    assert result["orca"] == "error"
+    assert result["orca_error"] == {
+        "status": "error", "failure_kind": "stale-token",
+        "message": "Claude usage updates the next time Claude runs."}
+    assert not (home / "sessions" / "orca.json").exists()
+
+
+@pytest.mark.parametrize("claude,expected", [
+    ({"status": "error"}, {"status": "error"}),
+    ({"status": "unavailable", "error": "Not signed in."},
+     {"status": "unavailable", "message": "Not signed in."}),
+    ({"status": "error", "error": None, "usageMetadata": None},
+     {"status": "error"}),
+    ({"status": "error", "error": {"text": "x"},
+      "usageMetadata": {"failureKind": 3, "accountId": "acct-1"}},
+     {"status": "error"}),
+    ({"status": "error", "usageMetadata": "stale-token"}, {"status": "error"}),
+    # A status other than "ok" is an error even when usage is present.
+    ({**orca_output()["result"]["rateLimits"]["claude"], "status": "error"},
+     {"status": "error"})])
+def test_orca_error_copies_only_string_reasons(home, orca, monkeypatch, capsys,
+                                               claude, expected):
+    orca.output = orca_error_output(**claude)
+    _, result = run_check(monkeypatch, capsys)
+    assert (result["orca"], result["orca_error"]) == ("error", expected)
+    assert not (home / "sessions" / "orca.json").exists()
+
+
+def test_orca_error_falls_back_to_statusline(home, orca, monkeypatch, capsys):
+    record_local(home, 10)
+    orca.output = orca_error_output(**STALE_TOKEN)
+    code, result = run_check(monkeypatch, capsys)
+    assert (code, result["reason"], result["used_percentage"], result["orca"]) == (
+        0, "recent_local_evidence", 10, "error")
+
+
+def test_orca_error_is_fetched_again_next_check(home, orca, monkeypatch, capsys):
+    orca.output = orca_error_output(**STALE_TOKEN)
+    run_check(monkeypatch, capsys)
+    orca.output = orca_output(updated_ms=(NOW + 1) * 1000)
+    code, result = run_check(monkeypatch, capsys, NOW + 1)
+    assert (code, result["orca"], len(orca.calls)) == (0, "fetched", 2)
+    assert "orca_error" not in result
 
 
 @pytest.mark.parametrize("setup,status", [
@@ -275,7 +342,8 @@ def test_file_lock_excludes_other_holders(tmp_path):
 
 @pytest.mark.parametrize("setup,status", [
     ({"found": False}, "not_found"), ({"returncode": 1}, "failed"),
-    ({"output": "not json"}, "invalid")])
+    ({"output": "not json"}, "invalid"),
+    ({"output": orca_error_output(**STALE_TOKEN)}, "error")])
 @pytest.mark.parametrize("saved,local,expected", [
     (7, None, ("UNKNOWN", None)),
     (7, 10, ("READY", 10)),
