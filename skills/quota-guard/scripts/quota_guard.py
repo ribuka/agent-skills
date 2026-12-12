@@ -211,30 +211,48 @@ def unknown_result(root: Path, now: float, reason: str, retry_minutes: int) -> d
             "local_retry_seconds": LOCAL_RETRY_SECONDS, **wakeup(now + retry_minutes * 60)}
 
 
-def orca_window(stdout: str) -> tuple[dict, float] | None:
-    """Return (five-hour window, Orca's fetch time) from `orca account list --json`.
+def orca_error_details(claude: dict) -> dict:
+    """Return Orca's reason for not reading Claude usage, as `orca_error`.
 
-    `rateLimits` is not a documented part of Orca's output, so anything other
-    than the exact current shape returns None.
+    Only these three values are copied, and only when Orca gave them as
+    strings, so that account details in Orca's output never reach the result.
+    """
+    metadata = claude.get("usageMetadata")
+    values = {"status": claude.get("status"),
+              "failure_kind": metadata.get("failureKind") if isinstance(metadata, dict) else None,
+              "message": claude.get("error")}
+    return {key: value for key, value in values.items() if isinstance(value, str)}
+
+
+def parse_orca(stdout: str) -> tuple[str, object]:
+    """Classify `orca account list --json` output.
+
+    Return ("usage", (five-hour window, Orca's fetch time)), ("error", Orca's
+    reason) when the output has the current shape but Orca reports that it
+    could not read Claude usage, or ("invalid", None). `rateLimits` is not a
+    documented part of Orca's output, so anything other than the exact current
+    shape is invalid.
     """
     try:
         data = json.loads(stdout)
     except ValueError:
-        return None
+        return "invalid", None
     result = data.get("result") if isinstance(data, dict) and data.get("ok") is True else None
     limits = result.get("rateLimits") if isinstance(result, dict) else None
     claude = limits.get("claude") if isinstance(limits, dict) else None
-    if not isinstance(claude, dict) or claude.get("status") != "ok":
-        return None
+    if not isinstance(claude, dict) or not isinstance(claude.get("status"), str):
+        return "invalid", None
+    if claude["status"] != "ok":
+        return "error", orca_error_details(claude)
     session = claude.get("session")
     if not isinstance(session, dict) or session.get("windowMinutes") != 300:
-        return None
+        return "invalid", None
     reset, updated = session.get("resetsAt"), claude.get("updatedAt")
     window = {"used_percentage": session.get("usedPercent"),
               "resets_at": reset / 1000 if number(reset) else None}
     if not valid_window(window) or not number(updated) or updated <= 0:
-        return None
-    return window, updated / 1000
+        return "invalid", None
+    return "usage", (window, updated / 1000)
 
 
 @contextmanager
@@ -272,31 +290,33 @@ def read_orca_record(path: Path) -> dict:
     return old if isinstance(old, dict) else {}
 
 
-def fetch_orca(root: Path, now: float) -> str:
+def fetch_orca(root: Path, now: float) -> tuple[str, dict | None]:
     """Record Orca's account-wide five-hour usage as `sessions/orca.json`.
 
     Return how it went: fetched, reused (fetched under ORCA_REUSE_SECONDS ago),
-    not_found, failed (could not run, timed out, or exited non-zero), or invalid.
+    not_found, failed (could not run, timed out, or exited non-zero), error
+    (Orca reported that it could not read Claude usage), or invalid; and, for
+    error only, Orca's reason (see orca_error_details), otherwise None.
     """
     path = root / "sessions" / ORCA_RECORD
     observed = read_orca_record(path).get("observed_at")
     if number(observed) and 0 <= now - observed < ORCA_REUSE_SECONDS:
-        return "reused"
+        return "reused", None
     orca = shutil.which("orca")
     if orca is None:
-        return "not_found"
+        return "not_found", None
     try:
         completed = subprocess.run(
             [orca, "account", "list", "--json"], capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=ORCA_TIMEOUT_SECONDS,
             creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
     except (OSError, subprocess.SubprocessError):
-        return "failed"
+        return "failed", None
     if completed.returncode != 0:
-        return "failed"
-    parsed = orca_window(completed.stdout)
-    if parsed is None:
-        return "invalid"
+        return "failed", None
+    kind, parsed = parse_orca(completed.stdout)
+    if kind != "usage":
+        return kind, parsed
     window, source_at = parsed
     try:
         # Other checks may have saved a newer or higher value while Orca ran:
@@ -306,15 +326,15 @@ def fetch_orca(root: Path, now: float) -> str:
             previous = old.get("window") or {}
             if valid_window(previous) and number(old.get("source_at")):
                 if previous["resets_at"] > window["resets_at"] + RESET_TOLERANCE:
-                    return "fetched"  # Do not regress to an older reset window.
+                    return "fetched", None  # Do not regress to an older reset window.
                 if abs(previous["resets_at"] - window["resets_at"]) <= RESET_TOLERANCE:
                     window = {key: max(window[key], previous[key]) for key in window}
                     source_at = max(source_at, old["source_at"])
             atomic_json(path, {"schema": 1, "source": "orca", "observed_at": now,
                                "source_at": source_at, "window": window})
     except OSError:
-        return "failed"
-    return "fetched"
+        return "failed", None
+    return "fetched", None
 
 
 def check(root: Path, now: float, threshold: float, retry_minutes: int,
@@ -765,11 +785,13 @@ def main():
             result = check_codex(args.state_dir, time.time(), args.threshold, retry_minutes)
         else:
             now = time.time()
-            orca = (fetch_orca(args.state_dir, now) if default_state_dir
-                    else "skipped_state_dir")
+            orca, orca_error = (fetch_orca(args.state_dir, now) if default_state_dir
+                                else ("skipped_state_dir", None))
             result = check(args.state_dir, now, args.threshold, retry_minutes, args.max_age,
                            orca_ready=orca in ("fetched", "reused"))
             result["orca"] = orca
+            if orca_error is not None:
+                result["orca_error"] = orca_error
         print(json.dumps(result, separators=(",", ":")))
         return {"READY": 0, "PAUSED_QUOTA": 10, "UNKNOWN": 20}[result["state"]]
     except (OSError, ValueError, TypeError, AttributeError) as error:
