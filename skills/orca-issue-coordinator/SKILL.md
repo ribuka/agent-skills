@@ -12,7 +12,8 @@ disable-model-invocation: false
 - Respond in Japanese.
 - Keep the Coordinator's context small: every turn re-reads it. Follow
   **Token budget** below throughout the run.
-- Gate new work on the current agent's 5-hour quota. Follow **Quota control**
+- Gate new work on the current agent's 5-hour quota when `QUOTA_CHECK` is
+  `true`, and pause on any reported limit either way. Follow **Quota control**
   below throughout the run.
 
 `<skill-dir>` below is the directory containing this file.
@@ -98,8 +99,8 @@ Then resolve the worker settings for `<agent>`.
 Run once at the start, passing through any `--impl-model`, `--impl-effort`,
 `--merge-model`, `--merge-effort`, `--pre-dispatch-check`,
 `--pre-dispatch-check-model`, `--pre-dispatch-check-effort`,
-`--max-impl-workers`, `--max-merge-workers`, or
-`--fresh-worker-context-tokens` flags the user gave.
+`--max-impl-workers`, `--max-merge-workers`,
+`--fresh-worker-context-tokens`, or `--quota-check` flags the user gave.
 If the user explicitly asks to run the Issues serially (one at a time), pass
 `--serial`:
 
@@ -116,7 +117,9 @@ pre-dispatch check of step 3 runs, `PRE_DISPATCH_CHECK`, and the
 workers running at once (`MAX_MERGE_WORKERS`), `serial: true|false` (the
 serial mode, set only by `--serial`), the
 `fresh-worker-context-tokens: <n>` resume threshold
-(`FRESH_WORKER_CONTEXT_TOKENS`, see **Quota control**), and each value's source
+(`FRESH_WORKER_CONTEXT_TOKENS`, see **Quota control**), the
+`quota-check: <true|false>` switch of the Coordinator's own quota checks
+(`QUOTA_CHECK`, see **Quota control**), and each value's source
 (argument > `<skill-dir>/config.local.conf` > `<skill-dir>/config.conf`).
 The tracked `config.conf` holds every default; the user's git-ignored
 `config.local.conf` beside it overrides single keys. Both use `KEY=value`
@@ -125,8 +128,8 @@ with the file and line. Configuration keys are
 `CLAUDE_IMPL_MODEL`, `CLAUDE_IMPL_EFFORT`, `CLAUDE_MERGE_MODEL`,
 `CLAUDE_MERGE_EFFORT`, `CLAUDE_PRE_DISPATCH_CHECK_MODEL`,
 `CLAUDE_PRE_DISPATCH_CHECK_EFFORT`, their `CODEX_` equivalents, and shared
-`MAX_IMPL_WORKERS`, `MAX_MERGE_WORKERS`, `FRESH_WORKER_CONTEXT_TOKENS`, and
-`PRE_DISPATCH_CHECK` (`true` or `false`).
+`MAX_IMPL_WORKERS`, `MAX_MERGE_WORKERS`, `FRESH_WORKER_CONTEXT_TOKENS`,
+`PRE_DISPATCH_CHECK`, and `QUOTA_CHECK` (both `true` or `false`).
 Always pass `--agent <agent>` and the resolved model/effort on every
 `worker-start`. The two limits are independent: start an implementation worker
 (including a retry or fresh worker of that phase) only while fewer than
@@ -211,17 +214,19 @@ only after the user confirms.
    Run checkpoint in step 3; do not expand it by listing Issues again after
    resuming.
 3. Create one Orchestration Run. Then, before any dispatch, set up the
-   quota guard with this Run ID (see **Quota control**), and save the Run
+   quota guard with this Run ID when `QUOTA_CHECK: true` (see **Quota
+   control**; skip the setup when `false`), and save the Run
    checkpoint described in [Waiting](references/waiting.md). Then identify
    dependencies, overlapping areas, and potential conflicts:
    - **`PRE_DISPATCH_CHECK: true`:** before the first dispatch, start one
      pre-dispatch check worker. It reads every Issue body and the related
      code and reports only a summary; do not open Issue bodies or
      investigate code yourself.
-     - Start it with `start_worker.py` (**Starting workers**) right after a
-       READY quota check, chained as
-       `<quota-check> && uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <arguments>`,
-       with exactly these arguments:
+     - Start it with `start_worker.py` (**Starting workers**). With
+       `QUOTA_CHECK: true`, start it right after a READY quota check, chained as
+       `<quota-check> && uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <arguments>`;
+       with `QUOTA_CHECK: false`, run only the `start_worker.py` command.
+       Use exactly these arguments:
        `--spec "<brief>" --task-title "pre-dispatch check" --worktree current --agent <agent> --model <pre-dispatch-check-model> --effort <pre-dispatch-check-effort>`.
        The `<brief>` holds only the repository, the Issue numbers (split
        into two lists after the user adds Issues, **Rules**), and the
@@ -428,8 +433,8 @@ only after the user confirms.
    dispatch the next Issue. Start each worker with `start_worker.py` (**Starting
    workers**) as step 4 decided for its Task: `--spec` for an independent
    Task, `--task <task_id>` for a Task created with `task-create`.
-   Run the quota `check` before each
-   dispatch and dispatch only on READY. Always pass `--agent <agent>` and the implementation
+   With `QUOTA_CHECK: true`, run the quota `check` before each
+   dispatch and dispatch only on READY (**Quota control**). Always pass `--agent <agent>` and the implementation
    `--model` and `--effort` from step 0. Before any dispatch, check the
    checkpoint and live state for a dispatch already started for that Task and
    phase; never start a second one.
@@ -520,7 +525,8 @@ only after the user confirms.
     report, or CI is pending or empty on the current head, follow
     **Pending CI** in [Waiting](references/waiting.md) as steps 12 and 14
     say.
-    Run the quota `check` after processing each `worker_done`. To inspect
+    With `QUOTA_CHECK: true`, run the quota `check` after processing each
+    `worker_done`. To inspect
     workers, list every worker of the Run, across all pages:
 
     ```bash
@@ -613,8 +619,8 @@ Use these checks in steps 12 and 14, against the current PR head:
       reached, follow **Limit reached with unreviewed fix commits**
       (**Rules**) instead.
 13. When a merge-preparation worker slot is free (within
-    `MAX_MERGE_WORKERS`; implementation workers do not count) and after a READY
-    quota `check`, start a **new** worker for
+    `MAX_MERGE_WORKERS`; implementation workers do not count) and, with
+    `QUOTA_CHECK: true`, after a READY quota `check`, start a **new** worker for
     **Orchestration worker / Merge preparation** mode in the PR's existing
     worktree, with `start_worker.py` (**Starting workers**) and these
     arguments, using the merge-preparation model and effort from step 0:
@@ -710,10 +716,13 @@ Use these checks in steps 12 and 14, against the current PR head:
       merge preparation (step 13) with the failure in the handoff, or block
       the PR and ask the user. Step 17 lists every rerun and counts it with
       the `local test failure:` reports of the same test.
-15. Merge the PR yourself only when all conditions are met and the quota
-    `check` immediately before the merge is READY. When the latest handoff's
-    `unmet/unverified acceptance criteria:` is not `none`, first write the
-    draft comment as **Unmet or unverified acceptance criteria** says.
+15. Merge the PR yourself only when all conditions are met and, with
+    `QUOTA_CHECK: true`, the quota `check` immediately before the merge is
+    READY: chain it as `<quota-check> && <command>` with the command below
+    (**Quota control**). With `QUOTA_CHECK: false`, run only the command.
+    When the latest handoff's `unmet/unverified acceptance criteria:` is not
+    `none`, first write the draft comment as **Unmet or unverified acceptance
+    criteria** says.
     Use only this command, with `<sha>` equal to the full `headRefOid`
     verified in step 14:
 
@@ -824,6 +833,24 @@ Use these checks in steps 12 and 14, against the current PR head:
 Use the `quota-guard` skill (`~/.agents/skills/quota-guard`) to stop starting
 new work near the 5-hour limit. `<quota-check>` below means
 `uv run --no-project ~/.agents/skills/quota-guard/scripts/quota_guard.py check --provider <agent>`.
+
+`QUOTA_CHECK` (step 0) switches the Coordinator's own checks on or off:
+
+- **`QUOTA_CHECK: true`:** follow every bullet below.
+- **`QUOTA_CHECK: false`:** do not run **Setup** or the **Boundaries**
+  checks (including the check on every resume), and in place of every
+  `<quota-check> && <command>`, run only `<command>`. Everything that starts
+  from a report that a limit was actually hit still applies exactly as with
+  `true`:
+  - a worker's `worker-quota-paused:` report and an `escalation` with
+    `failureKind=usageLimitReached` (**Workers stop themselves** and
+    **Workers stopped by the usage limit** below): follow the quota pause
+    reference, including every `<quota-check>` it runs. If **Setup** has not
+    run in this Run, do it first.
+  - a `reviewer-quota-exhausted` report: follow
+    [Reviewer quota retry](references/review-quota-retry.md) (**Rules**).
+  - the quota checkpoint's `clear-checkpoint` in step 17. A Run that never
+    paused has nothing to remove (`removed: false`).
 
 - **Setup, once per Run:** right after creating the Orchestration Run (its
   ID is `<run-id>` below), load `quota-guard` once and run the first `<quota-check>`.
@@ -1011,7 +1038,7 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   unanswered and no `AskUserQuestion` is waiting, keep dispatching and processing other Tasks that do not
   functionally depend on the affected PR (step 3), within `MAX_IMPL_WORKERS` /
   `MAX_MERGE_WORKERS` and
-  the quota (not while it is PAUSED_QUOTA or UNKNOWN). Only the affected
+  the quota (not while the Run is paused for quota, **Quota control**). Only the affected
   PR and its functionally dependent Tasks wait; an ordered Task may start
   (step 5). The exception is a question before the first dispatch about a
   failed pre-dispatch check (step 3): it holds every dispatch until the
@@ -1037,7 +1064,8 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   time.
 - Every resume (notification, user message, or timed wake-up) first confirms
   this Coordinator still owns the Run (a terminal re-binds the Run if its
-  handle changed; a chat whose session changed stops), then checks quota,
+  handle changed; a chat whose session changed stops), then checks quota
+  (only with `QUOTA_CHECK: true`),
   reconciles the checkpoint with live state once, and never repeats a
   dispatch, phase, or merge already done.
 - Orca's Agent sleep suspends a waiting Coordinator. Worker reports that
@@ -1177,8 +1205,9 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   quota retry fails again, the limit is reached (with unreviewed commits,
   use the options above), or a conflict cannot be resolved safely, block
   that PR and ask the user.
-- Continue other independent Tasks whenever possible, except while the quota
-  is PAUSED_QUOTA or UNKNOWN (see **Quota control**).
+- Continue other independent Tasks whenever possible, except while the Run
+  is paused for quota: after a `<quota-check>` or a worker's limit report
+  led into the quota pause reference (see **Quota control**).
 - Never discard uncommitted changes or use `git push --force`.
   Use `--force-with-lease` only when required after a safe rebase.
 - Avoid concurrent changes that would conflict or invalidate another
