@@ -238,8 +238,9 @@ only after the user confirms.
      - Classify from its report alone. Each line maps to a relation below:
        `functional-dependency` → **Functional dependency**, `ordering` →
        **Ordering**, `last` → **Last**, `distant-same-file` → **Distant
-       parts of the same file only**, and `brief-note` → a change added to
-       that Issue's brief (steps 6 and 7). A `functional-dependency` whose
+       parts of the same file only**, `brief-note` → a change added to
+       that Issue's brief (steps 6 and 7), and `user-decision` → **User
+       decision in the Issue** (below). A `functional-dependency` whose
        earlier Issue is not in the checkpoint's `issues:` line is a
        **Dependency outside the Run**. `none` means no relation and no
        change. Treat a relation the report does not settle as an
@@ -304,6 +305,25 @@ only after the user confirms.
      merged, for any reason, gets that Issue's criterion in its brief
      (step 7).
 
+   **User decision in the Issue:** the pre-dispatch check reports a
+   `user-decision`, a decision the Issue leaves to the user that its
+   implementation worker would certainly ask about. Ask it before the
+   dispatch instead of mid-Run; never ask about a decision the check did not
+   report.
+   - Hold the same Tasks as a **Dependency outside the Run**: the Issue's
+     Task, the Tasks that functionally depend on it, directly or through
+     other Tasks, and every **Last** Task. Create and dispatch none of them
+     until the user replies, and record them in the checkpoint's `held:`
+     line with what was asked. Create and dispatch the other Tasks by the
+     plan without waiting.
+   - Ask with the plan (step 6), in the **Asking the user** format, with the
+     options the Issue lists. Recommend one only when the Issue does.
+   - When the user replies, write the decision into that Issue's brief as
+     the user's decision (step 7), then create its Task and remove it from
+     the `held:` line. Do not comment on the Issue. A reply that changes the
+     Issue's scope or acceptance criteria follows **Changes the Issue**
+     (**Answering worker questions**).
+
    Then decide the execution order:
    - **Listed Issues** (e.g. "#1,2,3,4 serially"): the list sets which Issues
      to run and how many at once, not their order. Plan the order from the
@@ -324,8 +344,9 @@ only after the user confirms.
        **Last** (its functional dependencies stay). Treat an Issue the user
        names last as a **Last** Issue ordered after every other **Last**
        Issue.
-4. Do not create the Tasks held by a **Dependency outside the Run** (step 3)
-   until the user replies; create the others.
+4. Do not create the Tasks held by a **Dependency outside the Run** or a
+   **User decision in the Issue** (step 3) until the user replies; create
+   the others.
    Plan one Task per Issue by default,
    and create each Task in exactly one way:
    - **Independent Task** (no dependencies): do not create it in advance.
@@ -391,13 +412,14 @@ only after the user confirms.
    **Explicit order** took precedence (step 3), state in one line the
    check's finding (`ordering:` or `last:`) and the user's order. For each
    **Dependency outside the Run**, name both Issues and the Tasks it holds,
-   and ask about it (step 3).
+   and ask about it (step 3). For each **User decision in the Issue**,
+   name the Issue and the Tasks it holds, and ask the decision (step 3).
    When the user adds Issues during the Run (**Rules**), present the plan
    for them the same way, with the existing Tasks each one waits for.
    Then start dispatching without waiting for approval,
    unless step 3 requires asking for the order (an **Explicit order** that
-   breaks a functional dependency). A **Dependency outside the Run** holds
-   only the Tasks step 3 names.
+   breaks a functional dependency). A **Dependency outside the Run** or a
+   **User decision in the Issue** holds only the Tasks step 3 names.
    Dispatch independent tasks to separate worktrees, with at most
    **`MAX_IMPL_WORKERS` implementation workers running concurrently**.
    Merge-preparation workers do not count toward this limit; they have their
@@ -433,6 +455,11 @@ only after the user confirms.
      - Ask the Coordinator only when every fix would change the Issue's
        scope, scale, threshold, or user-visible behavior; answer it for that
        Task alone (**Answering worker questions**, **Asking the user**).
+   - For each **User decision in the Issue** (step 3), write the decision
+     and the user's reply as written, and tell the worker: "The user made
+     this decision; follow it. State it and that the user chose it in the
+     PR body, and also wherever the Issue asks the decision to be
+     written (e.g. `docs/spec.md`)."
    - Do not restate general token-saving rules in the brief: the worker
      loads them with `implement-review-merge` (its **Token budget**). Add
      only what the Issue requires, such as the E2E suite or the benchmark
@@ -988,8 +1015,8 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   PR and its functionally dependent Tasks wait; an ordered Task may start
   (step 5). The exception is a question before the first dispatch about a
   failed pre-dispatch check (step 3): it holds every dispatch until the
-  user replies. A **Dependency outside the Run** (step 3) holds only the
-  Tasks it names.
+  user replies. A **Dependency outside the Run** or a **User decision in
+  the Issue** (step 3) holds only the Tasks it names.
 - While a question is unanswered, end every later turn (including
   notification-only and wake-up turns) with a one-line reminder that names the
   pending question and the expected reply, instead of an empty or
@@ -1094,6 +1121,10 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   - Create no Task for X before its check reports. Write X's `brief-note`
     lines into its brief when you create its Task (step 7). Never deliver
     a brief change to an existing Task, whatever its state.
+  - A `user-decision` for X is a **User decision in the Issue** (step 3):
+    ask it with X's plan (step 6), and create X's Task, with the reply in
+    its brief, only after the user replies. The Tasks that wait for X's PR
+    wait for that reply too.
   Never treat silence as consent (e.g. "reply if you want to stop it").
 - Report Issue provenance only as verified facts: author account and
   creation time. Do not infer who requested or why someone created an Issue;

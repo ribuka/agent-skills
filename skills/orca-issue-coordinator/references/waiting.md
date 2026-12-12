@@ -83,7 +83,8 @@ everywhere. Update it before ending every turn and right after every
   `list_workers.py` instead of starting a second worker.
 - `held: #<n> ... (<reason>)`: one line per hold, naming the held Tasks'
   Issues and the reason: a question to the user that holds Tasks until the
-  reply (e.g. a **Dependency outside the Run**, `SKILL.md` step 3), with
+  reply (e.g. a **Dependency outside the Run** or a **User decision in the
+  Issue**, `SKILL.md` step 3), with
   what was asked, or a wait for a PR to be merged after the user added
   Issues (`SKILL.md` **Rules**), with that PR. Remove the line once the
   reply or the merge releases them.
