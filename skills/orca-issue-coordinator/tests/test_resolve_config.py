@@ -373,3 +373,44 @@ def test_pre_dispatch_check_model_and_effort_precedence(run, tmp_path: Path, age
 def test_codex_rejects_max_pre_dispatch_check_effort(run) -> None:
     code, _, err = run("--pre-dispatch-check-effort", "max", agent="codex")
     assert code == 1 and "PRE_DISPATCH_CHECK_EFFORT=max" in err
+
+
+def test_quota_check_defaults_to_disabled(run, tmp_path: Path) -> None:
+    conf = tmp_path / "config.conf"
+    code, out, _ = run()
+    assert code == 0
+    assert f"quota-check: false  (from {conf})" in out.splitlines()
+    code, out, _ = run("--json")
+    assert json.loads(out)["QUOTA_CHECK"] == {"value": False, "source": str(conf)}
+
+
+def test_quota_check_from_config(run, tmp_path: Path) -> None:
+    local = tmp_path / "config.local.conf"
+    code, out, err = run(config="QUOTA_CHECK=true\n")
+    assert (code, err) == (0, "")
+    assert f"quota-check: true  (from {local})" in out.splitlines()
+    code, out, _ = run("--json", config="QUOTA_CHECK=true\n")
+    assert json.loads(out)["QUOTA_CHECK"] == {"value": True, "source": str(local)}
+
+
+def test_quota_check_argument_overrides_config(run) -> None:
+    code, out, _ = run("--quota-check", "true")
+    assert code == 0
+    assert "quota-check: true  (from argument)" in out.splitlines()
+    code, out, _ = run("--json", "--quota-check", "false", config="QUOTA_CHECK=true\n")
+    assert json.loads(out)["QUOTA_CHECK"] == {"value": False, "source": "argument"}
+
+
+@pytest.mark.parametrize("value", ["yes", "1", "True"])
+def test_quota_check_rejects_non_boolean_in_config(run, tmp_path: Path, value: str) -> None:
+    code, out, err = run("--json", config=f"QUOTA_CHECK={value}\n")
+    assert (code, out) == (1, "")
+    assert err == (f"error: {tmp_path / 'config.local.conf'}: line 1: "
+                   f"QUOTA_CHECK={value} is not true or false\n")
+
+
+@pytest.mark.parametrize("value", ["yes", "1", ""])
+def test_quota_check_rejects_non_boolean_argument(run, value: str) -> None:
+    code, out, err = run("--quota-check", value)
+    assert (code, out) == (1, "")
+    assert "QUOTA_CHECK" in err and "(from argument)" in err

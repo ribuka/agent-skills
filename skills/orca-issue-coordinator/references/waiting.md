@@ -66,7 +66,9 @@ root (git-ignored, not the installed skill checkout) and use its absolute path
 everywhere. Update it before ending every turn and right after every
 `worker-start`, merge, or reservation change. It holds:
 
-- Run ID, agent, absolute `<orca>` path, and the resolved worker settings.
+- Run ID, agent, absolute `<orca>` path, and the resolved worker settings,
+  including `QUOTA_CHECK`. On a resume, use these recorded values; do not
+  run `resolve_config.py` or read the config files again.
 - `coordinator-surface: <surface>` and `coordinator-id: <coordinator-id>`,
   first the values `check_preconditions.py` printed (`SKILL.md` step 0).
   The surface never changes during a Run. Only **Re-bind to this
@@ -128,6 +130,10 @@ future reservation per Run, at the earliest `wake-at:` time:
 
 Wake text (the same for both agents):
 `Resume the existing Run <run-id> from <absolute-checkpoint-path>. Follow ~/.agents/skills/orca-issue-coordinator/references/waiting.md: check quota first, reconcile once, then end the turn if still waiting.`
+
+"Check quota first" means **On every resume** step 4: with the checkpoint's
+`QUOTA_CHECK: false`, go on without checking quota (a paused Run still
+follows `quota-pause.md`, step 2).
 
 The scheduler depends on the agent and `<surface>`:
 
@@ -226,8 +232,9 @@ after an answer, act on it only after these steps. If one arrives during an acti
 3. If a `coordinator-wait:<run-id>` time has come: with an Orca automation
    remove it now (resolve a failure before creating another); a fired Cron
    one-shot is already gone. Record `reservation: none`.
-4. Run `<quota-check>`; continue only on exit `0` (see `SKILL.md`
-   **Quota control**).
+4. With the checkpoint's `QUOTA_CHECK: true`, run `<quota-check>`; continue
+   only on exit `0` (see `SKILL.md` **Quota control**). With `false`, skip
+   this check and go on.
 5. Process the messages as in **Receive messages**.
 6. Reconcile once: compare the checkpoint with live state (`list_workers.py`
    from `SKILL.md`, `task-list`, PRs). Use the checkpoint's `issues:` line
@@ -240,7 +247,8 @@ after an answer, act on it only after these steps. If one arrives during an acti
    (`SKILL.md` **Asking the user**).
 7. Handle due `wake-at:` times (pending CI, a reviewer retry per
    **On wake-up** in `review-quota-retry.md`), then start ready work within
-   quota, `MAX_IMPL_WORKERS`, and `MAX_MERGE_WORKERS`.
+   quota (with `QUOTA_CHECK: true`), `MAX_IMPL_WORKERS`, and
+   `MAX_MERGE_WORKERS`.
 8. Set the reservation to the earliest remaining `wake-at:` time (none if
    nothing remains), save the checkpoint, and end the turn. If a question to
    the user is pending, end with the reminder line from `SKILL.md`
