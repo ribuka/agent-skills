@@ -136,7 +136,7 @@ It reports `review-latest-findings: none` without a review, or
 
 | Code | Meaning |
 |------|---------|
-| 0 | Review posted (`review-posted: <url>`, `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>` on stdout) |
+| 0 | Review posted (`review-posted: <url>`, `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>` on stdout). When the reviewer posted more than once, the latest comment is reported, the count includes all of them, and a `warning:` line on stderr lists the earlier comment URLs |
 | 1 | Usage/config error, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review, or the reviewer exited without posting |
 | 2 | GitHub lookup failed (PR head, comment history, or review context) or merge base not found |
 | 124 | Codex hard timeout |

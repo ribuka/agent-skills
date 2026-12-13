@@ -117,6 +117,11 @@ gh() {
             if [ -f "$REVIEW_STATE_FILE" ]; then
                 printf '1001\thttps://github.com/owner/repo/pull/123#issuecomment-1001\t%s\t%s\tmust=1 optional=2\n' \
                     "$REVIEW_HEAD_COMMIT" "$REVIEW_AGENT_LABEL"
+                # A reviewer that reposted the review to correct it.
+                if [ "$REVIEW_DUPLICATE_POST" = "true" ]; then
+                    printf '1002\thttps://github.com/owner/repo/pull/123#issuecomment-1002\t%s\t%s\tmust=0 optional=0\n' \
+                        "$REVIEW_HEAD_COMMIT" "$REVIEW_AGENT_LABEL"
+                fi
             fi
             ;;
         *) return 1 ;;
@@ -233,6 +238,7 @@ def run_review_script(
     diff_stat: str = "found",
     pr_title: str = "T",
     reviewer_delay: int = 0,
+    duplicate_post: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run a review script with deterministic fake CLI and GitHub commands."""
     git = shutil.which("git")
@@ -284,6 +290,7 @@ def run_review_script(
         "REVIEW_GIT_FETCH_FILE": (tmp_path / "git-fetch").as_posix(),
         "REVIEW_DIFF_STAT": diff_stat,
         "REVIEW_REVIEWER_DELAY": str(reviewer_delay),
+        "REVIEW_DUPLICATE_POST": str(duplicate_post).lower(),
         "TMPDIR": temp_dir.as_posix(),
     }
     environment.pop("PR_CROSS_REVIEW_IN_PROGRESS", None)
@@ -412,6 +419,24 @@ def test_review_script_reports_new_comment_url(tmp_path: Path, script_name: str)
     assert EXPLORATION_SCOPE in result.stdout
     assert "post_pr_comment.sh' 123 '" in result.stdout
     assert "api-calls: 2" in result.stdout
+    assert "warning:" not in result.stderr
+
+
+@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+def test_review_script_reports_latest_of_duplicate_posts(tmp_path: Path, script_name: str) -> None:
+    """When the reviewer posts twice, the latest comment is reported, both are counted, and stderr warns."""
+    result = run_review_script(tmp_path, script_name, post_comment=True, duplicate_post=True)
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        "review-posted: https://github.com/owner/repo/pull/123#issuecomment-1002\n"
+        "review-count: 2/3\n"
+        "review-findings: must=0 optional=0\n"
+    ) in result.stdout
+    assert (
+        "warning: the reviewer posted 2 review comments for PR #123; reporting the latest. "
+        "Earlier ones: https://github.com/owner/repo/pull/123#issuecomment-1001\n"
+    ) in result.stderr
 
 
 @pytest.mark.parametrize("script_name", SCRIPT_NAMES)
@@ -1490,6 +1515,9 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, script_name: str) -> None:
         "Run the post command right after writing the file, in the same tool call when your tools allow it",
         "do not read the post script first",
         "When the post succeeds, reply with only the comment URL.",
+        "Post exactly once.",
+        "do not run it again, even to correct the body",
+        "If the post command fails, fix the cause and run it again.",
         "do not fetch the PR, its comments, or its linked issues from GitHub",
         "do not read the pr-cross-review skill's files (SKILL.md, scripts, or config)",
         "do not list or search for tools",
@@ -1499,6 +1527,22 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, script_name: str) -> None:
         "instead of polling it repeatedly",
     ):
         assert text in result.stdout
+
+
+@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("existing_review_commits", [(), (PREVIOUS_COMMIT,)], ids=["first", "re-review"])
+def test_prompt_names_repository_and_link_commit(
+    tmp_path: Path, script_name: str, existing_review_commits: tuple[str, ...]
+) -> None:
+    """The prompt names the PR's owner/repo and links code at the reviewed head commit."""
+    result = run_review_script(
+        tmp_path, script_name, post_comment=True, existing_review_commits=existing_review_commits
+    )
+    assert result.returncode == 0, result.stderr
+    opening = "Re-review PR #123" if existing_review_commits else "prompt: Review PR #123"
+    assert f"{opening} of the GitHub repository owner/repo, checked out here." in result.stdout
+    assert f"https://github.com/owner/repo/blob/{HEAD_COMMIT}/<path>#L<line>" in result.stdout
+    assert "do not guess the repository from local paths or remotes" in result.stdout
 
 
 def test_codex_disables_unused_features(tmp_path: Path) -> None:
