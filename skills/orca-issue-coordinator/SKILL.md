@@ -207,8 +207,10 @@ only after the user confirms.
    dependencies (e.g. `gh issue list --json number,title,labels` or
    `gh issue view <n> --json number,title,labels`), plus existing PRs and
    branches. Do not read full Issue bodies or investigate code; workers do
-   that. Only with `PRE_DISPATCH_CHECK: false` does step 3 give an
-   exception. Avoid duplicating or overwriting existing changes.
+   that. Only two exceptions exist: step 3 with
+   `PRE_DISPATCH_CHECK: false`, and step 17's check of follow-up candidates
+   on the final `origin/main`. Avoid duplicating or overwriting existing
+   changes.
    Fix the Run's Issue set at this step: resolve even "all open Issues" to
    the Issues open now. Record it as `issues: #<n> #<n> ...` when saving the
    Run checkpoint in step 3; do not expand it by listing Issues again after
@@ -221,7 +223,8 @@ only after the user confirms.
    - **`PRE_DISPATCH_CHECK: true`:** before the first dispatch, start one
      pre-dispatch check worker. It reads every Issue body and the related
      code and reports only a summary; do not open Issue bodies or
-     investigate code yourself.
+     investigate code yourself (step 17's check of follow-up candidates at
+     the end of the Run is the only exception).
      - Start it with `start_worker.py` (**Starting workers**). With
        `QUOTA_CHECK: true`, start it right after a READY quota check, chained as
        `<quota-check> && uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <arguments>`;
@@ -767,6 +770,30 @@ Use these checks in steps 12 and 14, against the current PR head:
     whose total is two or more with "suggest filing an Issue", and still
     list entries with a total of one. Do not create Issues; the user
     decides which candidates to file.
+    Before writing **起票候補**, check every other follow-up candidate (a
+    review suggestion or a note from implementation; not a
+    `local test failure:` item) on the final `origin/main`, since a PR
+    merged later in the Run may have fixed or changed it. This check is an
+    exception to step 2's "do not investigate code" and covers nothing
+    else:
+    - Run `git fetch --prune origin` once, then check only the files,
+      identifiers, and wording the candidate names, with
+      `git grep <pattern> origin/main -- <path>` or
+      `git show origin/main:<path>` narrowed to the lines needed. Use at
+      most a few commands per candidate; never read a whole file, run
+      tests, or start a worker.
+    - When a candidate names nothing to check, state that it was not
+      checked.
+    - Give each candidate one line
+      `起票の価値: <高|中|低|不要>（<one-line reason>）`. Use `不要` only when
+      the check confirmed the candidate no longer applies on the final
+      `origin/main`, and put the checked location (e.g. `<path>:<line>`) in
+      the reason; keep `不要` candidates in the list. Choose `高`, `中`, or
+      `低` from the impact on users, the effort, and any urgency.
+    - When candidates would be done by the same work, say they can be
+      filed as one Issue (e.g. 「1 と 5 は 1 件にまとめられます」).
+    - A `高` value changes nothing about filing: do not file it or ask
+      whether to file it.
     Alongside them under **起票候補**, list every PR merged with remaining
     criteria (**Unmet or unverified acceptance criteria**): the PR, the
     original Issue and its state (closed by the merge), the summary, the
