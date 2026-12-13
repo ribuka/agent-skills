@@ -180,7 +180,10 @@ list_review_comments() {
         awk -F '\t' -v agent="$agent_label" '$4 == agent { print $1 "\t" $2 "\t" $5 }'
 }
 
-find_new_review_comment() {
+# find_new_review_comments <repo> <pr-number> <agent> <previous-ids> -- prints
+# one line per review comment of <agent> not in <previous-ids>, oldest first:
+# <url> TAB <findings>. Returns 1 when there is none, 2 when the lookup failed.
+find_new_review_comments() {
     local repo=$1
     local pr_number=$2
     local agent=$3
@@ -189,6 +192,7 @@ find_new_review_comment() {
     local comment_url
     local findings
     local comments
+    local found=1
 
     if ! comments=$(list_review_comments "$repo" "$pr_number" "$agent"); then
         echo "error: failed to query review comments for PR #${pr_number}" >&2
@@ -204,12 +208,12 @@ find_new_review_comment() {
             *$'\n'"${comment_id}"$'\n'*) ;;
             *)
                 printf '%s\t%s\n' "$comment_url" "$findings"
-                return 0
+                found=0
                 ;;
         esac
     done <<<"$comments"
 
-    return 1
+    return "$found"
 }
 
 # prepare_review_context <repo> <pr-number> <agent> <extra-review: true|false>
@@ -418,20 +422,23 @@ remove_body_file() {
     rm -f -- "$REVIEW_BODY_FILE"
 }
 
-# build_review_prompt <pr-number> <agent> <extra-instructions> [codex-sandbox] -- sets REVIEW_PROMPT.
+# build_review_prompt <repo> <pr-number> <agent> <extra-instructions> [codex-sandbox] -- sets REVIEW_PROMPT.
+# <repo> is the PR's owner/repo; the prompt names it and REVIEW_HEAD_COMMIT so
+# the reviewer links to code without guessing the repository.
 # Call it after fetch_review_context.
 build_review_prompt() {
-    local pr_number=$1
-    local agent=$2
-    local extra_instructions=$3
-    local codex_sandbox=${4-}
+    local repo=$1
+    local pr_number=$2
+    local agent=$3
+    local extra_instructions=$4
+    local codex_sandbox=${5-}
     local body_file
     local post_command
 
     if [ "$REVIEW_COUNT" -eq 0 ]; then
-        REVIEW_PROMPT="Review PR #${pr_number} of this repository. Examine the whole diff of the PR: ${REVIEW_DIFF_RANGE}."
+        REVIEW_PROMPT="Review PR #${pr_number} of the GitHub repository ${repo}, checked out here. Examine the whole diff of the PR: ${REVIEW_DIFF_RANGE}."
     else
-        REVIEW_PROMPT="Re-review PR #${pr_number} of this repository. The scope is limited to the diff ${PREVIOUS_REVIEW_COMMIT}..${REVIEW_HEAD_COMMIT} and the must findings of the previous review. Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
+        REVIEW_PROMPT="Re-review PR #${pr_number} of the GitHub repository ${repo}, checked out here. The scope is limited to the diff ${PREVIOUS_REVIEW_COMMIT}..${REVIEW_HEAD_COMMIT} and the must findings of the previous review. Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
     fi
     REVIEW_PROMPT+=" Read the diff with \`git diff ${REVIEW_DIFF_RANGE}\`."
     REVIEW_PROMPT+=" Read code outside the diff only as far as needed to verify a finding (such as callers and dependencies of the changed code); do not explore the rest of the repository."
@@ -440,6 +447,7 @@ build_review_prompt() {
     REVIEW_PROMPT+=" Do not mention in the review comment that you did not run them."
     REVIEW_PROMPT+=" Run a command only to reproduce a specific suspected defect, and wait for a long-running command to finish instead of polling it repeatedly."
     REVIEW_PROMPT+=" Write the review comment in ${REVIEW_LANGUAGE}."
+    REVIEW_PROMPT+=" When you link to code, use https://github.com/${repo}/blob/${REVIEW_HEAD_COMMIT}/<path>#L<line>; do not guess the repository from local paths or remotes."
     REVIEW_PROMPT+=" Classify every finding as [must] or [optional], placed at the start of its heading. [must] means it must be fixed before merging: bugs or incorrect behavior, unmet Issue specifications or acceptance criteria, missing required tests, security or data-loss risks, and misleading instructions or documentation errors. [optional] means merging is acceptable without the change: wording, naming, organization, reducing duplication, extra tests beyond requirements, and improvements for future changes. Do not use P0-P3 or other severity labels. End the body with exactly one count line as its last non-empty line: review-findings: must=<n> optional=<n> (non-negative integers; both 0 when there are no findings). On re-review, count only unresolved must findings from the previous review and new findings in this diff; do not repeat previous optional suggestions that were not adopted."
 
     body_file=$(native_path "$REVIEW_BODY_FILE")
@@ -450,6 +458,7 @@ build_review_prompt() {
         REVIEW_PROMPT+=$'\n'"Run the post command outside the sandbox from the first attempt (request escalated permissions): it needs network access and the GitHub credentials, and it fails inside the sandbox."
     fi
     REVIEW_PROMPT+=$'\n'"Run the post command right after writing the file, in the same tool call when your tools allow it, and do not read the post script first. When the post succeeds, reply with only the comment URL."
+    REVIEW_PROMPT+=$'\n'"Post exactly once. After the post command succeeds, do not run it again, even to correct the body: every post counts as another review. If the post command fails, fix the cause and run it again."
     REVIEW_PROMPT+=$'\n\n'"${REVIEW_CONTEXT}"
 
     if [ -n "$extra_instructions" ]; then
@@ -620,26 +629,41 @@ finish_review() {
 
 # report_posted_review <repo> <pr-number> <agent> -- prints `review-posted: <url>`
 # and `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>`
-# (including the new review) and returns 0
+# (including the new reviews) and returns 0
 # when the reviewer posted a new comment; otherwise returns 1 (no new comment)
-# or 2 (lookup failed).
+# or 2 (lookup failed). When the reviewer posted several, it reports the latest,
+# counts all of them, and warns on stderr with the URLs of the earlier ones.
 report_posted_review() {
     local repo=$1
     local pr_number=$2
     local agent=$3
-    local comment
-    local comment_url
-    local findings
+    local comments
+    local comment_count=0
+    local comment_url=""
+    local findings=""
+    local line_url
+    local line_findings
+    local earlier_urls=""
     local status
 
-    if comment=$(find_new_review_comment "$repo" "$pr_number" "$agent" "$REVIEW_COMMENT_IDS_BEFORE"); then
-        IFS=$'\t' read -r comment_url findings <<<"$comment"
+    if comments=$(find_new_review_comments "$repo" "$pr_number" "$agent" "$REVIEW_COMMENT_IDS_BEFORE"); then
+        while IFS=$'\t' read -r line_url line_findings; do
+            if [ "$comment_count" -gt 0 ]; then
+                earlier_urls+="${earlier_urls:+ }${comment_url}"
+            fi
+            comment_count=$((comment_count + 1))
+            comment_url=$line_url
+            findings=$line_findings
+        done <<<"$comments"
         if ! [[ "$findings" =~ ^must=[0-9]+\ optional=[0-9]+$ ]]; then
             echo "error: posted review comment has no valid review-findings footer" >&2
             return 1
         fi
+        if [ "$comment_count" -gt 1 ]; then
+            echo "warning: the reviewer posted ${comment_count} review comments for PR #${pr_number}; reporting the latest. Earlier ones: ${earlier_urls}" >&2
+        fi
         echo "review-posted: ${comment_url}"
-        echo "review-count: $((REVIEW_COUNT + 1))/${MAX_REVIEWS}"
+        echo "review-count: $((REVIEW_COUNT + comment_count))/${MAX_REVIEWS}"
         echo "review-findings: ${findings}"
         return 0
     else

@@ -28,6 +28,9 @@ options override both (format and keys in the reference).
   `review-count: <count>/<max>` (cross-reviews on the PR including this one,
   and the per-PR limit), then `review-findings: must=<n> optional=<n>` on
   the next line, and exits 0. The reviewer's own reply is not printed.
+  When the reviewer posted more than once, the latest comment is reported,
+  the count includes all of them, and a `warning:` line on stderr lists the
+  earlier comment URLs.
   Read only that comment and address it:
   `gh api repos/{owner}/{repo}/issues/comments/<id> --jq .body`, where `<id>`
   is the number after `#issuecomment-` in the URL. Do not read all PR comments
