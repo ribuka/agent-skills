@@ -22,6 +22,11 @@ and named in the report; it never stops the run.
   noise; drop them unless the test itself is hard to change.
 - Vulture reports false positives for entry points, fixtures, and dynamic
   dispatch; confirm each hit with a search before keeping it.
+- Vulture counts calls from tests as uses, so code that only tests call
+  never shows up. Run it a second time with the test paths excluded
+  (`--exclude <patterns>`, comma-separated, e.g. `tests,*/test_*.py`); a
+  hit found only in that run is dead code kept alive by its tests: the
+  candidate removes both.
 - jscpd on Markdown is useful in documentation-heavy repositories (e.g.
   the same rule copied into several `SKILL.md` files), but read the
   repository's rules on intentional duplication first.
