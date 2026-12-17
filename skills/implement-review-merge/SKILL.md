@@ -57,6 +57,8 @@ whenever a step below says so; never merge on a guess.
     within the review limit, or report a blocker if the limit is reached.
     Skip this re-review only when the handoff states that the user
     approved merging that head without a further review.
+    After the rebase, run local tests only when you resolved conflicts or
+    changed code; otherwise leave the synced head to CI.
     Report the head before and after the sync (full SHAs), test/CI results
     (when local tests were not re-run, why: no rebase, or a rebase without
     conflicts), review status, total review count, unresolved must findings, any
@@ -249,6 +251,10 @@ git fetch --prune origin
 - If the branch is behind `origin/main`, run `git rebase origin/main`.
 - If conflicts occur, read both sides and resolve them correctly.
 - If a conflict cannot be resolved safely, do **not** merge; ask the user.
+- If the rebase finished without conflicts and you have not changed code
+  since, do not run local tests: force-push and go to step 9's CI
+  procedure; CI tests the synced head. Run the full suites before the push
+  only after resolving conflicts or changing code after the rebase.
 - If the rebase rewrote history, push with `git push --force-with-lease`.
   Never use `git push --force`. If you resolved conflicts, first run the
   full suites once on the synced branch (step 9), then push.
@@ -274,7 +280,7 @@ Keep test and CI output small (see **Token budget**); never read full logs:
 
 - After every push, before starting the watcher, run:
   `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci_registration.py --pr <pr-number> --head <full-sha>`.
-  It checks the expected head and a nonempty check set every 30 seconds.
+  It checks the expected head and a nonempty check set every 5 seconds.
   `CI_REGISTRATION_TIMEOUT_SECONDS` (see **Settings**) is a positive
   integer.
   Exit `0` prints `ci-registration: registered <sha>`: start the watcher.
@@ -284,7 +290,7 @@ Keep test and CI output small (see **Token budget**); never read full logs:
   failure/missing): report `monitor-error: <reason>`. In worker mode report
   these blockers to the Coordinator. Use this registration script in Standalone mode too.
   Registration polling is allowed only inside this script.
-- Wait for CI with `gh pr checks <pr> --watch --interval 30` using only
+- Wait for CI with `gh pr checks <pr> --watch --interval 10` using only
   GitHub CLI's built-in features; never pipe to an external `jq` or write
   a custom CI polling loop.
 - Set a finite overall timeout before starting, collect the background
@@ -401,6 +407,22 @@ its scope narrow.
 
   Use options that narrow the output (e.g. pytest `-q --tb=short`) and read
   only the information about failed tests.
+
+  Run every full-suite run (the full unit suites before pushing, a full E2E
+  run, and step 9's run after resolved conflicts) in the background from
+  the start, with an overall deadline, so the shell tool's foreground limit
+  never kills it and forces a rerun. Commands chained into one call
+  (`&&`, `;`: lint, type check, unit, E2E) count as a full-suite run.
+  Related tests (one file or `-k`) may stay in the foreground.
+  - Deadline: twice the same suite's last duration when known, otherwise
+    30 minutes. When it expires, report the suite's result as unverified;
+    do not silently extend the deadline and rerun.
+  - Collect the result as for the CI watcher in
+    [CI waiting](references/ci-waiting.md) ("Own the watcher until it
+    exits"): wait for the completion notification when the harness
+    guarantees one and a hard timeout; otherwise check the same process's
+    output and exit status at least once per minute. Never write a
+    `sleep`/`tail` loop.
 - **Benchmarks:** while developing, run on small data with few repetitions.
   Run once at the scale the acceptance criteria or a bug's reproduction
   conditions require, at the end.

@@ -6,7 +6,7 @@ After every push, first wait for check registration on the pushed full SHA:
 uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci_registration.py --pr <pr-number> --head <full-sha>
 ```
 
-The script checks every 30 seconds, bounded by this skill's
+The script checks every 5 seconds, bounded by this skill's
 `CI_REGISTRATION_TIMEOUT_SECONDS` setting.
 Exit `0` (`ci-registration: registered <sha>`) allows the watcher below.
 Exit `2` (`ci-registration: timeout after <seconds>s (head <sha>)`) means
@@ -26,7 +26,7 @@ is a blocker in both phases.
 After registration, use GitHub CLI's built-in watcher:
 
 ```bash
-gh pr checks <pr> --watch --interval 30
+gh pr checks <pr> --watch --interval 10
 ```
 
 Add `--required` only when the task requires checking required checks alone.

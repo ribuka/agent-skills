@@ -36,8 +36,9 @@ def module(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
 @pytest.mark.parametrize("responses,timeout,code,calls", [
     ([(HEAD, [{}])], 300, 0, 1),
     ([("b" * 40, [{}]), (HEAD, []), (HEAD, [{}])], 90, 0, 3),
-    ([(HEAD, None)], 31, 2, 2),
-    ([(HEAD, [])], 60, 2, 2),
+    ([(HEAD, None)], 6, 2, 2),
+    ([(HEAD, [])], 10, 2, 2),
+    ([(HEAD, [])], 60, 2, 12),
 ])
 def test_registration(
     module: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
@@ -59,6 +60,22 @@ def test_registration(
     expected = (f"ci-registration: registered {HEAD}" if code == 0 else
                 f"ci-registration: timeout after {timeout}s (head {HEAD})")
     assert capsys.readouterr().out.strip() == expected
+
+
+def test_unregistered_head_is_checked_again_after_5_seconds(
+    module: ModuleType, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock_at_calls = []
+
+    def gh(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess:
+        clock_at_calls.append(module.time.monotonic())
+        checks = [{}] if len(clock_at_calls) > 1 else []
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({
+            "headRefOid": HEAD, "statusCheckRollup": checks}), "")
+
+    monkeypatch.setattr(module.subprocess, "run", gh)
+    assert module.wait_for_registration(135, HEAD, 300) == 0
+    assert clock_at_calls == [0.0, 5.0]
 
 
 @pytest.mark.parametrize("failure", ["exit", "missing", "json", "shape", "checks"])

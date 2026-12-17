@@ -14,10 +14,11 @@ from typing import NoReturn
 from config import read_config
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
+POLL_INTERVAL_SECONDS = 5
 
 
 def wait_for_registration(pr: int, head: str, timeout: int) -> int:
-    """Poll gh every 30 seconds until registration or the monotonic deadline."""
+    """Poll gh every POLL_INTERVAL_SECONDS until registration or the monotonic deadline."""
     gh = shutil.which("gh")
     if gh is None:
         raise ValueError("gh: command not found")
@@ -51,7 +52,7 @@ def wait_for_registration(pr: int, head: str, timeout: int) -> int:
         if data["headRefOid"] == head and checks:
             print(f"ci-registration: registered {head}")
             return 0
-        time.sleep(min(30, max(0, deadline - time.monotonic())))
+        time.sleep(min(POLL_INTERVAL_SECONDS, max(0, deadline - time.monotonic())))
 
 
 class ArgumentError(Exception):
