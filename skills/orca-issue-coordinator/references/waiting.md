@@ -98,8 +98,9 @@ everywhere. Update it before ending every turn and right after every
 - Per Task: phase, dispatch ID, worktree ID (`<repoId>::<absolute path>`,
   from `start_worker.py`'s `worktree:` line), branch, PR URL, review count, open
   findings, blockers, `unmet/unverified acceptance criteria:` with reasons,
-  `restated acceptance criteria:`,
-  any draft comment for remaining criteria (comment URL, criteria, reasons,
+  `restated acceptance criteria:`, the latest handoff's last `sync:` line
+  (or the merge-preparation heads before and after the rebase, with the
+  resolution), any draft comment for remaining criteria (comment URL, criteria, reasons,
   and merge-target head as a full SHA), any head approved with **Merge as is**,
   `follow-up candidates:` from each handoff, unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),

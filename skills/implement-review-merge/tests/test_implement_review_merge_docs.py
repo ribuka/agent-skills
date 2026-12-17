@@ -194,7 +194,6 @@ def test_implementation_confirms_ci_before_worker_done() -> None:
     impl = modes.split("**Implementation:**", 1)[1].split("**Merge preparation:**", 1)[0]
     for phrase in ("wait for CI on the PR's final head with step 9's CI procedure",
                    "`wait_ci_registration.py`", "`gh pr checks --watch`",
-                   "do not sync with `main`",
                    "Confirm CI completion (success or failure) on the final head before "
                    "`worker_done`",
                    "never hand off with `CI pending`",
@@ -210,6 +209,25 @@ def test_implementation_confirms_ci_before_worker_done() -> None:
     waiting = " ".join((SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8").split())
     assert ("In Orchestration worker / Implementation, confirm CI completion (success or "
             "failure) on the PR's final head before `worker_done`") in waiting
+    assert "without syncing with `main`" not in waiting
+
+
+def test_implementation_syncs_with_main_right_before_each_ci_wait() -> None:
+    modes = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes").split())
+    impl = modes.split("**Implementation:**", 1)[1].split("**Merge preparation:**", 1)[0]
+    assert "do not sync with `main`" not in impl
+    for phrase in ("**Sync before each CI wait:**",
+                   "run step 8 first, then wait on the synced head",
+                   "Sync at no other time", "do not recheck `main` after CI completes",
+                   "**newly written**", "run steps 6–7 on it within `MAX_REVIEWS`",
+                   "report the unreviewed resolution as a blocker",
+                   "`git rebase --abort`",
+                   "`sync: none`",
+                   "resolution=<none|mechanical|newly written> re-reviewed=<yes|no>",
+                   "`sync: aborted <before-sha> conflicts=<path>,<path>`",
+                   "the `sync:` lines"):
+        assert phrase in impl
+    assert impl.index("**Sync before each CI wait:**") < impl.index("Then report the PR URL")
 
 
 def test_restated_checks_are_decided_by_the_implementer_and_reported() -> None:
