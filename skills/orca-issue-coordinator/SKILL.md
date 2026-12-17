@@ -479,8 +479,7 @@ only after the user confirms.
      Claude reviewer; Claude workers use the Codex reviewer, as that skill
      specifies.
    - Require the handoff fields in its `worker_done` report (see the
-     implement-review-merge skill). The report may also state whether the
-     PR conflicts with `main`.
+     implement-review-merge skill), including its `sync:` lines.
    - Require the worker to confirm CI completion (success or failure) on
      the PR's final head before `worker_done`, never handing off with
      `CI pending`, and to report that head (full SHA) and the CI result.
@@ -490,10 +489,15 @@ only after the user confirms.
      not fixed or rerun: the worker reports the failed test names and why it
      judged them unrelated, and you decide on a rerun (step 14's
      **If a CI check fails**).
-   - Tell the worker not to rebase onto or merge `origin/main` even if
-     `main` moves during implementation. Syncing with `main`, resolving
-     conflicts, and re-checking CI on the synced head
-     happen once, in merge preparation (step 13).
+   - Tell the worker to sync with `origin/main` (implement-review-merge's
+     step 8) only right before each wait for CI on the final head, never
+     mid-implementation, and to report each sync as a `sync:` line
+     (`sync: none`,
+     `sync: <before-sha> -> <after-sha> resolution=<none|mechanical|newly written> re-reviewed=<yes|no>`,
+     or `sync: aborted <before-sha> conflicts=<path>,<path>`). A
+     `newly written` resolution is cross-reviewed within `MAX_REVIEWS`
+     before that CI wait. When `main` moves after that wait starts, or the
+     sync was aborted, merge preparation (step 13) syncs the PR.
    - Workers must not merge or schedule resumption wake-ups; the
      Coordinator alone owns the Run's checkpoint and wake-up.
    - If `pr-cross-review` fails because the reviewer's quota is exhausted,
@@ -515,13 +519,13 @@ only after the user confirms.
 9. Then save the checkpoint and end the turn; Orca wakes you (see
    **Waiting**). Never run a watcher, a waiter, or a `check` loop.
 10. Track each Task's worktree ID, branch, PR URL, review status, review count,
-    blockers, CI-verified head and CI result, and `unmet/unverified
-    acceptance criteria:`. Apply **Unmet or unverified acceptance
+    blockers, CI-verified head and CI result, the last `sync:` line, and
+    `unmet/unverified acceptance criteria:`. Apply **Unmet or unverified acceptance
     criteria** below to each handoff. Verify reports
     rather than treating `worker_done` as proof of completion; a failed
     `worker_done` is never a completed Task.
-    An Implementation handoff without the CI-verified head and CI result is
-    incomplete: ask the worker for them. When the reported head equals the
+    An Implementation handoff without the CI-verified head and CI result, or
+    without `sync:` lines, is incomplete: ask the worker for them. When the reported head equals the
     PR's current `headRefOid`, CI has already finished on it: go on to
     step 12 without reserving a CI wake-up (a reported failure goes to
     step 14's **If a CI check fails**). When the head changed after the
@@ -604,7 +608,21 @@ Use these checks in steps 12 and 14, against the current PR head:
   The head the user approved with **Merge as is** (Run checkpoint) may
   replace the reviewed SHA; that approval applies only to that SHA.
   Do not read review comment bodies for this comparison. A difference
-  is an **Unreviewed head**, subject to the handling in each step below.
+  is an **Unreviewed head**, subject to the handling in each step below,
+  unless the **Sync exception** applies.
+- **Sync exception:** a worker's rebase onto `origin/main` (in
+  Implementation, right before its CI wait; in merge preparation) can
+  change the head without a new review. Accept that difference only when
+  the latest handoff's last rebase (Implementation: its last `sync:` line;
+  merge preparation: its reported heads and resolution) meets all of:
+  - its head before the rebase equals `review-latest-commit` or the head
+    approved with **Merge as is** (Run checkpoint);
+  - its head after the rebase equals the current head;
+  - its resolution is `none` or `mechanical`.
+
+  A `newly written` resolution never uses this exception: it needs a
+  cross-review after it with no unresolved must findings, so
+  `review-latest-commit` equals the head.
 
 ### Merge sequence
 
@@ -616,6 +634,9 @@ Use these checks in steps 12 and 14, against the current PR head:
       this shortcut.
       An empty check set follows **Pending CI** in
       [Waiting](references/waiting.md), just like exit `8`; do not ask the user.
+    - The **Sync exception** above applies here too: a PR the
+      Implementation worker synced (`none` or `mechanical`) and whose
+      head has not changed since can take this shortcut.
     - **Unreviewed head:** while `<count>` in `review-count: <count>/<max>`
       is below `<max>`, do not take this shortcut: run step 13, and state
       the reviewed commit and the head in its handoff. Once the limit is
@@ -668,18 +689,13 @@ Use these checks in steps 12 and 14, against the current PR head:
       head before the rebase and after it (full SHAs).
 14. Independently verify:
     - Recheck **Common verification conditions** above, with only the
-      rebase exception below for the head comparison.
-    - Only if the merge-preparation worker reported a `newly written`
-      resolution: a cross-review ran after it with no unresolved must findings.
+      **Sync exception** for the head comparison.
+    - Only if a worker reported a `newly written` resolution (an
+      Implementation `sync:` line or merge preparation): a cross-review
+      ran after it with no unresolved must findings.
       If that review is missing, has unresolved must findings, or could not run
       because the limit was reached, block the PR and ask the user.
-    - A rebase in merge preparation can change the head without a new
-      review; accept that
-      difference only when the merge-preparation worker reported a `none`
-      or `mechanical` resolution, its head before the rebase equals
-      `review-latest-commit` or the head approved with **Merge as is**
-      (Run checkpoint), and its head after the rebase equals the current
-      head. Any other difference is an
+    - A head difference the **Sync exception** does not accept is an
       **Unreviewed head**: under the limit, start merge preparation
       (step 13) with the reviewed commit and the head in the handoff; once
       the limit is reached, follow
@@ -1188,10 +1204,12 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   assigned phase and report through ORCA Orchestration.
 - Preserve the existing `implement-review-merge` workflow,
   `pr-cross-review` requirements, and GitHub authentication conventions.
-- Sync each PR with `main` only in merge preparation. Implementation
-  workers never rebase while implementing, and the Coordinator never tells
-  a worker still implementing to rebase, even after merging another PR. If
-  a worker asks, tell it to send `worker_done` without rebasing.
+- An Implementation worker syncs its PR with `main` itself, only right
+  before each wait for CI on the final head (step 7); every other sync
+  happens in merge preparation. The Coordinator never tells a worker
+  still implementing to rebase, even after merging another PR. If a worker
+  asks, tell it to follow implement-review-merge's sync rule (sync only
+  right before a CI wait on the final head).
   - When `main` moves (e.g. after merging another PR), send no message
     asking for a rebase or re-sync to any worker, whether in
     Implementation or Merge preparation, running or finished. Its PR is
