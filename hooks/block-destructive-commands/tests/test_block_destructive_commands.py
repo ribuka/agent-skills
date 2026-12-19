@@ -99,6 +99,8 @@ DENIED = [
     "find . -name __pycache__ -type d -exec rm -rf {} +",
     "ls | xargs rm -rf",
     "git clean -fdx",
+    "git -C sub --no-pager -c core.pager=cat clean -fd",
+    "git --git-dir=.git --work-tree=. clean -f",
     "uv run python -c \"import shutil; shutil.rmtree('full')\"",
     "uv run - <<'PY'\nimport shutil\nshutil.rmtree('full')\nPY",
     'powershell -Command "Remove-Item -Recurse -Force full"',

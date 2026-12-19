@@ -84,6 +84,15 @@ OPERATORS = [
     "\n",
 ]
 SUBSHELL_OPERATORS = {"|", "|&", "&"}
+# git's global options that take a separate value (`git -C sub reset --hard`).
+GIT_VALUE_OPTIONS = {
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--config-env",
+}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 INTERPRETERS = {
     "python",
@@ -595,6 +604,46 @@ def check_find(args: list[str]) -> None:
             )
 
 
+def split_git(args: list[str]) -> tuple[str, list[str]]:
+    """Skip git's global options and split off the subcommand.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after `git`.
+
+    Returns
+    -------
+    tuple[str, list[str]]
+        The subcommand (empty when there is none) and its arguments.
+    """
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GIT_VALUE_OPTIONS else 1
+    if i >= len(args):
+        return "", []
+    return args[i], args[i + 1 :]
+
+
+def check_git(args: list[str]) -> None:
+    """Deny git commands that delete work.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after `git`.
+    """
+    subcommand, args = split_git(args)
+    if subcommand == "clean" and not any(
+        a == "--dry-run" or re.match(r"^-[a-z]*n", a) for a in args
+    ):
+        deny(
+            "git clean deletes untracked files in bulk, so it is not allowed."
+            " List the targets with `git clean -n`"
+            f" and pass the listed file paths to rm exactly as shown. {DELETE_RULES}"
+        )
+
+
 def check_command(command: list[str], cwd: str | None, found: Found) -> str | None:
     """Check one simple command.
 
@@ -662,16 +711,8 @@ def check_command(command: list[str], cwd: str | None, found: Found) -> str | No
                     "xargs rm -r deletes targets that cannot be checked,"
                     f" so it is not allowed. {HOW_TO}"
                 )
-    elif (
-        name == "git"
-        and "clean" in args
-        and not any(a == "--dry-run" or re.match(r"^-[a-z]*n", a) for a in args)
-    ):
-        deny(
-            "git clean deletes untracked files in bulk, so it is not allowed."
-            " List the targets with `git clean -n`"
-            f" and pass the listed file paths to rm exactly as shown. {DELETE_RULES}"
-        )
+    elif name == "git":
+        check_git(args)
 
     if name in SHELLS:
         for i, arg in enumerate(args[:-1]):
