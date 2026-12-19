@@ -1,4 +1,4 @@
-"""PreToolUse hook for Bash: block commands that delete a non-empty directory.
+"""PreToolUse hook for shell commands: block commands that destroy work another task may need.
 
 Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 
@@ -7,10 +7,17 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 - Deletes whose targets cannot be checked at all: `find -delete` (unless `-empty`),
   `find -exec rm -r`, `xargs rm -r`, `git clean`, `shutil.rmtree`,
   `Remove-Item -Recurse`, `rd /s`, `rimraf`, `fs.rm(..., {recursive: true})`.
+- git commands that discard uncommitted changes: `git reset --hard`,
+  `git checkout` with paths (`-- <path>`, `.`) or `-f`, `git switch
+  --discard-changes`/`-f`, and `git restore` unless it only unstages
+  (`--staged` without `--worktree`).
+- git commands that hit stash entries other worktrees share: `git stash clear`,
+  and `git stash drop`/`pop` without `stash@{n}`.
 
 Files and empty directories can still be deleted with `rm` and `rmdir`.
 
 Reads the hook input (JSON) from stdin and prints a deny decision, or nothing.
+Input whose `tool_name` is present and is not `Bash` is not checked.
 """
 
 import glob
@@ -93,6 +100,7 @@ GIT_VALUE_OPTIONS = {
     "--namespace",
     "--config-env",
 }
+ASK_USER = " If it is really needed, ask the user to run it."
 SHELLS = {"bash", "sh", "zsh", "dash"}
 INTERPRETERS = {
     "python",
@@ -625,6 +633,42 @@ def split_git(args: list[str]) -> tuple[str, list[str]]:
     return args[i], args[i + 1 :]
 
 
+def has_option(
+    args: list[str], longs: set[str], shorts: str = "", value_shorts: str = ""
+) -> bool:
+    """Tell whether arguments include one of the given options.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after the subcommand.
+    longs : set[str]
+        Long options, such as ``"--force"``.
+    shorts : str
+        Short option letters, also found in a cluster such as ``-qf``.
+    value_shorts : str
+        Short option letters that take a value; the rest of their cluster is
+        that value (``-bfix``).
+
+    Returns
+    -------
+    bool
+        True when one of the options appears before ``--``.
+    """
+    for arg in args:
+        if arg == "--":
+            break
+        if arg in longs:
+            return True
+        if arg.startswith("-") and not arg.startswith("--"):
+            for letter in arg[1:]:
+                if letter in shorts:
+                    return True
+                if letter in value_shorts:
+                    break
+    return False
+
+
 def check_git(args: list[str]) -> None:
     """Deny git commands that delete work.
 
@@ -634,6 +678,47 @@ def check_git(args: list[str]) -> None:
         Arguments after `git`.
     """
     subcommand, args = split_git(args)
+    if subcommand == "reset" and has_option(args, {"--hard"}):
+        deny(
+            "git reset --hard discards uncommitted changes, so it is not allowed."
+            + ASK_USER
+        )
+    if subcommand == "checkout" and (
+        ("--" in args and args.index("--") < len(args) - 1)
+        or "." in args
+        or has_option(args, {"--force"}, "f", "bB")
+    ):
+        deny(
+            "git checkout with paths or --force discards uncommitted changes,"
+            " so it is not allowed." + ASK_USER
+        )
+    if subcommand == "switch" and has_option(
+        args, {"--discard-changes", "--force"}, "f", "cC"
+    ):
+        deny(
+            "git switch --discard-changes discards uncommitted changes,"
+            " so it is not allowed." + ASK_USER
+        )
+    if subcommand == "restore" and not (
+        has_option(args, {"--staged"}, "S", "s")
+        and not has_option(args, {"--worktree"}, "W", "s")
+    ):
+        deny(
+            "git restore discards uncommitted changes in the working tree,"
+            " so it is not allowed. git restore --staged alone is allowed." + ASK_USER
+        )
+    if subcommand == "stash" and (
+        args[:1] == ["clear"]
+        or (
+            args[:1] in (["drop"], ["pop"])
+            and not any(re.fullmatch(r"stash@\{\d+\}", a) for a in args)
+        )
+    ):
+        deny(
+            "git stash clear and git stash drop/pop without stash@{n}"
+            " affect entries that other worktrees share, so they are not allowed."
+            " Find your entry by its message and pass its stash@{n}." + ASK_USER
+        )
     if subcommand == "clean" and not any(
         a == "--dry-run" or re.match(r"^-[a-z]*n", a) for a in args
     ):
@@ -785,6 +870,9 @@ def check_shell(
 def main() -> None:
     """Read the hook input from stdin and print a deny decision when needed."""
     data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
+    # Other tools (Codex's apply_patch) may carry text in tool_input.command too.
+    if "tool_name" in data and data["tool_name"] != "Bash":
+        return
     command = (data.get("tool_input") or {}).get("command") or ""
     try:
         check_shell(command, data.get("cwd") or os.getcwd(), [])
