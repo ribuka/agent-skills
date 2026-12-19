@@ -760,7 +760,7 @@ def main() -> None:
             "Stopped because the hook could not parse the command"
             f" ({type(e).__name__}: {e})."
             " Split the command and run it again."
-            " If it is still blocked, report it as a bug in block-nonempty-dir-delete."
+            " If it is still blocked, report it as a bug in block-destructive-commands."
         )
     else:
         return

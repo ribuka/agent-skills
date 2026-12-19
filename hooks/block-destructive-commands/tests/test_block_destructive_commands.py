@@ -1,6 +1,6 @@
 """Tests for the PreToolUse hook that blocks deleting non-empty directories.
 
-Run with: uv run --no-project --with pytest -m pytest hooks/block-nonempty-dir-delete/tests
+Run with: uv run --no-project --with pytest -m pytest hooks/block-destructive-commands/tests
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "block_nonempty_dir_delete.py"
-spec = importlib.util.spec_from_file_location("block_nonempty_dir_delete", SCRIPT)
+SCRIPT = Path(__file__).resolve().parents[1] / "block_destructive_commands.py"
+spec = importlib.util.spec_from_file_location("block_destructive_commands", SCRIPT)
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
@@ -218,7 +218,7 @@ def test_crash_reason_asks_to_split_the_command(tree, monkeypatch, capsys):
         "Stopped because the hook could not parse the command"
         " (IndexError: list index out of range)."
         " Split the command and run it again."
-        " If it is still blocked, report it as a bug in block-nonempty-dir-delete."
+        " If it is still blocked, report it as a bug in block-destructive-commands."
     )
     assert hook.HOW_TO not in reason
 
