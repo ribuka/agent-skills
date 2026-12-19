@@ -643,7 +643,8 @@ def has_option(
     args : list[str]
         Arguments after the subcommand.
     longs : set[str]
-        Long options, such as ``"--force"``.
+        Long options, such as ``"--force"``. git also accepts a prefix of a
+        long option (``--worktre``), so any prefix counts.
     shorts : str
         Short option letters, also found in a cluster such as ``-qf``.
     value_shorts : str
@@ -658,7 +659,8 @@ def has_option(
     for arg in args:
         if arg == "--":
             break
-        if arg in longs:
+        name = arg.split("=", 1)[0]
+        if name.startswith("--") and any(o.startswith(name) for o in longs):
             return True
         if arg.startswith("-") and not arg.startswith("--"):
             for letter in arg[1:]:
