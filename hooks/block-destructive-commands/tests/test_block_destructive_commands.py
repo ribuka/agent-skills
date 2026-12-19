@@ -1,6 +1,6 @@
-"""Tests for the PreToolUse hook that blocks deleting non-empty directories.
+"""Tests for the PreToolUse hook that blocks commands that destroy work.
 
-Run with: uv run --no-project --with pytest -m pytest hooks/block-nonempty-dir-delete/tests
+Run with: uv run --no-project --with pytest -m pytest hooks/block-destructive-commands/tests
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / "block_nonempty_dir_delete.py"
-spec = importlib.util.spec_from_file_location("block_nonempty_dir_delete", SCRIPT)
+SCRIPT = Path(__file__).resolve().parents[1] / "block_destructive_commands.py"
+spec = importlib.util.spec_from_file_location("block_destructive_commands", SCRIPT)
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
@@ -99,6 +99,8 @@ DENIED = [
     "find . -name __pycache__ -type d -exec rm -rf {} +",
     "ls | xargs rm -rf",
     "git clean -fdx",
+    "git -C sub --no-pager -c core.pager=cat clean -fd",
+    "git --git-dir=.git --work-tree=. clean -f",
     "uv run python -c \"import shutil; shutil.rmtree('full')\"",
     "uv run - <<'PY'\nimport shutil\nshutil.rmtree('full')\nPY",
     'powershell -Command "Remove-Item -Recurse -Force full"',
@@ -218,7 +220,7 @@ def test_crash_reason_asks_to_split_the_command(tree, monkeypatch, capsys):
         "Stopped because the hook could not parse the command"
         " (IndexError: list index out of range)."
         " Split the command and run it again."
-        " If it is still blocked, report it as a bug in block-nonempty-dir-delete."
+        " If it is still blocked, report it as a bug in block-destructive-commands."
     )
     assert hook.HOW_TO not in reason
 
@@ -246,3 +248,109 @@ def test_git_clean_reason_tells_literal_rewrite(tree, monkeypatch, capsys):
         " List the targets with `git clean -n`"
         " and pass the listed file paths to rm exactly as shown. " + hook.DELETE_RULES
     )
+
+
+RESET_REASON = "git reset --hard discards uncommitted changes, so it is not allowed."
+CHECKOUT_REASON = (
+    "git checkout with paths or --force discards uncommitted changes,"
+    " so it is not allowed."
+)
+SWITCH_REASON = (
+    "git switch --discard-changes discards uncommitted changes, so it is not allowed."
+)
+RESTORE_REASON = (
+    "git restore discards uncommitted changes in the working tree,"
+    " so it is not allowed. git restore --staged alone is allowed."
+)
+STASH_REASON = (
+    "git stash clear and git stash drop/pop without stash@{n}"
+    " affect entries that other worktrees share, so they are not allowed."
+    " Find your entry by its message and pass its stash@{n}."
+)
+ASK_USER = " If it is really needed, ask the user to run it."
+
+GIT_DENIED = [
+    ("git reset --hard", RESET_REASON),
+    ("git reset -q --hard HEAD~1", RESET_REASON),
+    ("git -C sub reset --hard", RESET_REASON),
+    ("git checkout -- a.py", CHECKOUT_REASON),
+    ("git checkout .", CHECKOUT_REASON),
+    ("git checkout -f main", CHECKOUT_REASON),
+    ("git checkout -qf main", CHECKOUT_REASON),
+    ("git checkout --force main", CHECKOUT_REASON),
+    ("git switch --discard-changes main", SWITCH_REASON),
+    ("git switch -f main", SWITCH_REASON),
+    ("git switch --force main", SWITCH_REASON),
+    ("git restore a.py", RESTORE_REASON),
+    ("git restore --worktree --staged a.py", RESTORE_REASON),
+    ("git restore -SW a.py", RESTORE_REASON),
+    ("git restore --staged --worktre a.py", RESTORE_REASON),
+    ("git reset --har", RESET_REASON),
+    ("git checkout --forc main", CHECKOUT_REASON),
+    ("git switch --discard main", SWITCH_REASON),
+    ("git stash clear", STASH_REASON),
+    ("git stash drop", STASH_REASON),
+    ("git stash pop", STASH_REASON),
+    ("git status && git reset --hard", RESET_REASON),
+    ("GIT_TRACE=1 git stash clear", STASH_REASON),
+    ("bash -c 'git reset --hard'", RESET_REASON),
+]
+
+GIT_ALLOWED = [
+    "git reset --soft HEAD~1",
+    "git reset HEAD a.py",
+    "git checkout -b topic",
+    "git checkout -bfix",
+    "git checkout main",
+    "git switch main",
+    "git switch -c feature",
+    "git restore --staged a.py",
+    "git restore -S a.py",
+    "git restore --stag a.py",
+    "git stash list",
+    "git stash push -u -m tag",
+    "git stash drop stash@{2}",
+    "git stash pop stash@{0}",
+    "git stash apply stash@{1}",
+    "git status",
+    'git commit -m "git reset --hard"',
+]
+
+
+@pytest.mark.parametrize(("command", "reason"), GIT_DENIED)
+def test_git_discarding_work_is_denied(tree, monkeypatch, capsys, command, reason):
+    out = run_hook(monkeypatch, capsys, command, tree.as_posix())
+    decision = json.loads(out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"] == reason + ASK_USER
+
+
+@pytest.mark.parametrize("command", GIT_ALLOWED)
+def test_git_keeping_work_is_allowed(tree, monkeypatch, capsys, command):
+    assert run_hook(monkeypatch, capsys, command, tree.as_posix()) == ""
+
+
+def run_tool(monkeypatch, capsys, data: dict) -> str:
+    stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(data).encode("utf-8")))
+    monkeypatch.setattr(hook.sys, "stdin", stdin)
+    hook.main()
+    return capsys.readouterr().out
+
+
+def test_non_shell_tool_is_not_checked(tree, monkeypatch, capsys):
+    data = {
+        "tool_name": "apply_patch",
+        "tool_input": {"command": "git reset --hard"},
+        "cwd": tree.as_posix(),
+    }
+    assert run_tool(monkeypatch, capsys, data) == ""
+
+
+def test_bash_tool_is_checked(tree, monkeypatch, capsys):
+    data = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "git stash clear"},
+        "cwd": tree.as_posix(),
+    }
+    out = run_tool(monkeypatch, capsys, data)
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
