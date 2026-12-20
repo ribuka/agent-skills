@@ -111,7 +111,8 @@ require_value() {
 }
 
 # resolve_branch <base> -- move to the repository root and set BRANCH, HEAD_COMMIT,
-# BASE_REF, MERGE_BASE, and REVIEW_SUBDIR (the branch's review directory).
+# GIT_DIR_PATH, GIT_COMMON_PATH, BASE_REF, MERGE_BASE, and REVIEW_SUBDIR (the
+# branch's review directory).
 resolve_branch() {
     local base=$1
     local repo_root
@@ -119,6 +120,8 @@ resolve_branch() {
 
     repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || die "not inside a git repository"
     cd -- "$repo_root" || die "cannot enter the repository root: ${repo_root}"
+    GIT_DIR_PATH=$(git rev-parse --git-dir) || die "git rev-parse failed"
+    GIT_COMMON_PATH=$(git rev-parse --git-common-dir) || die "git rev-parse failed"
     head_ref=$(git symbolic-ref --quiet HEAD) || die "HEAD is detached; check out the branch to review"
     # Not `--short`: it prints heads/<branch> when a tag has the same name.
     BRANCH=${head_ref#refs/heads/}
@@ -162,15 +165,13 @@ has_changes() {
 # is or goes through a symbolic link or git's own directory. Git tracks nothing
 # there, and a link may lead out of the repository. Git's directory is compared
 # as a file system object, because it can have more names than .git (on Windows
-# any short name, e.g. git~2).
+# any short name, e.g. git~2). Runs no git command: it must also work when the
+# reviewer damaged the repository.
 leaves_work_tree() {
     local path=$1
-    local git_dir
-    local common_dir
-    git_dir=$(git rev-parse --git-dir) || die "git rev-parse failed"
-    common_dir=$(git rev-parse --git-common-dir) || die "git rev-parse failed"
     while true; do
-        if [ -L "$path" ] || [ "$path" -ef .git ] || [ "$path" -ef "$git_dir" ] || [ "$path" -ef "$common_dir" ]; then
+        if [ -L "$path" ] || [ "$path" -ef .git ] \
+            || [ "$path" -ef "$GIT_DIR_PATH" ] || [ "$path" -ef "$GIT_COMMON_PATH" ]; then
             return 0
         fi
         [[ "$path" == */* ]] || return 1

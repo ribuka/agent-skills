@@ -589,6 +589,15 @@ def test_file_created_by_the_reviewer_is_not_overwritten(repo: Repo) -> None:
     assert not (repo.root / SECOND).exists()
 
 
+def test_review_is_saved_when_git_stops_working(repo: Repo) -> None:
+    """Even when the reviewer moved the repository's .git away, the review is saved with warnings."""
+    result = repo.review(action="mv .git ../moved")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"review-saved: {FIRST}\nreview-count: 1/3\n{FINDINGS}\n"
+    assert "`app.txt:1` is wrong." in (repo.root / FIRST).read_text(encoding="utf-8")
+    assert "warning: the reviewer moved HEAD" in result.stderr
+
+
 def test_unwritable_directory_keeps_the_review_text(repo: Repo) -> None:
     """When the directory cannot be created, the review text goes to stderr."""
     result = repo.review(action="echo x >docs")
