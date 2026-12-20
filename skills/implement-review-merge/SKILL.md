@@ -337,8 +337,29 @@ Merge only when all of the following hold:
 - The branch is in sync with the latest `main`.
 - CI passes on that synced head, and so do the local tests when step 9
   required them.
+- The PR head is still the commit (full SHA) whose CI step 9 confirmed, and
+  nothing except step 8's sync was pushed after the latest review (the one
+  that confirmed no must findings remain).
 
 Otherwise, do not merge; report what is blocking and ask the user.
+
+Merge only with this one command, where `<sha>` is the full SHA of the head
+whose CI step 9 confirmed:
+
+```bash
+gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>
+```
+
+- Always use `--merge`; never `--squash`, `--rebase`, `--auto`, or `--admin`.
+- If `gh pr checks <pr>` exits non-zero (including `8`, pending), nothing is
+  merged: go back to [CI waiting](references/ci-waiting.md).
+- If `gh pr merge` fails, re-read the head with
+  `gh pr view <pr> --json headRefOid --jq .headRefOid`. Never retry without
+  `--match-head-commit`.
+  - The head differs from `<sha>`: bring that head into the local branch and
+    repeat steps 6–9 on it. Never just replace `<sha>` with the new head.
+  - The head is still `<sha>`: do not retry; stop and ask the user (e.g. the
+    repository does not allow merge commits).
 
 ### Standalone post-merge completion
 
