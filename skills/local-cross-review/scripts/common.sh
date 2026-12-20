@@ -99,10 +99,9 @@ require_review_dir() {
     case "/$1/" in
         //* | */../* | */./* | *//*) ;;
         *[\\:\'\"*?\[\]]*) ;;
-        */.[gG][iI][tT]/*) ;;
         *) return 0 ;;
     esac
-    die "REVIEW_DIR must be a relative path inside the repository without empty, '.', '..' or '.git' parts, backslashes, colons, quotes, or glob characters, got: $1"
+    die "REVIEW_DIR must be a relative path inside the repository without empty, '.' or '..' parts, backslashes, colons, quotes, or glob characters, got: $1"
 }
 
 require_value() {
@@ -131,6 +130,20 @@ resolve_branch() {
     git show-ref --verify --quiet "$BASE_REF" || die "no local base branch: ${base}"
     MERGE_BASE=$(git merge-base "$BASE_REF" HEAD) || die "${BRANCH} and ${base} have no common history"
     REVIEW_SUBDIR="${REVIEW_DIR}/${BRANCH}"
+    is_trackable "${REVIEW_SUBDIR}/review-1.md" || die "git cannot track files in the review directory: ${REVIEW_SUBDIR}"
+}
+
+# is_trackable <path> -- whether git accepts the path in an index. A throwaway
+# index asks git itself, which knows every name of its own directory (.git,
+# .GIT, git~1, ...). The entry's hash is not looked up.
+is_trackable() {
+    local index_dir
+    local status=0
+    index_dir=$(mktemp -d) || die "cannot create a temporary directory"
+    GIT_INDEX_FILE="${index_dir}/index" git -c core.splitIndex=false \
+        update-index --add --cacheinfo "100644,${HEAD_COMMIT},$1" 2>/dev/null || status=$?
+    rm -rf -- "$index_dir"
+    return "$status"
 }
 
 # has_changes <from> <to> -- whether anything outside REVIEW_DIR differs.
@@ -157,10 +170,11 @@ has_symlink() {
 }
 
 # list_committed_reviews <commit> -- print the files of the branch's review
-# directory in the commit.
+# directory in the commit, one per line.
 list_committed_reviews() {
-    # -z: without it, git quotes some of the names.
-    git ls-tree -z --name-only "$1" -- "${REVIEW_SUBDIR}/" | tr '\0' '\n'
+    # -z: without it, git quotes some of the names. A line feed inside a name
+    # becomes another character, so that the name stays one line.
+    git ls-tree -z --name-only "$1" -- "${REVIEW_SUBDIR}/" | tr '\n\0' '\1\n'
 }
 
 # load_review_history -- read the branch's review files. Sets NEXT_REVIEW (the
@@ -172,6 +186,7 @@ list_committed_reviews() {
 load_review_history() {
     local base_files
     local head_files
+    local files
     local file
     local number
     local last=0
@@ -194,7 +209,8 @@ load_review_history() {
         fi
     done <<<"$base_files"
     # Committed files too: a sparse checkout leaves them out of the working tree.
-    while IFS= read -r file; do
+    mapfile -t files <<<"$head_files"
+    for file in "${REVIEW_SUBDIR}"/review-*.md "${files[@]}"; do
         set_review_number "$file" || continue
         [ "$number" -le "$last" ] || last=$number
         [ -z "${seen[$number]:-}" ] || continue
@@ -207,7 +223,7 @@ load_review_history() {
             LATEST_COMMIT=$FRONTMATTER_COMMIT
             LATEST_FINDINGS=$FRONTMATTER_FINDINGS
         fi
-    done < <(printf '%s\n' "${REVIEW_SUBDIR}"/review-*.md "$head_files")
+    done
     # shellcheck disable=SC2034 # read by run_review.sh
     NEXT_REVIEW="${REVIEW_SUBDIR}/review-$((last + 1)).md"
     if [ -n "$LATEST_REVIEW" ]; then
@@ -243,15 +259,17 @@ read_review_frontmatter() {
         elif [ "$line" = "---" ]; then
             closed=true
             break
-        elif [[ "$line" =~ ^([a-z_]+):\ (.*)$ ]]; then
+        # Whatever the value is: a field without a valid one counts as given too.
+        elif [[ "$line" =~ ^[[:space:]]*(reviewed_commit|must|optional)[[:space:]]*:(.*)$ ]]; then
             [ -z "${fields[${BASH_REMATCH[1]}]+set}" ] || duplicate=true
             fields[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
         fi
     done <"$1"
-    FRONTMATTER_COMMIT=${fields[reviewed_commit]:-}
-    FRONTMATTER_FINDINGS="must=${fields[must]:-} optional=${fields[optional]:-}"
-    if [ "$closed" != "true" ] || [ "$duplicate" = "true" ] || ! [[ "$FRONTMATTER_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
-        || ! [[ "$FRONTMATTER_FINDINGS" =~ ^must=[0-9]+\ optional=[0-9]+$ ]]; then
+    if [ "$closed" != "true" ] || [ "$duplicate" = "true" ] \
+        || ! [[ "${fields[reviewed_commit]:-}" =~ ^\ [0-9a-f]{40}$ ]] \
+        || ! [[ "${fields[must]:-}" =~ ^\ [0-9]+$ ]] || ! [[ "${fields[optional]:-}" =~ ^\ [0-9]+$ ]]; then
         die "invalid frontmatter in the review file: $1"
     fi
+    FRONTMATTER_COMMIT=${fields[reviewed_commit]# }
+    FRONTMATTER_FINDINGS="must=${fields[must]# } optional=${fields[optional]# }"
 }

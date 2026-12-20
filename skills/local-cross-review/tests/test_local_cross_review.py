@@ -628,6 +628,9 @@ INVALID = "invalid frontmatter in the review file"
     [("must: 1\n", "must: many\n", INVALID),
      ("optional: 2\n", "", INVALID),
      ("must: 1\n", "must: many\nmust: 1\n", INVALID),
+     ("must: 1\n", "must:1\n", INVALID),
+     ("must: 1\n", "must:\nmust: 1\n", INVALID),
+     ("must: 1\n", "must:1\nmust: 1\n", INVALID),
      ("reviewed_commit: ", "reviewed_commit: x", INVALID),
      ("reviewed_commit: ", "commit: ", INVALID),
      ("---\n", "", INVALID),
@@ -671,6 +674,23 @@ def test_directory_with_the_name_of_a_review_is_reported(repo: Repo) -> None:
     (repo.root / FIRST).mkdir(parents=True)
     result = repo.run("review_status.sh")
     assert (result.returncode, result.stderr) == (1, f"error: cannot read the review file: {FIRST}\n")
+
+
+def test_line_feed_in_a_name_makes_no_review(repo: Repo) -> None:
+    """A committed name with a line feed is one name, not several."""
+    blob = repo.git("rev-parse", "HEAD:app.txt")
+    tree = f"100644 blob {blob}\tnotes\nreview-99.md\0".encode()
+    for name in ("a", "feature", "reviews", "docs"):
+        created = subprocess.run(["git", "mktree", "-z"], cwd=repo.root, env=repo.environment(), check=True,
+                                 input=tree, capture_output=True).stdout.decode().strip()
+        tree = f"040000 tree {created}\t{name}\0".encode()
+    root = subprocess.run(["git", "mktree", "-z"], cwd=repo.root, env=repo.environment(), check=True,
+                          input=tree + f"100644 blob {blob}\tapp.txt\0".encode(),
+                          capture_output=True).stdout.decode().strip()
+    # Only the commit has the name: not every file system allows it.
+    commit = repo.git("commit-tree", root, "-p", "HEAD", "-m", "Odd name")
+    repo.git("update-ref", "refs/heads/feature/a", commit)
+    assert repo.status()["review-count"] == "0/3"
 
 
 def link(path: Path, target: Path) -> None:
@@ -742,7 +762,7 @@ def test_settings_change_directory_language_and_base(repo: Repo) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["/abs", "C:/abs", "../out", "docs/../out", ".", "docs/", "a\\b", "a*", "a'b", "[a]", ".git", "docs/.GIT/x"]
+    "value", ["/abs", "C:/abs", "../out", "docs/../out", ".", "docs/", "a\\b", "a*", "a'b", "[a]"]
 )
 def test_invalid_review_dir(repo: Repo, value: str) -> None:
     """REVIEW_DIR must be a plain path inside the repository."""
@@ -750,6 +770,17 @@ def test_invalid_review_dir(repo: Repo, value: str) -> None:
     result = repo.run("review_status.sh")
     assert result.returncode == 1
     assert "error: REVIEW_DIR must be a relative path inside the repository" in result.stderr
+
+
+@pytest.mark.parametrize("value", [".git", "docs/.GIT/x", "git~1"])
+def test_directory_of_git_is_refused(repo: Repo, value: str) -> None:
+    """Reviews are never written where git cannot track them, whatever the directory is called."""
+    repo.configure("local-cross-review", f"REVIEW_DIR={value}\n")
+    for result in (repo.review(), repo.run("review_status.sh")):
+        assert (result.returncode, result.stdout) == (1, "")
+        assert result.stderr == f"error: git cannot track files in the review directory: {value}/feature/a\n"
+    assert repo.prompt() == ""
+    assert list((repo.files / "temp").iterdir()) == []
 
 
 @pytest.mark.parametrize(
