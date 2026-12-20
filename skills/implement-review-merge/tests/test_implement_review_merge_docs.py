@@ -197,6 +197,7 @@ def test_bug_fixes_are_verified_under_reproduction_conditions() -> None:
                    "the small-data runs show that the fix works",
                    "as **Background waits** in `SKILL.md` says, in parallel with the "
                    "cross-review and the CI wait",
+                   "go on to the next step at once",
                    "run it in a temporary detached worktree of the pushed commit",
                    "stop the running confirmation, and start it again on the new commit right "
                    "after pushing the change",
@@ -423,7 +424,11 @@ def test_background_waits_section_defines_how_to_wait() -> None:
                    "at least once per minute", "`monitor-error`"):
         assert phrase in waits
     notified = waits.split("**With notifications:**", 1)[1].split("**Without notifications**", 1)[0]
-    assert "end the turn" in notified
+    assert "when it is time to wait, end the turn" in notified
+    when = waits.split("**When to wait:**", 1)[1].split("**With notifications:**", 1)[0]
+    for phrase in ("except the confirmation: after starting it, go on with the next steps",
+                   "wait for it only at the point [Verification](references/verification.md) sets"):
+        assert phrase in when
     assert "no `sleep` (not even a single one)" in notified
     assert "at least once per minute" not in notified
 

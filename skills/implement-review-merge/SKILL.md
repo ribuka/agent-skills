@@ -444,18 +444,24 @@ The only definition of how to wait for a long-running process, in every mode:
   duration you estimate from the small-data runs. Run in the foreground only
   what surely ends well within the tool's foreground limit (e.g.
   `wait_ci_registration.py`, related tests alone).
+- **When to wait:** wait for a target right after starting it, except the
+  confirmation: after starting it, go on with the next steps (cross-review,
+  CI) and wait for it only at the point
+  [Verification](references/verification.md) sets. While another target is
+  being waited for, the confirmation just keeps running; if it ends first,
+  read its result and return to that wait.
 - **With notifications:** when the background execution reports the end of
   the process by itself and kills the process at the timeout (e.g. Claude
   Code's Bash with `run_in_background`), that is the guarantee of a
-  completion notification and a hard timeout. Then end the turn; the
-  notification resumes you. On it, read that process's output and exit
-  status.
+  completion notification and a hard timeout. Then, when it is time to wait,
+  end the turn; the notification resumes you. On it, read that process's
+  output and exit status.
   - Never check on the output before that: no `sleep` (not even a single
     one), no `until`/`for`/`while` wait loop, and no other monitor (e.g. a
     Monitor tool).
-- **Without notifications** (e.g. Codex's `codex exec`): check the same
-  process's output and exit status at least once per minute until it exits.
-  Never write a `sleep`/`tail` loop here either.
+- **Without notifications** (e.g. Codex's `codex exec`): while waiting, check the
+  same process's output and exit status at least once per minute until it
+  exits. Never write a `sleep`/`tail` loop here either.
 - Never start a second watcher for the same process. When the deadline
   expires, stop the process and report it: a full-suite run or the
   confirmation as unverified, CI as `monitor-error`, the review script as a

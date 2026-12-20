@@ -73,7 +73,8 @@ shape and scale, steps, environment):
   full-suite run before pushing is done) and the small-data runs show that
   the fix works. Do not wait for the review or CI first: run it in the
   background as **Background waits** in `SKILL.md` says, in parallel with the
-  cross-review and the CI wait.
+  cross-review and the CI wait. After starting it, go on to the next step
+  at once; do not end the turn to wait for it until the point below.
 - **Where to run:** a rebase (step 8) rewrites the working worktree's files
   while the confirmation runs. Unless the run no longer reads them (e.g. it
   uses an already built artifact), run it in a temporary detached worktree of
