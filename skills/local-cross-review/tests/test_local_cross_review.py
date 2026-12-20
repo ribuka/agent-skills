@@ -627,6 +627,7 @@ INVALID = "invalid frontmatter in the review file"
     ("old", "new", "error"),
     [("must: 1\n", "must: many\n", INVALID),
      ("optional: 2\n", "", INVALID),
+     ("must: 1\n", "must: many\nmust: 1\n", INVALID),
      ("reviewed_commit: ", "reviewed_commit: x", INVALID),
      ("reviewed_commit: ", "commit: ", INVALID),
      ("---\n", "", INVALID),
@@ -672,6 +673,54 @@ def test_directory_with_the_name_of_a_review_is_reported(repo: Repo) -> None:
     assert (result.returncode, result.stderr) == (1, f"error: cannot read the review file: {FIRST}\n")
 
 
+def link(path: Path, target: Path) -> None:
+    """Create a symbolic link, or skip the test where that is not allowed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError:
+        pytest.skip("symbolic links are not allowed here")
+
+
+def test_linked_review_file_is_reported(repo: Repo) -> None:
+    """A link is not followed, even to a file that reads as a review."""
+    assert repo.review().returncode == 0
+    outside = repo.files / "outside.md"
+    (repo.root / FIRST).rename(outside)
+    link(repo.root / FIRST, outside)
+    result = repo.run("review_status.sh")
+    assert (result.returncode, result.stderr) == (1, f"error: cannot read the review file: {FIRST}\n")
+
+
+def test_linked_directory_is_refused(repo: Repo) -> None:
+    """Nothing is written through a link, whether it is there before the launch or appears during the review."""
+    outside = repo.files / "outside"
+    outside.mkdir()
+    link(repo.files / "probe", outside)
+    error = "error: the review directory goes through a symbolic link: docs/reviews/feature/a"
+    result = repo.review(action=f"MSYS=winsymlinks:nativestrict ln -s '{outside.as_posix()}' docs")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert error in result.stderr and "`app.txt:1` is wrong." in result.stderr
+    repo.commit_all("Commit the link")
+    result = repo.review()
+    assert (result.returncode, result.stdout) == (1, "")
+    assert error in result.stderr
+    assert repo.prompt() == ""
+    assert list(outside.iterdir()) == []
+
+
+def test_review_left_out_of_the_working_tree_is_reported(repo: Repo) -> None:
+    """A sparse checkout without the committed reviews does not reset the count."""
+    assert repo.review().returncode == 0
+    repo.commit_all("Record the review")
+    repo.commit("app.txt", "two\n", "Fix two")
+    repo.git("sparse-checkout", "set", "--no-cone", "/app.txt")
+    assert not (repo.root / FIRST).exists() and repo.git("status", "--porcelain") == ""
+    for result in (repo.run("review_status.sh"), repo.review()):
+        assert (result.returncode, result.stdout) == (1, "")
+        assert f"error: cannot read the review file: {FIRST}\n" in result.stderr
+
+
 def test_other_names_are_not_reviews(repo: Repo) -> None:
     """Files with other names are left alone."""
     for name in ("review-01.md", "review-1.txt", "review-a.md", "notes.md"):
@@ -693,7 +742,7 @@ def test_settings_change_directory_language_and_base(repo: Repo) -> None:
 
 
 @pytest.mark.parametrize(
-    "value", ["/abs", "C:/abs", "../out", "docs/../out", ".", "docs/", "a\\b", "a*", "a'b", "[a]"]
+    "value", ["/abs", "C:/abs", "../out", "docs/../out", ".", "docs/", "a\\b", "a*", "a'b", "[a]", ".git", "docs/.GIT/x"]
 )
 def test_invalid_review_dir(repo: Repo, value: str) -> None:
     """REVIEW_DIR must be a plain path inside the repository."""

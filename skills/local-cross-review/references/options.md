@@ -13,7 +13,7 @@ Each value comes from, in order of precedence:
 |-----|---------|
 | `REVIEW_LANGUAGE` | Language of the review, as an English name (`Japanese`, `English`, ...) |
 | `MAX_REVIEWS` | Maximum reviews per cycle of a branch, all reviewers combined. A decimal integer from 1 to 2147483647 without leading zeros |
-| `REVIEW_DIR` | Directory of the review files, relative to the repository root. No empty, `.` or `..` parts, backslashes, colons, quotes, or glob characters |
+| `REVIEW_DIR` | Directory of the review files, relative to the repository root. No empty, `.`, `..` or `.git` parts, backslashes, colons, quotes, or glob characters |
 | `BASE_BRANCH` | The local branch to merge into when `--base` is omitted |
 
 Both files use the same format, with LF or CRLF line endings:
@@ -54,7 +54,8 @@ Each failure prints `error:` and exits 1 without launching the reviewer:
 - A branch is checked out, it is not the base branch, and the base is a local
   branch with common history. Nothing is fetched.
 - The working tree has no uncommitted changes, untracked files included.
-- The review file would not be ignored by git.
+- The review file would not be ignored by git, and its directory does not go
+  through a symbolic link.
 - Something outside `REVIEW_DIR` changed since the merge base, and since the
   commit of the previous review.
 - The review limit is not reached (or `--extra-review` is given at the limit).
@@ -107,10 +108,11 @@ belong to an earlier use of the same branch name: they are not counted toward
 the limit, and the numbering continues after them.
 
 The name alone makes a file a review. When the frontmatter of any other
-`review-<n>.md` in the directory cannot be read (no `---` lines, or
-`reviewed_commit`, `must`, or `optional` is missing or invalid), the scripts
-name the file and exit 1, even if it is an unrelated file: repair, rename, or
-remove it.
+`review-<n>.md` in the directory cannot be read (no `---` lines, a repeated
+field, or `reviewed_commit`, `must`, or `optional` is missing or invalid), the
+scripts name the file and exit 1, even if it is an unrelated file: repair,
+rename, or remove it. The same goes for a symbolic link, and for a committed
+review file that is missing from the working tree (e.g. in a sparse checkout).
 
 ## Exit codes of run_review.sh
 

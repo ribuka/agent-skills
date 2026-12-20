@@ -272,6 +272,9 @@ die_unsaved() {
 if [ -e "$review_file" ] || [ -L "$review_file" ]; then
     die_unsaved "the review file already exists: ${review_file}"
 fi
+if has_symlink "$REVIEW_SUBDIR"; then
+    die_unsaved "the review directory goes through a symbolic link: ${REVIEW_SUBDIR}"
+fi
 review_number=${review_file##*/review-}
 mkdir -p -- "$REVIEW_SUBDIR" || die_unsaved "cannot create the directory: ${REVIEW_SUBDIR}"
 (

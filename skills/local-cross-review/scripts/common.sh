@@ -99,9 +99,10 @@ require_review_dir() {
     case "/$1/" in
         //* | */../* | */./* | *//*) ;;
         *[\\:\'\"*?\[\]]*) ;;
+        */.[gG][iI][tT]/*) ;;
         *) return 0 ;;
     esac
-    die "REVIEW_DIR must be a relative path inside the repository without empty, '.' or '..' parts, backslashes, colons, quotes, or glob characters, got: $1"
+    die "REVIEW_DIR must be a relative path inside the repository without empty, '.', '..' or '.git' parts, backslashes, colons, quotes, or glob characters, got: $1"
 }
 
 require_value() {
@@ -143,6 +144,25 @@ has_changes() {
     esac
 }
 
+# has_symlink <path> -- whether the path, relative to the repository root, is or
+# goes through a symbolic link. Git tracks nothing behind one, and it may lead
+# out of the repository.
+has_symlink() {
+    local path=$1
+    while true; do
+        [ ! -L "$path" ] || return 0
+        [[ "$path" == */* ]] || return 1
+        path=${path%/*}
+    done
+}
+
+# list_committed_reviews <commit> -- print the files of the branch's review
+# directory in the commit.
+list_committed_reviews() {
+    # -z: without it, git quotes some of the names.
+    git ls-tree -z --name-only "$1" -- "${REVIEW_SUBDIR}/" | tr '\0' '\n'
+}
+
 # load_review_history -- read the branch's review files. Sets NEXT_REVIEW (the
 # path of the next one), REVIEW_COUNT and, for the latest review (empty without
 # one), LATEST_REVIEW, LATEST_COMMIT, and LATEST_FINDINGS. Only reviews of this
@@ -151,31 +171,34 @@ has_changes() {
 # that cannot be read stops the script, whatever the file really is.
 load_review_history() {
     local base_files
+    local head_files
     local file
     local number
     local last=0
     local latest=0
-    local -A in_base=()
+    local -A seen=()
 
     REVIEW_COUNT=0
     LATEST_REVIEW=""
     LATEST_COMMIT=""
     LATEST_FINDINGS=""
-    # -z: without it, git quotes some of the names.
-    base_files=$(git ls-tree -z --name-only "$MERGE_BASE" -- "${REVIEW_SUBDIR}/" | tr '\0' '\n') \
-        || die "git ls-tree failed for ${MERGE_BASE}"
+    ! has_symlink "$REVIEW_SUBDIR" || die "the review directory goes through a symbolic link: ${REVIEW_SUBDIR}"
+    base_files=$(list_committed_reviews "$MERGE_BASE") || die "git ls-tree failed for ${MERGE_BASE}"
+    head_files=$(list_committed_reviews "$HEAD_COMMIT") || die "git ls-tree failed for ${HEAD_COMMIT}"
     while IFS= read -r file; do
         # A number the base uses stays taken even if the branch deleted the file:
         # a new review with it would count as one of the earlier cycle.
         if set_review_number "$file"; then
-            in_base[$number]=1
+            seen[$number]=1
             [ "$number" -le "$last" ] || last=$number
         fi
     done <<<"$base_files"
-    for file in "${REVIEW_SUBDIR}"/review-*.md; do
+    # Committed files too: a sparse checkout leaves them out of the working tree.
+    while IFS= read -r file; do
         set_review_number "$file" || continue
         [ "$number" -le "$last" ] || last=$number
-        [ -z "${in_base[$number]:-}" ] || continue
+        [ -z "${seen[$number]:-}" ] || continue
+        seen[$number]=1
         read_review_frontmatter "$file"
         REVIEW_COUNT=$((REVIEW_COUNT + 1))
         if [ "$number" -gt "$latest" ]; then
@@ -184,7 +207,7 @@ load_review_history() {
             LATEST_COMMIT=$FRONTMATTER_COMMIT
             LATEST_FINDINGS=$FRONTMATTER_FINDINGS
         fi
-    done
+    done < <(printf '%s\n' "${REVIEW_SUBDIR}"/review-*.md "$head_files")
     # shellcheck disable=SC2034 # read by run_review.sh
     NEXT_REVIEW="${REVIEW_SUBDIR}/review-$((last + 1)).md"
     if [ -n "$LATEST_REVIEW" ]; then
@@ -209,8 +232,9 @@ read_review_frontmatter() {
     local line
     local line_number=0
     local closed=false
+    local duplicate=false
 
-    [ -f "$1" ] && [ -r "$1" ] || die "cannot read the review file: $1"
+    [ ! -L "$1" ] && [ -f "$1" ] && [ -r "$1" ] || die "cannot read the review file: $1"
     while IFS= read -r line || [ -n "$line" ]; do
         line=${line%$'\r'}
         line_number=$((line_number + 1))
@@ -220,12 +244,13 @@ read_review_frontmatter() {
             closed=true
             break
         elif [[ "$line" =~ ^([a-z_]+):\ (.*)$ ]]; then
+            [ -z "${fields[${BASH_REMATCH[1]}]+set}" ] || duplicate=true
             fields[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
         fi
     done <"$1"
     FRONTMATTER_COMMIT=${fields[reviewed_commit]:-}
     FRONTMATTER_FINDINGS="must=${fields[must]:-} optional=${fields[optional]:-}"
-    if [ "$closed" != "true" ] || ! [[ "$FRONTMATTER_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
+    if [ "$closed" != "true" ] || [ "$duplicate" = "true" ] || ! [[ "$FRONTMATTER_COMMIT" =~ ^[0-9a-f]{40}$ ]] \
         || ! [[ "$FRONTMATTER_FINDINGS" =~ ^must=[0-9]+\ optional=[0-9]+$ ]]; then
         die "invalid frontmatter in the review file: $1"
     fi
