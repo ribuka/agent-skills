@@ -167,19 +167,18 @@ list_commits() {
 # print_merge_changes <range> -- print what each of the branch's merges changed
 # beyond the automatic merge result: conflict resolutions and any other edit.
 # The reviewer cannot always compute it: git writes temporary objects for it.
+# Git cannot redo a merge of more than two parents; its tag only says so.
 print_merge_changes() {
     local merges
     local merge
-    local format
     local changes
     merges=$(git rev-list --merges --reverse --topo-order "$1" --not "$BASE_REF") || return 1
     for merge in $merges; do
-        format=--remerge-diff
         if git rev-parse --verify --quiet "${merge}^3" >/dev/null; then
-            # git cannot redo a merge of more than two parents.
-            format=--cc
+            printf '<merge-changes commit="%s" unknown="more than two parents"></merge-changes>\n' "$(git rev-parse --short "$merge")"
+            continue
         fi
-        changes=$(git show "$format" --no-ext-diff --format= "$merge" -- . ":(exclude)${REVIEW_DIR}") || return 1
+        changes=$(git show --remerge-diff --no-ext-diff --format= "$merge" -- . ":(exclude)${REVIEW_DIR}") || return 1
         if [ -n "$changes" ]; then
             printf '<merge-changes commit="%s">\n%s\n</merge-changes>\n' "$(git rev-parse --short "$merge")" "$changes"
         fi
@@ -199,7 +198,7 @@ build_prompt() {
     else
         REVIEW_PROMPT="Re-review the branch ${BRANCH} of the git repository checked out here, before it is merged into ${base}. The scope is limited to the diff ${range} and the must findings of the previous review. Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
         if [ "$(git rev-list --count "$range")" != "$(git rev-list --count "$range" --not "$BASE_REF")" ]; then
-            REVIEW_PROMPT+=" The diff also holds changes taken in from ${base}: a change that belongs to none of the commits listed in the review context, and is in none of its merge-changes tags, is out of scope. A listed merge commit stands only for the changes made in the merge itself (conflict resolutions and any other edit). The merge-changes tags show those; a merge without such a tag has none."
+            REVIEW_PROMPT+=" The diff also holds changes taken in from ${base}: a change that belongs to none of the commits listed in the review context, and is in none of its merge-changes tags, is out of scope. A listed merge commit stands only for the changes made in the merge itself (conflict resolutions and any other edit). The merge-changes tags show those; a merge without such a tag has none. For a tag marked unknown, find them yourself by comparing that merge with each of its parents: they are in scope, and so is any change of that merge you cannot attribute to a parent."
             merge_changes=$(print_merge_changes "$range") || die "git show failed for the merges in ${range}"
         fi
     fi

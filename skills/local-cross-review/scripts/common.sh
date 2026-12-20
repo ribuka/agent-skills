@@ -186,9 +186,8 @@ load_review_history() {
 }
 
 # is_review_file <file> -- whether the file is a review, even one with a damaged
-# frontmatter: at least three of the review's fields come before its text. With
-# an opening separator, everything up to the closing one is looked at; without
-# it, only the fields and blank lines the file starts with. Anything else is not
+# frontmatter: it starts with a separator or one of the review's fields, and at
+# least three of the fields come before the next separator. Anything else is not
 # a review (e.g. a file the reviewer created itself), whatever its text says.
 is_review_file() {
     awk '
@@ -197,7 +196,7 @@ is_review_file() {
         $0 == "" { next }
         /^-+$/ { if (opened || fields) exit; opened = 1; next }
         /^(reviewer|model|effort|base|reviewed_commit|must|optional):/ { fields++; next }
-        !opened || /^(#|```|~~~)/ { exit }
+        !(opened || fields) || /^(```|~~~)/ { exit }
         END { exit !(fields >= 3) }
     ' "$1"
 }

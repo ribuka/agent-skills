@@ -360,6 +360,32 @@ def test_merge_that_drops_the_base_changes_is_shown(repo: Repo) -> None:
     assert "-from main\n" in changes
 
 
+def test_merge_of_three_parents_is_marked_unknown(repo: Repo) -> None:
+    """Edits made in a merge git cannot redo stay in scope, though git show prints none of them."""
+    repo.git("switch", "-q", "-c", "side")
+    repo.commit("side.txt", "side\n", "Add side")
+    repo.git("switch", "-q", "feature/a")
+    assert repo.review().returncode == 0
+    repo.commit_all("Record the review")
+    repo.git("switch", "-q", "main")
+    repo.commit("other.txt", "from main\n", "Unrelated on main")
+    repo.git("switch", "-q", "feature/a")
+    repo.commit("own.txt", "own\n", "Add own")
+    repo.git("merge", "-q", "--no-commit", "--no-ff", "main", "side")
+    repo.write("app.txt", "base\n")
+    repo.commit_all("Sync with main and side")
+    merge = repo.git("rev-parse", "HEAD")
+    assert len(repo.git("rev-list", "--parents", "-n", "1", merge).split()) == 4
+    assert repo.git("show", "--cc", "--format=", merge) == ""
+
+    result = repo.review()
+    assert result.returncode == 0, result.stderr
+    prompt = repo.prompt()
+    short = repo.git("rev-parse", "--short", merge)
+    assert f'<merge-changes commit="{short}" unknown="more than two parents">' in prompt
+    assert "For a tag marked unknown, find them yourself" in prompt
+
+
 def test_rebased_branch_uses_the_previous_commit(repo: Repo) -> None:
     """A reviewed commit that a rebase replaced still bounds the re-review while git has it."""
     reviewed = repo.git("rev-parse", "HEAD")
@@ -631,12 +657,13 @@ def test_crlf_review_file_is_read(repo: Repo) -> None:
     assert repo.status()["review-latest-findings"] == "must=1 optional=2"
 
 
+@pytest.mark.parametrize("extra", ["", "# Reviewer metadata", "note: x"])
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
-def test_blank_line_in_the_frontmatter_is_read(repo: Repo, newline: str) -> None:
-    """A blank line between the fields does not hide the review."""
+def test_extra_line_in_the_frontmatter_is_read(repo: Repo, newline: str, extra: str) -> None:
+    """A blank line, a comment, or another field between the fields does not hide the review."""
     assert repo.review().returncode == 0
     path = repo.root / FIRST
-    text = path.read_text(encoding="utf-8").replace("reviewer: codex\n", "reviewer: codex\n\n")
+    text = path.read_text(encoding="utf-8").replace("reviewer: codex\n", f"reviewer: codex\n{extra}\n")
     path.write_text(text, encoding="utf-8", newline=newline)
     status = repo.status()
     assert (status["review-count"], status["review-latest-findings"]) == ("1/3", "must=1 optional=2")
@@ -650,6 +677,7 @@ def test_blank_line_in_the_frontmatter_is_read(repo: Repo, newline: str) -> None
      ("---\n", "--\n", "invalid frontmatter in the review file"),
      ("---\n", "\n---\n", "invalid frontmatter in the review file"),
      ("---\nreviewer: codex\n", "reviewer: codex\n\n", "invalid frontmatter in the review file"),
+     ("---\nreviewer: codex\n", "reviewer: codex\n# x\n", "invalid frontmatter in the review file"),
      ("reviewed_commit: ", "commit: ", "invalid frontmatter in the review file"),
      (None, "0" * 40, "no longer exists")],
 )

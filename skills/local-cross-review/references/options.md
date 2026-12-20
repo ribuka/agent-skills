@@ -66,10 +66,11 @@ The first review covers `<merge base>..<HEAD>`; a later one covers
 its replies. `REVIEW_DIR` is always excluded. When the base branch was merged
 in between two reviews, the prompt rules out changes that belong to none of
 the branch's own commits, and shows what each merge changed beyond the
-automatic merge result (this needs Git 2.35 or later). The commits listed in the prompt leave out those
-(merges included) that brought in nothing but review files. After a rebase, the previous
-reviewed commit is still used while it exists; once git has removed it, the
-scripts exit 1.
+automatic merge result (this needs Git 2.35 or later). Git cannot compute that
+for a merge of more than two parents, so the reviewer is told to find it. The
+commits listed in the prompt leave out those (merges included) that brought in
+nothing but review files. After a rebase, the previous reviewed commit is still
+used while it exists; once git has removed it, the scripts exit 1.
 
 ## Review files
 
