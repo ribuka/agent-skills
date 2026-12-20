@@ -629,6 +629,7 @@ INVALID = "invalid frontmatter in the review file"
      ("optional: 2\n", "", INVALID),
      ("must: 1\n", "must: many\nmust: 1\n", INVALID),
      ("must: 1\n", "must:1\n", INVALID),
+     ("must: 1\n", "metadata:\n  must: 1\n", INVALID),
      ("must: 1\n", "must:\nmust: 1\n", INVALID),
      ("must: 1\n", "must:1\nmust: 1\n", INVALID),
      ("reviewed_commit: ", "reviewed_commit: x", INVALID),
@@ -774,7 +775,8 @@ def test_invalid_review_dir(repo: Repo, value: str) -> None:
 
 @pytest.mark.parametrize("value", [".git", "docs/.GIT/x", "git~1"])
 def test_directory_of_git_is_refused(repo: Repo, value: str) -> None:
-    """Reviews are never written where git cannot track them, whatever the directory is called."""
+    """Reviews are never written where git cannot track them, whatever the name and git's settings are."""
+    repo.git("config", "core.protectNTFS", "false")
     repo.configure("local-cross-review", f"REVIEW_DIR={value}\n")
     for result in (repo.review(), repo.run("review_status.sh")):
         assert (result.returncode, result.stdout) == (1, "")

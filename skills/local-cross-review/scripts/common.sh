@@ -135,12 +135,13 @@ resolve_branch() {
 
 # is_trackable <path> -- whether git accepts the path in an index. A throwaway
 # index asks git itself, which knows every name of its own directory (.git,
-# .GIT, git~1, ...). The entry's hash is not looked up.
+# .GIT, git~1, ...). The protections are on whatever the system's defaults and
+# the user's settings are. The entry's hash is not looked up.
 is_trackable() {
     local index_dir
     local status=0
     index_dir=$(mktemp -d) || die "cannot create a temporary directory"
-    GIT_INDEX_FILE="${index_dir}/index" git -c core.splitIndex=false \
+    GIT_INDEX_FILE="${index_dir}/index" git -c core.splitIndex=false -c core.protectNTFS=true -c core.protectHFS=true \
         update-index --add --cacheinfo "100644,${HEAD_COMMIT},$1" 2>/dev/null || status=$?
     rm -rf -- "$index_dir"
     return "$status"
@@ -221,6 +222,7 @@ load_review_history() {
             latest=$number
             LATEST_REVIEW=$file
             LATEST_COMMIT=$FRONTMATTER_COMMIT
+            # shellcheck disable=SC2034 # read by review_status.sh
             LATEST_FINDINGS=$FRONTMATTER_FINDINGS
         fi
     done
@@ -260,7 +262,7 @@ read_review_frontmatter() {
             closed=true
             break
         # Whatever the value is: a field without a valid one counts as given too.
-        elif [[ "$line" =~ ^[[:space:]]*(reviewed_commit|must|optional)[[:space:]]*:(.*)$ ]]; then
+        elif [[ "$line" =~ ^(reviewed_commit|must|optional)[[:space:]]*:(.*)$ ]]; then
             [ -z "${fields[${BASH_REMATCH[1]}]+set}" ] || duplicate=true
             fields[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
         fi
