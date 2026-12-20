@@ -64,8 +64,31 @@ shape and scale, steps, environment):
 - If the data can be synthesized from the Issue's description, create it
   and verify with it. Keep it outside git (e.g. under `tmp/`) and delete it
   when done.
-- While developing, run on small data (**Token budget**, Benchmarks), then
-  confirm once under the reproduction conditions at the end.
+- While developing, run on small data (**Token budget**, Benchmarks).
+- **What counts:** only a confirmation run on the PR's final code, i.e. on a
+  commit after which the code did not change. A rebase without conflicts is
+  not a code change. A fix for a must finding, a conflict resolution, a fix
+  for a CI failure, and any other code change are.
+- **When to start:** as soon as the commit to be reviewed is pushed (so the
+  full-suite run before pushing is done) and the small-data runs show that
+  the fix works. Do not wait for the review or CI first: run it in the
+  background as **Background waits** in `SKILL.md` says, in parallel with the
+  cross-review and the CI wait.
+- **Where to run:** a rebase (step 8) rewrites the working worktree's files
+  while the confirmation runs. Unless the run no longer reads them (e.g. it
+  uses an already built artifact), run it in a temporary detached worktree of
+  the pushed commit, created and removed as in **Local test failures**,
+  step 2.
+- **When the code changes meanwhile:** stop the running confirmation, and
+  start it again on the new commit right after pushing the change. The result
+  of a stopped or outdated confirmation does not count.
+- **When to wait for the result:**
+  - Standalone: before the merge.
+  - Worker, Implementation: before `worker_done`.
+  - Worker, Merge preparation: before `worker_done`, only when you changed
+    code in this phase and so started the confirmation again.
+- **Record:** write the result in the PR body's test section, with the SHA of
+  the commit it ran on.
 - Report only the conditions you cannot prepare locally (e.g. real
   hardware) in `unmet/unverified acceptance criteria:`, with the reason.
 

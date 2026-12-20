@@ -184,9 +184,11 @@ failures** in [Verification](references/verification.md), in every mode.
 
 When the Issue fixes a bug and states its reproduction conditions (data
 shape and scale, steps, environment), confirm the fix under those
-conditions once at the end; synthesize data the Issue describes, and report
-only an environment you cannot prepare, with the reason, as unverified.
-See [Verification](references/verification.md).
+conditions once on the PR's final code; synthesize data the Issue describes,
+and report only an environment you cannot prepare, with the reason, as
+unverified. Follow **Bug fixes: reproduction conditions** in
+[Verification](references/verification.md) for when to start it, what to do
+when the code changes meanwhile, and when to wait for it.
 
 In every mode, when a criterion's `Check:` cannot hold as written but
 another check verifies its `Intent:`, restate it as
@@ -430,15 +432,17 @@ error naming the file and line.
 The only definition of how to wait for a long-running process, in every mode:
 
 - **Targets:** the `pr-cross-review` review script (step 6), every full-suite
-  run (**Token budget**, Tests), and the CI watcher
-  `gh pr checks <pr> --watch` (step 9).
+  run (**Token budget**, Tests), the CI watcher
+  `gh pr checks <pr> --watch` (step 9), and the confirmation under a bug's
+  reproduction conditions (step 2).
 - **Start:** start a target with the shell tool's background execution from
   the beginning, and pass its overall deadline as the tool's timeout. The
   deadline is the one **Token budget** (full-suite runs) or
   [CI waiting](references/ci-waiting.md) (CI) sets; for the review script,
   which stops its reviewer itself, set one longer than the time limit the
-  `pr-cross-review` skill states. Run in the foreground only what surely
-  ends well within the tool's foreground limit (e.g.
+  `pr-cross-review` skill states; for the confirmation, set twice the
+  duration you estimate from the small-data runs. Run in the foreground only
+  what surely ends well within the tool's foreground limit (e.g.
   `wait_ci_registration.py`, related tests alone).
 - **With notifications:** when the background execution reports the end of
   the process by itself and kills the process at the timeout (e.g. Claude
@@ -453,8 +457,9 @@ The only definition of how to wait for a long-running process, in every mode:
   process's output and exit status at least once per minute until it exits.
   Never write a `sleep`/`tail` loop here either.
 - Never start a second watcher for the same process. When the deadline
-  expires, stop the process and report it: a full-suite run as unverified,
-  CI as `monitor-error`, the review script as a script error (step 7).
+  expires, stop the process and report it: a full-suite run or the
+  confirmation as unverified, CI as `monitor-error`, the review script as a
+  script error (step 7).
 
 ## Token budget
 
@@ -497,7 +502,9 @@ its scope narrow.
   - Collect the result as **Background waits** says.
 - **Benchmarks:** while developing, run on small data with few repetitions.
   Run once at the scale the acceptance criteria or a bug's reproduction
-  conditions require, at the end.
+  conditions require, at the end; for a bug's reproduction conditions,
+  **Bug fixes: reproduction conditions** in
+  [Verification](references/verification.md) defines when that is.
 - **Images** (screenshots, E2E captures): do not load them into the
   conversation by default. Only when the acceptance criteria require a
   visual check, load downscaled images one at a time.
