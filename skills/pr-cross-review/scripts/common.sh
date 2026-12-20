@@ -1,23 +1,19 @@
 #!/usr/bin/env bash
-# Shared helpers for run_codex_review.sh and run_claude_review.sh.
+# Shared helpers for run_review.sh, review_status.sh and post_pr_comment.sh.
 #
 # Sourced, not executed. Provides config loading, option validation, the
 # review-history lookup (review count limit / incremental re-review), the
-# reviewer prompt, process-group management, the bounded reviewer log dump, and
-# the check that the reviewer actually posted a new comment.
+# reviewer prompt, and the check that the reviewer actually posted a new
+# comment. The run-reviewer skill launches the reviewer.
 
 skill_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 config_file="${skill_dir}/config.conf"
 local_config_file="${skill_dir}/config.local.conf"
 post_script="${skill_dir}/scripts/post_pr_comment.sh"
-in_progress_variable="PR_CROSS_REVIEW_IN_PROGRESS"
 
 # Every key config.conf and config.local.conf may set.
 config_keys=(
     REVIEW_LANGUAGE MAX_REVIEWS REVIEW_BODY_DIR REVIEW_BODY_NOT_IGNORED REVIEW_BODY_PATH_ENFORCED
-    CODEX_MODEL CODEX_EFFORT CODEX_SANDBOX CODEX_NETWORK_ACCESS CODEX_TIMEOUT_SECONDS
-    CODEX_HEARTBEAT_TIMEOUT_SECONDS
-    CLAUDE_MODEL CLAUDE_EFFORT CLAUDE_PERMISSION_MODE
 )
 max_int32=2147483647
 
@@ -99,21 +95,9 @@ require_max_reviews() {
     fi
 }
 
-require_value() {
-    if [ "$#" -lt 2 ]; then
-        die "$1 requires a value"
-    fi
-}
-
 require_positive_int() {
     if ! [[ "$2" =~ ^[0-9]+$ ]] || [ "$2" -le 0 ]; then
         die "$1 must be a positive integer, got: $2"
-    fi
-}
-
-reject_nested_review() {
-    if [ -n "${!in_progress_variable:-}" ]; then
-        die "nested review launch is not allowed while ${in_progress_variable} is set"
     fi
 }
 
@@ -466,165 +450,15 @@ build_review_prompt() {
     fi
 }
 
-# Marks the environment the reviewer inherits: blocks nested reviews and tells
-# post_pr_comment.sh which commit was reviewed, where the body file must be,
-# and which model and reasoning effort the reviewer runs with.
+# Tells post_pr_comment.sh, through the environment the reviewer inherits,
+# which commit was reviewed, where the body file must be, and which model and
+# reasoning effort the reviewer runs with.
 # Usage: export_review_environment <model> <effort>
 export_review_environment() {
-    export "${in_progress_variable}=1"
     export PR_CROSS_REVIEW_REVIEWED_COMMIT="$REVIEW_HEAD_COMMIT"
     export PR_CROSS_REVIEW_BODY_FILE="$REVIEW_BODY_FILE"
     export PR_CROSS_REVIEW_REVIEWER_MODEL="$1"
     export PR_CROSS_REVIEW_REVIEWER_EFFORT="$2"
-}
-
-# write_prompt_file <file> -- write REVIEW_PROMPT to the file the reviewer
-# reads as its stdin. The prompt goes through stdin, not the command line,
-# because the review context can exceed the Windows command-line limit
-# (32,767 characters).
-write_prompt_file() {
-    printf '%s\n' "$REVIEW_PROMPT" >"$1"
-}
-
-# start_reviewer <prompt-file> <command> [args...] -- sets REVIEWER_PID.
-# The reviewer runs in its own process group (via job control) so that a kill
-# also reaches the tool/shell processes it spawns, before they can post a late
-# comment.
-# stdin is the prompt file, redirected explicitly: with job control on, bash
-# does not redirect a background job's stdin, and `codex exec` reads stdin
-# until EOF -- an open pipe would hang it forever, while a file ends.
-start_reviewer() {
-    local prompt_file=$1
-    shift
-    set -m
-    "$@" <"$prompt_file" &
-    REVIEWER_PID=$!
-    set +m
-}
-
-# The reviewer's own output is kept out of the caller's output: the scripts
-# write it to a temp log that is always removed, and dump only its tail on
-# failure. A single line (for example a JSONL event holding a whole command
-# output) can be huge, so each dumped line is also cut to a fixed length; the
-# dump stays within both bounds.
-reviewer_log_tail_lines=40
-reviewer_log_tail_line_chars=300
-
-# dump_reviewer_log <agent> <log-file> -- print the bounded tail to stderr.
-dump_reviewer_log() {
-    local label
-    label=$(review_agent_label "$1") || return 0
-    echo "---- last ${reviewer_log_tail_lines} lines of ${label} reviewer log (each cut to ${reviewer_log_tail_line_chars} chars) ----" >&2
-    tail -n "$reviewer_log_tail_lines" "$2" 2>/dev/null | awk -v max="$reviewer_log_tail_line_chars" '
-        length($0) > max { printf "%s... [truncated %d chars]\n", substr($0, 1, max), length($0) - max; next }
-        { print }
-    ' >&2 || true
-    echo "---- end of ${label} reviewer log ----" >&2
-}
-
-# A reviewer that hits its usage limit ends with a short message at the end of
-# its log. Only the last few lines are searched (for Codex, only its error
-# events), so review text that merely quotes such a message is not mistaken
-# for one.
-reviewer_quota_tail_lines=5
-reviewer_quota_pattern='usage limit|session limit|weekly limit|hit your limit|limit reached|quota exceeded|exceeded your quota'
-reviewer_quota_exit_code=75
-
-# reviewer_quota_message <agent> <log-file> -- print the reviewer's quota
-# message and return 0, or return 1 when the log has none.
-reviewer_quota_message() {
-    local tail_text
-    tail_text=$(tail -n "$reviewer_quota_tail_lines" "$2" 2>/dev/null) || return 1
-    if [ "$1" = "codex" ]; then
-        tail_text=$(printf '%s\n' "$tail_text" | grep -E '"type": ?"(error|turn\.failed)"') || return 1
-    fi
-    printf '%s\n' "$tail_text" | grep -iE "$reviewer_quota_pattern" | tail -n 1 | grep .
-}
-
-# quota_reset_text <message> -- print the reset time the message states: an
-# ISO 8601 local time for a `limit reached|<epoch>` message, otherwise the
-# message's own phrase (e.g. `resets 10:10am (Asia/Tokyo)`), or `unknown`
-# when it names no time.
-quota_reset_text() {
-    local message=$1
-    local epoch
-    local reset
-    epoch=$(printf '%s\n' "$message" | grep -oE 'limit reached\|[0-9]{9,}' | grep -oE '[0-9]+$' || true)
-    if [ -n "$epoch" ]; then
-        date -d "@${epoch}" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null \
-            || date -r "$epoch" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null \
-            || printf '@%s\n' "$epoch"
-        return 0
-    fi
-    reset=$(printf '%s\n' "$message" | grep -oiE '(resets?|try again)[^"\\]*[0-9][^"\\]*' | head -n 1 \
-        | sed -E 's/[[:space:].]+$//' | cut -c1-200 || true)
-    printf '%s\n' "${reset:-unknown}"
-}
-
-# report_reviewer_quota <agent> <log-file> -- when the reviewer stopped on its
-# usage limit, print `reviewer-quota-exhausted: <agent>`,
-# `reviewer-quota-detected-at: <ISO 8601 local time>` (a reset phrase without a
-# date means its occurrence nearest to it), and
-# `reviewer-quota-reset: <reset-time|unknown>`,
-# and return 0; otherwise return 1.
-report_reviewer_quota() {
-    local message
-    message=$(reviewer_quota_message "$1" "$2") || return 1
-    echo "error: the $(review_agent_label "$1") reviewer stopped because its usage limit was reached" >&2
-    echo "reviewer-quota-exhausted: $1"
-    echo "reviewer-quota-detected-at: $(date '+%Y-%m-%dT%H:%M:%S%z')"
-    echo "reviewer-quota-reset: $(quota_reset_text "$message")"
-}
-
-stop_reviewer() {
-    if [ -z "${REVIEWER_PID:-}" ]; then
-        return 0
-    fi
-    if kill -0 "$REVIEWER_PID" 2>/dev/null; then
-        kill -TERM -- "-${REVIEWER_PID}" 2>/dev/null || kill -TERM "$REVIEWER_PID" 2>/dev/null || true
-        sleep 2
-        kill -KILL -- "-${REVIEWER_PID}" 2>/dev/null || kill -KILL "$REVIEWER_PID" 2>/dev/null || true
-    fi
-    wait "$REVIEWER_PID" 2>/dev/null || true
-}
-
-# finish_review <repo> <pr-number> <agent> <command-label> <log-file> -- wait
-# for the reviewer, confirm its comment, and preserve failure logs and status.
-finish_review() {
-    local repo=$1
-    local pr_number=$2
-    local agent=$3
-    local command_label=$4
-    local log_file=$5
-    local exit_code status
-
-    set +e
-    wait "$REVIEWER_PID"
-    exit_code=$?
-    set -e
-
-    if [ "$exit_code" -ne 0 ]; then
-        echo "error: ${command_label} exited with status ${exit_code}" >&2
-        dump_reviewer_log "$agent" "$log_file"
-        if report_reviewer_quota "$agent" "$log_file"; then
-            return "$reviewer_quota_exit_code"
-        fi
-        return "$exit_code"
-    fi
-
-    set +e
-    report_posted_review "$repo" "$pr_number" "$agent"
-    status=$?
-    set -e
-    if [ "$status" -eq 0 ]; then
-        remove_body_file
-    else
-        dump_reviewer_log "$agent" "$log_file"
-        if [ "$status" -eq 1 ] && report_reviewer_quota "$agent" "$log_file"; then
-            status=$reviewer_quota_exit_code
-        fi
-    fi
-    return "$status"
 }
 
 # report_posted_review <repo> <pr-number> <agent> -- prints `review-posted: <url>`

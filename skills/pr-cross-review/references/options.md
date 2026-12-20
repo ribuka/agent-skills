@@ -4,10 +4,9 @@
 
 Each value comes from, in order of precedence:
 
-1. The matching command-line option, for a single run.
-2. `config.local.conf` in the skill directory: the user's personal settings,
+1. `config.local.conf` in the skill directory: the user's personal settings,
    ignored by git and optional. Set only the keys to change.
-3. `config.conf` in the skill directory: the shared defaults, the only place
+2. `config.conf` in the skill directory: the shared defaults, the only place
    defaults are defined. A missing key stops the script.
 
 Both files use the same format, with LF or CRLF line endings:
@@ -17,32 +16,42 @@ Both files use the same format, with LF or CRLF line endings:
 - Spaces around the key and the value are trimmed. Everything after the first
   `=` is the literal value, keeping inner spaces and `=`: no shell evaluation,
   no quote removal, no inline comments.
-- Examples: `MAX_REVIEWS=5`, `CLAUDE_EFFORT=high`, `REVIEW_BODY_DIR=tmp/review drafts`.
+- Examples: `MAX_REVIEWS=5`, `REVIEW_BODY_DIR=tmp/review drafts`.
 
-Every script (`run_*_review.sh`, `review_status.sh`, `post_pr_comment.sh`)
+Every script (`run_review.sh`, `review_status.sh`, `post_pr_comment.sh`)
 checks both whole files before any GitHub lookup or reviewer launch. An
 unknown key, a duplicate key, an empty value, a line without `=`, or an
-unreadable file prints `error: <file>: ...` to stderr and exits 1. Final values
-are then checked as the options are. `MAX_REVIEWS` is a decimal integer from 1
+unreadable file prints `error: <file>: ...` to stderr and exits 1.
+`MAX_REVIEWS` is a decimal integer from 1
 to 2147483647 without leading zeros.
 
-`MAX_REVIEWS` is the normal per-PR limit for every PR; the run scripts and
+`MAX_REVIEWS` is the normal per-PR limit for every PR; `run_review.sh` and
 `review_status.sh` use the same effective value. To go past it on one PR, use
 `--extra-review` with the user's approval; never edit either file for that.
 
-Keys: common `REVIEW_LANGUAGE`, `MAX_REVIEWS`, `REVIEW_BODY_DIR`,
-`REVIEW_BODY_NOT_IGNORED`, `REVIEW_BODY_PATH_ENFORCED`; Codex `CODEX_MODEL`,
-`CODEX_EFFORT`, `CODEX_SANDBOX`, `CODEX_NETWORK_ACCESS`,
-`CODEX_TIMEOUT_SECONDS`, `CODEX_HEARTBEAT_TIMEOUT_SECONDS`; Claude
-`CLAUDE_MODEL`, `CLAUDE_EFFORT`, `CLAUDE_PERMISSION_MODE`.
+The reviewer, its model, effort, sandbox, permissions, and timeouts are
+settings of the `run-reviewer` skill, not of this one.
 
 ## Options
 
-Common to both scripts:
+```
+run_review.sh <pr-number> --author <claude|codex> [options] [-- <extra instructions>]
+```
 
-```
-<script> <pr-number> [options] [-- <extra instructions>]
-```
+| Option | Notes |
+|--------|-------|
+| `--author <claude\|codex>` | The agent asking for the review (required) |
+| `--reviewer <claude\|codex>` | The reviewer |
+| `--model <model>`, `--effort <effort>` | The reviewer's model and reasoning effort |
+| `--extra-review` | Run one review beyond `MAX_REVIEWS`, only after the user approved it. Rejected (exit 1) while the PR has fewer than `MAX_REVIEWS` cross-reviews. The success output then shows a count above the limit, e.g. `review-count: 4/3` |
+| others | Passed to the `run-reviewer` skill as they are; its options reference lists them and which reviewer takes each. Not available here: `--check`, `--prompt-file`, `--output-file`, `--log-file` |
+
+The launch options are validated, and the effective reviewer, model, and
+effort decided, before any GitHub lookup. A reviewer that posts needs network
+access. When the `run-reviewer` skill is not installed, the script exits 1
+with `error: run-reviewer skill not found: <path>`.
+
+Settings:
 
 | Key | Meaning |
 |-----|---------|
@@ -54,7 +63,7 @@ Common to both scripts:
 
 The body file is removed after a successful post and kept on failure.
 
-Before launching the reviewer, both scripts fetch the review context and put
+Before launching the reviewer, the script fetches the review context and puts
 it in the prompt, so the reviewer does not look it up itself: the PR's title
 and body, its linked issues in the same repository (`closingIssuesReferences`),
 on a re-review the body of the latest cross-review (either agent), and the
@@ -85,39 +94,6 @@ The reviewer's own stdout/stderr never reaches the script's output. It goes to
 a temp log that is always removed; on failure its last 40 lines go to stderr,
 each cut to 300 characters and marked `... [truncated <n> chars]` when cut.
 
-Option of both review scripts:
-
-| Option | Notes |
-|--------|-------|
-| `--extra-review` | Run one review beyond `MAX_REVIEWS`, only after the user approved it. Rejected (exit 1) while the PR has fewer than `MAX_REVIEWS` cross-reviews. The success output then shows a count above the limit, e.g. `review-count: 4/3` |
-
-## run_codex_review.sh
-
-| Option | Key | Notes |
-|--------|-----|-------|
-| `--model <model>` | `CODEX_MODEL` | |
-| `--effort <effort>` | `CODEX_EFFORT` | Passed as `-c model_reasoning_effort=<effort>` |
-| `--sandbox <mode>` | `CODEX_SANDBOX` | `read-only` / `workspace-write` / `danger-full-access` |
-| `--network-access <true\|false>` | `CODEX_NETWORK_ACCESS` | `workspace-write` only; posting needs `true` |
-| `--timeout-seconds <n>` | `CODEX_TIMEOUT_SECONDS` | Hard limit on the whole run |
-| `--heartbeat-timeout-seconds <n>` | `CODEX_HEARTBEAT_TIMEOUT_SECONDS` | Kill when the progress log stops growing |
-| `--approve-for-me` | - | Passed through to `codex exec` |
-
-The reviewer log's path is printed to stderr at start, so it can be tailed.
-
-Every run also passes `--disable memories --disable plugins --disable apps
---disable computer_use --disable browser_use --disable image_generation
--c mcp_servers={}`: the reviewer uses none of them, and each would add its
-instructions and tools to every request. No option or key changes this.
-
-## run_claude_review.sh
-
-| Option | Key | Notes |
-|--------|-----|-------|
-| `--model <model>` | `CLAUDE_MODEL` | |
-| `--effort <effort>` | `CLAUDE_EFFORT` | `low` / `medium` / `high` / `xhigh` / `max` |
-| `--permission-mode <mode>` | `CLAUDE_PERMISSION_MODE` | The reviewer runs `gh` via post_pr_comment.sh non-interactively |
-
 ## review_status.sh
 
 `review_status.sh <pr-number>` takes no options. It reads the effective
@@ -132,12 +108,12 @@ It reports `review-latest-findings: none` without a review, or
 `review-latest-findings: unknown` for a historical review without counts. Exit codes:
 0 success, 1 usage/config error, 2 GitHub lookup failed.
 
-## Exit codes of the review scripts
+## Exit codes of run_review.sh
 
 | Code | Meaning |
 |------|---------|
 | 0 | Review posted (`review-posted: <url>`, `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>` on stdout). When the reviewer posted more than once, the latest comment is reported, the count includes all of them, and a `warning:` line on stderr lists the earlier comment URLs |
-| 1 | Usage/config error, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review, or the reviewer exited without posting |
+| 1 | Usage/config error, `run-reviewer` skill not found, nested launch from a reviewer, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review, or the reviewer exited without posting |
 | 2 | GitHub lookup failed (PR head, comment history, or review context) or merge base not found |
 | 124 | Codex hard timeout |
 | 125 | Codex heartbeat timeout (hang suspected) |

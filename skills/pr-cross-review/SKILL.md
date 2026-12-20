@@ -1,26 +1,32 @@
 ---
 name: pr-cross-review
-description: Have the other coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted - Claude Code launches a Codex reviewer, Codex launches a Claude reviewer. Handles re-reviews (only commits since the previous review), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
+description: Have another coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted. Handles re-reviews (only commits since the previous review), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
 disable-model-invocation: false
 ---
 
 # PR cross-review
 
-Spawn the *other* agent as a non-interactive reviewer for a pull request of the
-current repository. Run the script from the repository root (it uses `gh` in
+Launch another coding agent as a non-interactive reviewer for a pull request
+of the current repository. Run the script from the repository root (it uses `gh` in
 the current checkout).
 
-| You are    | Run                                  |
-|------------|--------------------------------------|
-| Claude Code | `bash ~/.agents/skills/pr-cross-review/scripts/run_codex_review.sh <pr-number>` |
-| Codex       | `bash ~/.agents/skills/pr-cross-review/scripts/run_claude_review.sh <pr-number>` |
+```
+bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex>
+```
 
-Append `-- <text>` to add instructions to the review prompt (for example what
-to focus on). Model, effort and other options can be overridden per run; see
-[references/options.md](references/options.md). Shared defaults live in
+- `--author` (required): yourself, the agent asking for the review: `claude`
+  for Claude Code, `codex` for Codex.
+- `--reviewer <claude|codex>`, `--model <model>`, `--effort <effort>`: who
+  reviews. Each one omitted takes its configured default.
+- `-- <text>` at the end adds instructions to the review prompt (for example
+  what to focus on).
+
+Other options are in [references/options.md](references/options.md). The
+`run-reviewer` skill launches the reviewer and holds the launch defaults
+(reviewer, model, effort, timeouts, ...). The review's own defaults live in
 `~/.agents/skills/pr-cross-review/config.conf`; the user's git-ignored
-`config.local.conf` beside it overrides any of its keys, and command-line
-options override both (format and keys in the reference).
+`config.local.conf` beside it overrides any of its keys (format and keys in
+the reference).
 
 ## Result
 
@@ -106,8 +112,8 @@ need to read the review comment.
   ignore that file, and `post_pr_comment.sh` rejects any other body file
   (both configurable).
 
-The run can take several minutes (Codex has a 30 minute hard timeout by
-default), so run it in the background if your tooling supports that.
+The run can take up to about 30 minutes, so run it in the background if your
+tooling supports that.
 
 Do not redirect the script's output to a file in the working tree (for
 example `> review_out.txt`). Use your tool's background-execution output
