@@ -70,7 +70,8 @@ frontmatter. Do not change files or commit while a review is running.
 
 At most `MAX_REVIEWS` reviews run per branch. Only when the user approved one
 more review, add `--extra-review`: it runs exactly one review beyond the
-limit. Never edit the settings to get past it.
+limit, and each further one needs a new approval. Never edit the settings to
+get past it.
 
 ## Review status
 

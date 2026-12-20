@@ -207,6 +207,18 @@ def test_fix_reply_and_rereview(repo: Repo) -> None:
     assert "belongs to none of the commits" not in prompt
 
 
+def test_commit_list_omits_record_only_commits(repo: Repo) -> None:
+    """A commit of review files alone is not listed; one that also changes code is."""
+    assert repo.review().returncode == 0
+    repo.commit_all("Record alone")
+    repo.write(FIRST, (repo.root / FIRST).read_text(encoding="utf-8") + "\nreply\n")
+    repo.commit("app.txt", "two\n", "Fix with the reply")
+    assert repo.review().returncode == 0
+    commits = repo.prompt().split("<branch name=", 1)[1].split("</branch>", 1)[0]
+    assert "Fix with the reply" in commits
+    assert "Record alone" not in commits
+
+
 def test_committing_the_record_needs_no_rereview(repo: Repo) -> None:
     """A commit of review files alone leaves nothing to review."""
     head = repo.git("rev-parse", "HEAD")
@@ -298,6 +310,11 @@ def test_limit_and_extra_review(repo: Repo) -> None:
     assert result.returncode == 0, result.stderr
     assert "review-count: 2/1\n" in result.stdout
 
+    # The user can approve another one: each use of the option runs one review.
+    repo.commit("app.txt", "three\n", "Fix three")
+    assert "the maximum is 1" in repo.review().stderr
+    assert "review-count: 3/1\n" in repo.review("--extra-review").stdout
+
 
 def test_prompt_contents(repo: Repo) -> None:
     """The prompt has the rules, every issue file, and the extra instructions, and the reviewer runs at the root."""
@@ -377,6 +394,11 @@ def remove_run_reviewer(repo: Repo) -> None:
     shutil.rmtree(repo.skills / "run-reviewer")
 
 
+def remove_diagnose_log(repo: Repo) -> None:
+    """Break the run-reviewer installation."""
+    (repo.skills / "run-reviewer" / "scripts" / "diagnose_log.sh").unlink()
+
+
 @pytest.mark.parametrize(
     ("prepare", "error"),
     [
@@ -387,6 +409,7 @@ def remove_run_reviewer(repo: Repo) -> None:
         (only_review_changes, "records has no changes to review against main"),
         (rename_main, "no local base branch: main"),
         (remove_run_reviewer, "run-reviewer skill not found: "),
+        (remove_diagnose_log, "run-reviewer skill not found: "),
     ],
 )
 def test_checks_before_the_launch(repo: Repo, prepare: Callable[[Repo], None], error: str) -> None:
@@ -405,6 +428,7 @@ def test_checks_before_the_launch(repo: Repo, prepare: Callable[[Repo], None], e
         (("--issue", "missing.md"), "cannot read the issue file: missing.md"),
         (("--issue",), "--issue requires a value"),
         (("--base", "none"), "no local base branch: none"),
+        (("--base", "main~0"), "no local base branch: main~0"),
         (("--check",), "unknown option: --check"),
         (("--bogus",), "unknown option: --bogus"),
         (("--permission-mode", "plan"), "--permission-mode is not supported by the codex reviewer"),
@@ -484,7 +508,20 @@ def test_file_created_by_the_reviewer_is_not_overwritten(repo: Repo) -> None:
     result = repo.review(action=f"mkdir -p docs/reviews/feature/a; echo mine >{FIRST}")
     assert result.returncode == 0, result.stderr
     assert f"review-saved: {SECOND}\n" in result.stdout
+    assert "review-count: 1/3\n" in result.stdout
     assert (repo.root / FIRST).read_text(encoding="utf-8") == "mine\n"
+    status = repo.status()
+    assert (status["review-count"], status["review-latest"]) == ("1/3", SECOND)
+
+
+def test_ignored_new_number_keeps_the_review_text(repo: Repo) -> None:
+    """When the next free number is ignored by git, nothing is saved and the text goes to stderr."""
+    repo.commit(".gitignore", "review-2.md\n", "ignore")
+    result = repo.review(action=f"mkdir -p docs/reviews/feature/a; echo mine >{FIRST}")
+    assert (result.returncode, result.stdout) == (1, "")
+    assert f"error: the review file would be ignored by git: {SECOND}" in result.stderr
+    assert "`app.txt:1` is wrong." in result.stderr
+    assert not (repo.root / SECOND).exists()
 
 
 # Review files and settings

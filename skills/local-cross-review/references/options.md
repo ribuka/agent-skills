@@ -39,7 +39,7 @@ settings of the `run-reviewer` skill, not of this one.
 | `--model <model>`, `--effort <effort>` | The reviewer's model and reasoning effort |
 | `--base <branch>` | Local branch to merge into |
 | `--issue <file>` | Put this file in the prompt as the specification. Relative to the current directory; repeatable |
-| `--extra-review` | Run one review beyond `MAX_REVIEWS`, only after the user approved it. Rejected while the branch has fewer reviews |
+| `--extra-review` | Run one review beyond `MAX_REVIEWS`, only after the user approved it; each further one needs a new approval. Rejected while the branch has fewer reviews |
 | others | Passed to the `run-reviewer` skill as they are; its options reference lists them. Not available here: `--check`, `--prompt-file`, `--output-file`, `--log-file` |
 
 A codex reviewer gets `--network-access false` unless that option is given:
@@ -49,7 +49,8 @@ nothing is posted.
 
 Each failure prints `error:` and exits 1 without launching the reviewer:
 
-- The `run-reviewer` skill is installed and accepts the launch options.
+- The `run-reviewer` skill (both its scripts) is installed and accepts the
+  launch options.
 - A branch is checked out, it is not the base branch, and the base is a local
   branch with common history. Nothing is fetched.
 - The working tree has no uncommitted changes, untracked files included.
@@ -93,14 +94,16 @@ optional: 2
 
 The scripts read only the frontmatter. Files that the merge base already has
 belong to an earlier use of the same branch name: they are not counted toward
-the limit, and the numbering continues after them.
+the limit, and the numbering continues after them. A file without frontmatter
+is not a review and is not counted either; a file with a broken frontmatter
+stops the scripts with exit 1.
 
 ## Exit codes of run_review.sh
 
 | Code | Meaning |
 |------|---------|
 | 0 | Review saved |
-| 1 | Usage/config error, a failed check above, or no valid `review-findings:` line at the end of the review |
+| 1 | Usage/config error, a failed check above, no valid `review-findings:` line at the end of the review, or the reviewer left files so that the next review file is ignored by git (the review text goes to stderr) |
 | 75 | The reviewer stopped on its usage limit |
 | 124 / 125 | Codex hard timeout / heartbeat timeout |
 | other | Exit status of the reviewer's CLI |

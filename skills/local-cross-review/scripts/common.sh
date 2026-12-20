@@ -123,7 +123,8 @@ resolve_branch() {
     HEAD_COMMIT=$(git rev-parse --verify --quiet "HEAD^{commit}") || die "branch ${BRANCH} has no commits"
     [ "$BRANCH" != "$base" ] || die "the current branch is the base branch: ${base}"
     BASE_REF="refs/heads/${base}"
-    git rev-parse --verify --quiet "${BASE_REF}^{commit}" >/dev/null || die "no local base branch: ${base}"
+    # A branch name only: rev-parse would also take an expression such as main~0.
+    git show-ref --verify --quiet "$BASE_REF" || die "no local base branch: ${base}"
     MERGE_BASE=$(git merge-base "$BASE_REF" HEAD) || die "${BRANCH} and ${base} have no common history"
     REVIEW_SUBDIR="${REVIEW_DIR}/${BRANCH}"
 }
@@ -159,7 +160,8 @@ next_review_file() {
 # load_review_history -- set REVIEW_COUNT and, for the latest review (empty
 # without one), LATEST_REVIEW, LATEST_COMMIT, and LATEST_FINDINGS. Only reviews
 # of this cycle count: a file that the merge base already has belongs to an
-# earlier use of the branch name.
+# earlier use of the branch name. A file without frontmatter is not a review
+# (e.g. one the reviewer created itself).
 load_review_history() {
     local number
     local file
@@ -171,13 +173,16 @@ load_review_history() {
     while IFS= read -r number; do
         [ -n "$number" ] || continue
         file="${REVIEW_SUBDIR}/review-${number}.md"
-        if ! git cat-file -e "${MERGE_BASE}:${file}" 2>/dev/null; then
-            REVIEW_COUNT=$((REVIEW_COUNT + 1))
-            LATEST_REVIEW=$file
+        if git cat-file -e "${MERGE_BASE}:${file}" 2>/dev/null || ! [[ "$(head -n 1 -- "$file")" =~ ^---$'\r'?$ ]]; then
+            continue
         fi
+        read_review_frontmatter "$file"
+        REVIEW_COUNT=$((REVIEW_COUNT + 1))
+        LATEST_REVIEW=$file
     done <<<"$(list_review_numbers)"
     if [ -n "$LATEST_REVIEW" ]; then
-        read_review_frontmatter "$LATEST_REVIEW"
+        git cat-file -e "${LATEST_COMMIT}^{commit}" 2>/dev/null \
+            || die "the reviewed commit of ${LATEST_REVIEW} no longer exists: ${LATEST_COMMIT}"
     fi
 }
 
@@ -207,6 +212,4 @@ read_review_frontmatter() {
         || ! [[ "$LATEST_FINDINGS" =~ ^must=[0-9]+\ optional=[0-9]+$ ]]; then
         die "invalid frontmatter in the review file: $1"
     fi
-    git cat-file -e "${LATEST_COMMIT}^{commit}" 2>/dev/null \
-        || die "the reviewed commit of $1 no longer exists: ${LATEST_COMMIT}"
 }
