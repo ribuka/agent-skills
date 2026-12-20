@@ -134,9 +134,9 @@ resolve_branch() {
 }
 
 # is_trackable <path> -- whether git accepts the path in an index. A throwaway
-# index asks git itself, which knows every name of its own directory (.git,
-# .GIT, git~1, ...). The protections are on whatever the system's defaults and
-# the user's settings are. The entry's hash is not looked up.
+# index asks git itself, which refuses the usual names of its own directory on
+# any system (.git, .GIT, git~1) and other invalid names. The protections are on
+# whatever the defaults and the settings are. The entry's hash is not looked up.
 is_trackable() {
     local index_dir
     local status=0
@@ -158,13 +158,21 @@ has_changes() {
     esac
 }
 
-# has_symlink <path> -- whether the path, relative to the repository root, is or
-# goes through a symbolic link. Git tracks nothing behind one, and it may lead
-# out of the repository.
-has_symlink() {
+# leaves_work_tree <path> -- whether the path, relative to the repository root,
+# is or goes through a symbolic link or git's own directory. Git tracks nothing
+# there, and a link may lead out of the repository. Git's directory is compared
+# as a file system object, because it can have more names than .git (on Windows
+# any short name, e.g. git~2).
+leaves_work_tree() {
     local path=$1
+    local git_dir
+    local common_dir
+    git_dir=$(git rev-parse --git-dir) || die "git rev-parse failed"
+    common_dir=$(git rev-parse --git-common-dir) || die "git rev-parse failed"
     while true; do
-        [ ! -L "$path" ] || return 0
+        if [ -L "$path" ] || [ "$path" -ef .git ] || [ "$path" -ef "$git_dir" ] || [ "$path" -ef "$common_dir" ]; then
+            return 0
+        fi
         [[ "$path" == */* ]] || return 1
         path=${path%/*}
     done
@@ -198,7 +206,8 @@ load_review_history() {
     LATEST_REVIEW=""
     LATEST_COMMIT=""
     LATEST_FINDINGS=""
-    ! has_symlink "$REVIEW_SUBDIR" || die "the review directory goes through a symbolic link: ${REVIEW_SUBDIR}"
+    ! leaves_work_tree "$REVIEW_SUBDIR" \
+        || die "the review directory goes through a symbolic link or git's own directory: ${REVIEW_SUBDIR}"
     base_files=$(list_committed_reviews "$MERGE_BASE") || die "git ls-tree failed for ${MERGE_BASE}"
     head_files=$(list_committed_reviews "$HEAD_COMMIT") || die "git ls-tree failed for ${HEAD_COMMIT}"
     while IFS= read -r file; do

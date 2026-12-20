@@ -718,7 +718,7 @@ def test_linked_directory_is_refused(repo: Repo) -> None:
     outside = repo.files / "outside"
     outside.mkdir()
     link(repo.files / "probe", outside)
-    error = "error: the review directory goes through a symbolic link: docs/reviews/feature/a"
+    error = "error: the review directory goes through a symbolic link or git's own directory: docs/reviews/feature/a"
     result = repo.review(action=f"MSYS=winsymlinks:nativestrict ln -s '{outside.as_posix()}' docs")
     assert (result.returncode, result.stdout) == (1, "")
     assert error in result.stderr and "`app.txt:1` is wrong." in result.stderr
@@ -783,6 +783,20 @@ def test_directory_of_git_is_refused(repo: Repo, value: str) -> None:
         assert result.stderr == f"error: git cannot track files in the review directory: {value}/feature/a\n"
     assert repo.prompt() == ""
     assert list((repo.files / "temp").iterdir()) == []
+
+
+def test_any_short_name_of_the_git_directory_is_refused(repo: Repo) -> None:
+    """On Windows, .git gets another short name when git~1 is taken; git itself does not refuse that one."""
+    (repo.root / ".git").rename(repo.files / "moved")
+    (repo.root / "git~1").mkdir()
+    (repo.files / "moved").rename(repo.root / ".git")
+    if not (repo.root / "git~2" / "HEAD").exists():
+        pytest.skip("this file system gives no short names")
+    repo.configure("local-cross-review", "REVIEW_DIR=git~2\n")
+    for result in (repo.review(), repo.run("review_status.sh")):
+        assert (result.returncode, result.stdout) == (1, "")
+        assert "or git's own directory: git~2/feature/a\n" in result.stderr
+    assert repo.prompt() == ""
 
 
 @pytest.mark.parametrize(
