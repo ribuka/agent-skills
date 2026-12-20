@@ -120,9 +120,8 @@ as usual.
 | passes | fails | Existing failure on `main`. Do not fix; add it as a follow-up candidate. |
 | cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated. In worker mode, report it as a blocker with the reason; in Standalone mode, report it to the user and wait for instructions. |
 
-Add each follow-up candidate as one item, with no review comment URL, to
-`follow-up candidates:` in `worker_done` (worker mode) or to **起票候補** in
-the final report (Standalone mode). Do not create Issues.
+Report each follow-up candidate as **Follow-up candidates** in `SKILL.md`
+says, with this as its first line:
 
 ```text
 local test failure: <test ID> — failed in: <the run that failed, e.g. full suite on branch>; branch alone: <failed|passed>; main alone (<first 7 characters of the main SHA>): <failed|passed>

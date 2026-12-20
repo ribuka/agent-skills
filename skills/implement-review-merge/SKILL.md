@@ -64,10 +64,8 @@ whenever a step below says so; never merge on a guess.
     SHA, findings counts, unresolved must findings, blockers, the
     `sync:` lines, the CI-verified head (full SHA) with its CI result
     (`success` or `failure`, naming failed checks; the synced head when
-    you synced), and `follow-up candidates:` (valuable unadopted
-    optional suggestions with their summaries and review comment URLs,
-    and `local test failure:` items; `none` if empty), so a fresh worker
-    can take over. Do not merge.
+    you synced), and `follow-up candidates:` (**Follow-up candidates**),
+    so a fresh worker can take over. Do not merge.
   - **Merge preparation:** Execute steps 8–9 only after the Coordinator
     requests it. This usually starts in a new conversation: rebuild the
     state from the Coordinator's handoff, `gh pr view <pr-number>` (without
@@ -88,7 +86,7 @@ whenever a step below says so; never merge on a guess.
     Report the head before and after the sync (full SHAs), test/CI results
     (when local tests were not re-run, why: no rebase, or a rebase without
     conflicts), review status, total review count, unresolved must findings, any
-    blockers, and `follow-up candidates:` as in Implementation. Confirm CI
+    blockers, and `follow-up candidates:` (**Follow-up candidates**). Confirm CI
     completion (success or failure) on the synced head before `worker_done`;
     never hand off with `CI pending`. Report monitor-error as a blocker.
     Do not merge.
@@ -250,14 +248,8 @@ Use `review-findings` to decide whether to go back to step 2:
   as step 5 requires, explaining why each optional suggestion is not
   adopted, then proceed to the next step (in Implementation, sync with
   `main` as step 8 says, wait for CI on the final head, and hand off).
-- Collect valuable unadopted optional suggestions as follow-up candidates,
-  with a summary and review comment URL for each. In Standalone mode,
-  include them as **起票候補** in the final report; do not create Issues.
-  In both worker phases, include them in `worker_done` as
-  `follow-up candidates:`. Local test failures not caused by the diff
-  go into the same list in every mode, as `local test failure:` items
-  without a review comment URL (**Local test failures** in
-  [Verification](references/verification.md)).
+- Record valuable optional suggestions you did not adopt as
+  **Follow-up candidates** says.
 - If status reports `review-latest-findings: unknown`, read only the latest
   review body and determine whether unresolved must findings remain.
   `review-latest-findings: none` means no review; do not merge.
@@ -343,7 +335,9 @@ Merge only when all of the following hold:
   nothing except step 8's sync was pushed after the latest review (the one
   that confirmed no must findings remain).
 
-Otherwise, do not merge; report what is blocking and ask the user.
+Otherwise, do not merge; report what is blocking and ask the user. In
+Standalone mode, that report also includes **起票候補**
+(**Follow-up candidates**).
 
 Merge only with this one command, where `<sha>` is the full SHA of the head
 whose CI step 9 confirmed:
@@ -385,6 +379,40 @@ Exit 0 means success or skip; exit 1 means a configuration or synchronization
 error. Report the merge result and local synchronization result separately,
 including the reason for a skip or the failed operation for an error.
 Never retry the merge because synchronization failed.
+
+The final report always includes **起票候補** (**Follow-up candidates**), even
+when there are none.
+
+## Follow-up candidates
+
+The only definition of what to propose for filing as Issues later, and how to
+report it, in every mode. Never create the Issues yourself.
+
+- **What to collect**, only these two kinds:
+  - Valuable optional suggestions from cross-reviews that you did not adopt.
+  - Local test failures not caused by the diff (**Local test failures** in
+    [Verification](references/verification.md)).
+- **Format** of each candidate, two lines:
+
+  ```text
+  - <summary> — <review comment URL>
+    起票の価値: <高|中|低>（<one-line reason>）
+  ```
+
+  For a local test failure, the first line is instead the
+  `local test failure: <test ID> — ...` line that
+  [Verification](references/verification.md) defines, with no review comment
+  URL.
+  - Choose `高`, `中`, or `低` from the impact on users, the effort, and any
+    urgency.
+  - When candidates would be done by the same work, add a line saying they can
+    be filed as one Issue (e.g. 「1 と 3 は 1 件にまとめられます」).
+- **Where to report**; only the place differs by mode:
+  - Standalone: **起票候補** in the final report, whether the run ended with a
+    merge or stopped without one (including to ask the user). With no
+    candidates, write `**起票候補**: なし`.
+  - Worker, in both phases: `follow-up candidates:` in `worker_done`. With no
+    candidates, write `follow-up candidates: none`.
 
 ## Unattended runs
 
