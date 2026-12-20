@@ -314,9 +314,50 @@ def test_rereview_after_merging_the_base(repo: Repo) -> None:
     prompt = repo.prompt()
     assert "a change that belongs to none of the commits listed" in prompt
     assert "the changes made in the merge itself (conflict resolutions and any other edit)" in prompt
-    assert "`git show <commit>`" in prompt
+    assert "<merge-changes commit=" not in prompt
     assert "Unrelated on main" not in prompt
     assert "Fix two" in prompt
+
+
+def test_edits_made_in_a_merge_are_shown(repo: Repo) -> None:
+    """An edit made while merging the base is shown apart from what the base brought in."""
+    repo.commit("config.txt", "feature value\n", "Set the config")
+    assert repo.review().returncode == 0
+    repo.commit_all("Record the review")
+    repo.git("switch", "-q", "main")
+    repo.commit("config.txt", "base value\n", "Config on main")
+    repo.commit("other.txt", "from main\n", "Unrelated on main")
+    repo.git("switch", "-q", "feature/a")
+    # A conflict in config.txt, resolved to exactly the base's side.
+    repo.git("merge", "-q", "-s", "ort", "-X", "theirs", "--no-commit", "--no-ff", "main")
+    repo.write("app.txt", "base\n")
+    repo.commit_all("Sync with main")
+    repo.commit("extra.txt", "x\n", "Add extra")
+
+    result = repo.review()
+    assert result.returncode == 0, result.stderr
+    changes = repo.prompt().split("\n<merge-changes commit=", 1)[1].split("</merge-changes>", 1)[0]
+    assert "-one\n+base\n" in changes, "an edit that equals one parent"
+    assert "config.txt" in changes
+    assert "other.txt" not in changes and "docs/reviews" not in changes
+
+
+def test_merge_that_drops_the_base_changes_is_shown(repo: Repo) -> None:
+    """A merge that keeps only the branch's side is shown, though it changes no file of the branch."""
+    assert repo.review().returncode == 0
+    repo.commit_all("Record the review")
+    repo.git("switch", "-q", "main")
+    repo.commit("other.txt", "from main\n", "Unrelated on main")
+    repo.git("switch", "-q", "feature/a")
+    repo.git("merge", "-q", "-s", "ours", "-m", "Sync with main", "main")
+    repo.commit("extra.txt", "x\n", "Add extra")
+
+    result = repo.review()
+    assert result.returncode == 0, result.stderr
+    prompt = repo.prompt()
+    assert "and is in none of its merge-changes tags, is out of scope" in prompt
+    changes = prompt.split("\n<merge-changes commit=", 1)[1].split("</merge-changes>", 1)[0]
+    assert "-from main\n" in changes
 
 
 def test_rebased_branch_uses_the_previous_commit(repo: Repo) -> None:
@@ -557,7 +598,9 @@ def test_file_created_by_the_reviewer_is_not_overwritten(repo: Repo) -> None:
 @pytest.mark.parametrize(
     "text",
     ["", "mine\n", "---\ntitle: note\n---\n\nText\n",
-     "# Note\n\nreviewer: x\nmodel: x\nreviewed_commit: example\nmust: 1\n"],
+     "# Note\n\nreviewer: x\nmodel: x\nreviewed_commit: example\nmust: 1\n",
+     "```yaml\nreviewer: x\nmodel: x\nreviewed_commit: example\nmust: 1\n```\n",
+     "---\ntitle: note\n---\nreviewer: x\nmodel: x\nreviewed_commit: example\n"],
 )
 def test_other_files_are_not_reviews(repo: Repo, text: str) -> None:
     """Only the start of a file tells a review; the text after it does not matter."""
@@ -588,11 +631,25 @@ def test_crlf_review_file_is_read(repo: Repo) -> None:
     assert repo.status()["review-latest-findings"] == "must=1 optional=2"
 
 
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_blank_line_in_the_frontmatter_is_read(repo: Repo, newline: str) -> None:
+    """A blank line between the fields does not hide the review."""
+    assert repo.review().returncode == 0
+    path = repo.root / FIRST
+    text = path.read_text(encoding="utf-8").replace("reviewer: codex\n", "reviewer: codex\n\n")
+    path.write_text(text, encoding="utf-8", newline=newline)
+    status = repo.status()
+    assert (status["review-count"], status["review-latest-findings"]) == ("1/3", "must=1 optional=2")
+
+
 @pytest.mark.parametrize(
     ("old", "new", "error"),
     [("must: 1\n", "must: many\n", "invalid frontmatter in the review file"),
      ("reviewed_commit: ", "reviewed_commit: x", "invalid frontmatter in the review file"),
      ("---\n", "", "invalid frontmatter in the review file"),
+     ("---\n", "--\n", "invalid frontmatter in the review file"),
+     ("---\n", "\n---\n", "invalid frontmatter in the review file"),
+     ("---\nreviewer: codex\n", "reviewer: codex\n\n", "invalid frontmatter in the review file"),
      ("reviewed_commit: ", "commit: ", "invalid frontmatter in the review file"),
      (None, "0" * 40, "no longer exists")],
 )
