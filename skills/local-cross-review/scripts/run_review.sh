@@ -156,7 +156,11 @@ list_commits() {
             selected+=$'\n'"$merge"
         fi
     done
-    ordered=$(git rev-list --reverse --topo-order "$1" --not "$BASE_REF" | grep -Fx -e "$selected") || return 0
+    # The selection goes through a file descriptor: as an argument, the hashes of
+    # a few thousand commits would exceed the system's limit.
+    ordered=$(git rev-list --reverse --topo-order "$1" --not "$BASE_REF" \
+        | awk 'NR == FNR { keep[$0]; next } $0 in keep' <(printf '%s\n' "$selected") -) || return 1
+    [ -n "$ordered" ] || return 0
     printf '%s\n' "$ordered" | git log --no-walk=unsorted --stdin --format='%h %s%n%w(0,4,4)%b'
 }
 
@@ -172,7 +176,7 @@ build_prompt() {
     else
         REVIEW_PROMPT="Re-review the branch ${BRANCH} of the git repository checked out here, before it is merged into ${base}. The scope is limited to the diff ${range} and the must findings of the previous review. Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
         if [ "$(git rev-list --count "$range")" != "$(git rev-list --count "$range" --not "$BASE_REF")" ]; then
-            REVIEW_PROMPT+=" The diff also holds changes taken in from ${base}: a change that belongs to none of the commits listed in the review context is out of scope, and a listed merge commit stands only for its conflict resolutions."
+            REVIEW_PROMPT+=" The diff also holds changes taken in from ${base}: a change that belongs to none of the commits listed in the review context is out of scope, and a listed merge commit stands only for the changes made in the merge itself (conflict resolutions and any other edit), which \`git show <commit>\` prints."
         fi
     fi
     REVIEW_PROMPT+=" Read the diff with \`git diff ${range} ${pathspec}\`; ${REVIEW_DIR} holds review records and is not under review."

@@ -185,13 +185,19 @@ load_review_history() {
     fi
 }
 
-# is_review_file <file> -- whether the file is a review, even a damaged one. A
-# file with no trace of a frontmatter is not (e.g. one the reviewer created
-# itself).
+# is_review_file <file> -- whether the file is a review, even one with a damaged
+# frontmatter: its first block of lines (to a blank line or the closing `---`)
+# holds at least three of the review's fields. Anything else is not a review
+# (e.g. a file the reviewer created itself), whatever its later text says.
 is_review_file() {
-    local first_line=""
-    IFS= read -r first_line <"$1" || true
-    [ "${first_line%$'\r'}" = "---" ] || grep -q '^reviewed_commit:' -- "$1"
+    awk '
+        { sub(/\r$/, "") }
+        !started && (/^[[:space:]]*$/ || $0 == "---") { next }
+        /^[[:space:]]*$/ || $0 == "---" { exit }
+        { started = 1 }
+        /^(reviewer|model|effort|base|reviewed_commit|must|optional):/ { fields++ }
+        END { exit !(fields >= 3) }
+    ' "$1"
 }
 
 # read_review_frontmatter <file> -- set LATEST_COMMIT and LATEST_FINDINGS. Only

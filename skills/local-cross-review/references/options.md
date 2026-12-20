@@ -95,9 +95,9 @@ optional: 2
 
 The scripts read only the frontmatter. Files that the merge base already has
 belong to an earlier use of the same branch name: they are not counted toward
-the limit, and the numbering continues after them. A file with no trace
-of a frontmatter is not a review and is not counted either; a file with a
-damaged frontmatter stops the scripts with exit 1.
+the limit, and the numbering continues after them. A file that does not
+start with a review's frontmatter fields is not a review and is not counted
+either; a review with a damaged frontmatter stops the scripts with exit 1.
 
 ## Exit codes of run_review.sh
 

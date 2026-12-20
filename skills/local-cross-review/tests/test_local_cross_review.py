@@ -219,6 +219,26 @@ def test_commit_list_omits_record_only_commits(repo: Repo) -> None:
     assert "Record alone" not in commits
 
 
+def test_commit_list_holds_thousands_of_commits(repo: Repo) -> None:
+    """The list does not depend on the limit of a command-line argument."""
+    count = 4000
+    stream = ["reset refs/heads/feature/a\nfrom refs/heads/feature/a^0\n"]
+    for number in range(count):
+        content = f"{number}\n"
+        stream.append(
+            f"commit refs/heads/feature/a\ncommitter t <t@example.com> {1700000000 + number} +0000\n"
+            f"data <<EOT\nBulk {number}\nEOT\nM 100644 inline bulk.txt\ndata {len(content)}\n{content}\n"
+        )
+    subprocess.run(["git", "fast-import", "--quiet"], cwd=repo.root, env=repo.environment(), check=True,
+                   input="".join(stream).encode("utf-8"))
+    repo.git("reset", "-q", "--hard")
+
+    result = repo.review()
+    assert result.returncode == 0, result.stderr
+    subjects = re.findall(r"^[0-9a-f]+ (Bulk \d+|Change one)$", repo.prompt(), re.M)
+    assert subjects == ["Change one", *(f"Bulk {number}" for number in range(count))]
+
+
 def test_commit_list_judges_merges_by_what_they_bring_in(repo: Repo) -> None:
     """A merge of review files alone is not listed; a merge of code is, with its commits."""
     assert repo.review().returncode == 0
@@ -293,6 +313,8 @@ def test_rereview_after_merging_the_base(repo: Repo) -> None:
     assert "review-count: 2/3\n" in result.stdout
     prompt = repo.prompt()
     assert "a change that belongs to none of the commits listed" in prompt
+    assert "the changes made in the merge itself (conflict resolutions and any other edit)" in prompt
+    assert "`git show <commit>`" in prompt
     assert "Unrelated on main" not in prompt
     assert "Fix two" in prompt
 
@@ -530,6 +552,19 @@ def test_file_created_by_the_reviewer_is_not_overwritten(repo: Repo) -> None:
     assert (repo.root / FIRST).read_text(encoding="utf-8") == "mine\n"
     status = repo.status()
     assert (status["review-count"], status["review-latest"]) == ("1/3", SECOND)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["", "mine\n", "---\ntitle: note\n---\n\nText\n",
+     "# Note\n\nreviewer: x\nmodel: x\nreviewed_commit: example\nmust: 1\n"],
+)
+def test_other_files_are_not_reviews(repo: Repo, text: str) -> None:
+    """Only the start of a file tells a review; the text after it does not matter."""
+    assert repo.review().returncode == 0
+    repo.write(SECOND, text)
+    status = repo.status()
+    assert (status["review-count"], status["review-latest"]) == ("1/3", FIRST)
 
 
 def test_ignored_new_number_keeps_the_review_text(repo: Repo) -> None:
