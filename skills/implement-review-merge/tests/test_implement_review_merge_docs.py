@@ -366,3 +366,32 @@ def test_skill_does_not_name_its_callers() -> None:
     paths = [SKILL_MD, *(SKILL_DIR / "references").glob("*.md")]
     for path in paths:
         assert "refine-issue" not in path.read_text(encoding="utf-8"), path
+
+
+def test_background_waits_section_defines_how_to_wait() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert (skill.index("\n## Settings\n") < skill.index("\n## Background waits\n")
+            < skill.index("\n## Token budget\n"))
+    waits = _flat(_section(skill, "Background waits"))
+    for phrase in ("`pr-cross-review` review script", "full-suite run", "`gh pr checks <pr> --watch`",
+                   "background execution from the beginning", "`run_in_background`",
+                   "`until`/`for`/`while`", "`codex exec`",
+                   "at least once per minute", "`monitor-error`"):
+        assert phrase in waits
+    notified = waits.split("**With notifications:**", 1)[1].split("**Without notifications**", 1)[0]
+    assert "end the turn" in notified
+    assert "no `sleep` (not even a single one)" in notified
+    assert "at least once per minute" not in notified
+
+
+def test_waits_refer_to_background_waits_without_repeating_its_condition() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    waiting = (SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8")
+    budget = _section(skill, "Token budget")
+    for text in (skill.split("\n### 6. ", 1)[1].split("\n### 7. ", 1)[0],
+                 skill.split("\n### 9. ", 1)[1].split("\n### 10. ", 1)[0],
+                 budget.split("**Tests:**", 1)[1].split("\n- **", 1)[0],
+                 budget.split("**Command output:**", 1)[1],
+                 _section(waiting, "Own the watcher until it exits")):
+        assert "**Background waits**" in text
+    assert _flat(skill + waiting).count("at least once per minute") == 1

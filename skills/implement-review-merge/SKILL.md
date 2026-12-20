@@ -221,7 +221,8 @@ Push the branch to `origin`.
 
 Run the `pr-cross-review` skill for the pull request.
 
-- Wait for the script to finish; do not continue while it is running.
+- Run the script in the background and wait for it to finish as
+  **Background waits** says; do not continue while it is running.
 - On success it prints `review-posted: <comment-url>` and
   `review-count: <count>/<max>`, followed by
   `review-findings: must=<n> optional=<n>`. Keep the counts, and read only that
@@ -319,10 +320,8 @@ Keep test and CI output small (see **Token budget**); never read full logs:
 - Wait for CI with `gh pr checks <pr> --watch --interval 10` using only
   GitHub CLI's built-in features; never pipe to an external `jq` or write
   a custom CI polling loop.
-- Set a finite overall timeout before starting, collect the background
-  result through automatic completion notifications only when the harness
-  guarantees them and enforces a hard timeout; otherwise poll the same
-  process at least once per minute. Stop and report
+- Set a finite overall timeout before starting, then run the watcher and
+  wait for it as **Background waits** says. Stop and report
   `monitor-error: <reason>` on a monitoring error or timeout. A tool yielding
   a session ID is not a timeout. Follow [CI waiting](references/ci-waiting.md)
   for process ownership, exit codes, and verification before merging.
@@ -405,6 +404,37 @@ lines (blank lines and `#` lines skipped, key and value trimmed, the value
 taken literally); an unknown key, a duplicate key, or an empty value is an
 error naming the file and line.
 
+## Background waits
+
+The only definition of how to wait for a long-running process, in every mode:
+
+- **Targets:** the `pr-cross-review` review script (step 6), every full-suite
+  run (**Token budget**, Tests), and the CI watcher
+  `gh pr checks <pr> --watch` (step 9).
+- **Start:** start a target with the shell tool's background execution from
+  the beginning, and pass its overall deadline as the tool's timeout. The
+  deadline is the one **Token budget** (full-suite runs) or
+  [CI waiting](references/ci-waiting.md) (CI) sets; for the review script,
+  which stops its reviewer itself, set one longer than the time limit the
+  `pr-cross-review` skill states. Run in the foreground only what surely
+  ends well within the tool's foreground limit (e.g.
+  `wait_ci_registration.py`, related tests alone).
+- **With notifications:** when the background execution reports the end of
+  the process by itself and kills the process at the timeout (e.g. Claude
+  Code's Bash with `run_in_background`), that is the guarantee of a
+  completion notification and a hard timeout. Then end the turn; the
+  notification resumes you. On it, read that process's output and exit
+  status.
+  - Never check on the output before that: no `sleep` (not even a single
+    one), no `until`/`for`/`while` wait loop, and no other monitor (e.g. a
+    Monitor tool).
+- **Without notifications** (e.g. Codex's `codex exec`): check the same
+  process's output and exit status at least once per minute until it exits.
+  Never write a `sleep`/`tail` loop here either.
+- Never start a second watcher for the same process. When the deadline
+  expires, stop the process and report it: a full-suite run as unverified,
+  CI as `monitor-error`, the review script as a script error (step 7).
+
 ## Token budget
 
 These rules apply in every mode. Each tool call re-sends the whole
@@ -443,12 +473,7 @@ its scope narrow.
   - Deadline: twice the same suite's last duration when known, otherwise
     30 minutes. When it expires, report the suite's result as unverified;
     do not silently extend the deadline and rerun.
-  - Collect the result as for the CI watcher in
-    [CI waiting](references/ci-waiting.md) ("Own the watcher until it
-    exits"): wait for the completion notification when the harness
-    guarantees one and a hard timeout; otherwise check the same process's
-    output and exit status at least once per minute. Never write a
-    `sleep`/`tail` loop.
+  - Collect the result as **Background waits** says.
 - **Benchmarks:** while developing, run on small data with few repetitions.
   Run once at the scale the acceptance criteria or a bug's reproduction
   conditions require, at the end.
@@ -456,4 +481,5 @@ its scope narrow.
   conversation by default. Only when the acceptance criteria require a
   visual check, load downscaled images one at a time.
 - **Command output:** keep it short (`tail`, `head`, `-q`, filters). Do not
-  repeat the same short command in a tight loop; wait as step 9 describes.
+  repeat the same short command in a tight loop; wait as
+  **Background waits** says.
