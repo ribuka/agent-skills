@@ -5,6 +5,7 @@ Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -316,6 +317,22 @@ def test_merge_condition_matches_conditional_local_tests() -> None:
     assert "Tests and CI all pass" not in skill
     modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
     assert "when local tests were not re-run, why: no rebase, or a rebase without conflicts" in modes
+
+
+def test_every_merge_command_checks_ci_and_pins_the_head() -> None:
+    merge = "gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>"
+    assert f"```bash\n{merge}\n```" in SKILL_MD.read_text(encoding="utf-8")
+    for path in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md")):
+        commands = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
+                    if "gh pr merge <" in line]
+        assert commands == ([merge] if path == SKILL_MD else []), path
+
+
+def test_ci_waiting_refers_to_the_merge_step_of_skill_md() -> None:
+    waiting = _flat((SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8"))
+    steps = re.findall(r"`SKILL\.md` step (\d+)", waiting)
+    headings = dict(re.findall(r"^### (\d+)\. (.+)$", SKILL_MD.read_text(encoding="utf-8"), re.M))
+    assert "Merge" in [headings[step] for step in steps]
 
 
 def test_coordinator_merge_brief_uses_conditional_rerun() -> None:

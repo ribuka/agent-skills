@@ -68,11 +68,11 @@ inspection is needed, use `gh ... --json ... --jq ...`; `--jq` is built into
 - Other non-zero exits require inspecting the short output to distinguish
   failed checks from a monitoring error. No checks reported is not proof
   of success; verify expected workflows have started on the pushed head.
-- Before merging, confirm the PR head is still the commit you tested and
-  reviewed, and run a final `gh pr checks <pr>` (with the same check scope).
-  If checks are pending, wait again with a new explicit deadline. If the
+- If checks are pending, wait again with a new explicit deadline. If the
   head changed, repeat verification for that head. Never merge on an empty
   check set, an error, a timeout, or an unverified result.
+- The check immediately before merging is the merge command in `SKILL.md`
+  step 10; do not add a separate one here.
 
 GitHub CLI documents watch options and pending exit code `8` in the
 [official command reference](https://cli.github.com/manual/gh_pr_checks).
