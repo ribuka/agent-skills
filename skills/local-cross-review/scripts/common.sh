@@ -160,8 +160,7 @@ next_review_file() {
 # load_review_history -- set REVIEW_COUNT and, for the latest review (empty
 # without one), LATEST_REVIEW, LATEST_COMMIT, and LATEST_FINDINGS. Only reviews
 # of this cycle count: a file that the merge base already has belongs to an
-# earlier use of the branch name. A file without frontmatter is not a review
-# (e.g. one the reviewer created itself).
+# earlier use of the branch name.
 load_review_history() {
     local number
     local file
@@ -173,7 +172,7 @@ load_review_history() {
     while IFS= read -r number; do
         [ -n "$number" ] || continue
         file="${REVIEW_SUBDIR}/review-${number}.md"
-        if git cat-file -e "${MERGE_BASE}:${file}" 2>/dev/null || ! [[ "$(head -n 1 -- "$file")" =~ ^---$'\r'?$ ]]; then
+        if git cat-file -e "${MERGE_BASE}:${file}" 2>/dev/null || ! is_review_file "$file"; then
             continue
         fi
         read_review_frontmatter "$file"
@@ -184,6 +183,15 @@ load_review_history() {
         git cat-file -e "${LATEST_COMMIT}^{commit}" 2>/dev/null \
             || die "the reviewed commit of ${LATEST_REVIEW} no longer exists: ${LATEST_COMMIT}"
     fi
+}
+
+# is_review_file <file> -- whether the file is a review, even a damaged one. A
+# file with no trace of a frontmatter is not (e.g. one the reviewer created
+# itself).
+is_review_file() {
+    local first_line=""
+    IFS= read -r first_line <"$1" || true
+    [ "${first_line%$'\r'}" = "---" ] || grep -q '^reviewed_commit:' -- "$1"
 }
 
 # read_review_frontmatter <file> -- set LATEST_COMMIT and LATEST_FINDINGS. Only

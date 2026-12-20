@@ -64,8 +64,9 @@ Each failure prints `error:` and exits 1 without launching the reviewer:
 The first review covers `<merge base>..<HEAD>`; a later one covers
 `<previous reviewed commit>..<HEAD>` and gets the previous review file with
 its replies. `REVIEW_DIR` is always excluded. When the base branch was merged
-in between two reviews, the prompt lists the branch's own commits and rules
-out changes that belong to none of them. After a rebase, the previous
+in between two reviews, the prompt rules out changes that belong to none of
+the branch's own commits. The commits listed in the prompt leave out those
+(merges included) that brought in nothing but review files. After a rebase, the previous
 reviewed commit is still used while it exists; once git has removed it, the
 scripts exit 1.
 
@@ -94,9 +95,9 @@ optional: 2
 
 The scripts read only the frontmatter. Files that the merge base already has
 belong to an earlier use of the same branch name: they are not counted toward
-the limit, and the numbering continues after them. A file without frontmatter
-is not a review and is not counted either; a file with a broken frontmatter
-stops the scripts with exit 1.
+the limit, and the numbering continues after them. A file with no trace
+of a frontmatter is not a review and is not counted either; a file with a
+damaged frontmatter stops the scripts with exit 1.
 
 ## Exit codes of run_review.sh
 

@@ -219,6 +219,24 @@ def test_commit_list_omits_record_only_commits(repo: Repo) -> None:
     assert "Record alone" not in commits
 
 
+def test_commit_list_judges_merges_by_what_they_bring_in(repo: Repo) -> None:
+    """A merge of review files alone is not listed; a merge of code is, with its commits."""
+    assert repo.review().returncode == 0
+    repo.commit_all("Record alone")
+    for branch, name in (("notes", "docs/reviews/note.md"), ("code", "code.txt")):
+        repo.git("switch", "-q", "-c", branch, "main")
+        repo.commit(name, "x\n", f"Commit on {branch}")
+        repo.git("switch", "-q", "feature/a")
+        repo.git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", branch)
+    repo.commit("app.txt", "two\n", "Fix two")
+
+    result = repo.review()
+    assert result.returncode == 0, result.stderr
+    commits = repo.prompt().split("<branch name=", 1)[1].split("</branch>", 1)[0]
+    subjects = [line.split(" ", 1)[1] for line in commits.splitlines()[1:] if line.strip()]
+    assert subjects == ["Commit on code", "Merge code", "Fix two"]
+
+
 def test_committing_the_record_needs_no_rereview(repo: Repo) -> None:
     """A commit of review files alone leaves nothing to review."""
     head = repo.git("rev-parse", "HEAD")
@@ -539,6 +557,8 @@ def test_crlf_review_file_is_read(repo: Repo) -> None:
     ("old", "new", "error"),
     [("must: 1\n", "must: many\n", "invalid frontmatter in the review file"),
      ("reviewed_commit: ", "reviewed_commit: x", "invalid frontmatter in the review file"),
+     ("---\n", "", "invalid frontmatter in the review file"),
+     ("reviewed_commit: ", "commit: ", "invalid frontmatter in the review file"),
      (None, "0" * 40, "no longer exists")],
 )
 def test_unusable_review_file_is_reported(repo: Repo, old: str | None, new: str, error: str) -> None:
