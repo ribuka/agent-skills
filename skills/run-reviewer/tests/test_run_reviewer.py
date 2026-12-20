@@ -383,6 +383,22 @@ def test_usage_limit_is_reported(
     assert "usage limit was reached" in result.stderr
 
 
+@pytest.mark.parametrize("quota_stream", ["stdout", "stderr"])
+def test_long_other_stream_does_not_hide_the_usage_limit(skill: Path, tmp_path: Path, quota_stream: str) -> None:
+    """With --output-file, Claude's usage limit is found in either stream, also from the kept log."""
+    other_stream = "stderr" if quota_stream == "stdout" else "stdout"
+    streams = {quota_stream: "Usage limit reached. Please try again later.", other_stream: "partial\n" * 60}
+    result = launch(skill, tmp_path, "claude", "--output-file", "out.md", "--log-file", "log", exit_code=1, **streams)
+
+    assert result.returncode == 75
+    assert "reviewer-quota-exhausted: claude\n" in result.stdout
+    dump = result.stderr.split("(each cut to 300 chars) ----\n", 1)[1].split("---- end of ", 1)[0]
+    assert "Usage limit reached." in dump
+    assert dump.count("partial\n") == 40
+    assert not (tmp_path / "out.md").exists()
+    assert run(skill, tmp_path, "claude", "log", script="diagnose_log.sh").returncode == 75
+
+
 @pytest.mark.parametrize(
     ("message", "reset"),
     [("Claude AI usage limit reached|1760580600", r"20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}"),

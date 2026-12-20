@@ -252,7 +252,7 @@ wait "$REVIEWER_PID" || exit_code=$?
 # `claude -p` prints its final message, and also its errors, to stdout: keep
 # them in the log, where the failure dump and the quota detection look.
 if [ "$reviewer" = "claude" ] && [ -n "$message_file" ]; then
-    cat -- "$message_file" >>"$log_file"
+    append_reviewer_stdout "$message_file" "$log_file"
 fi
 
 if [ "$exit_code" -ne 0 ]; then

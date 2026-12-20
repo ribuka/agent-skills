@@ -164,12 +164,43 @@ start_reviewer() {
 reviewer_log_tail_lines=40
 reviewer_log_tail_line_chars=300
 
+# A log collected from two streams holds stderr, this line, then stdout.
+reviewer_stdout_marker='---- reviewer stdout ----'
+
+# append_reviewer_stdout <stdout-file> <log-file> -- add the stdout of a
+# reviewer whose stderr is already in the log. The marker separates them only
+# when both have content.
+append_reviewer_stdout() {
+    [ -s "$1" ] || return 0
+    if [ -s "$2" ]; then
+        if [ -n "$(tail -c 1 -- "$2")" ]; then
+            echo >>"$2"
+        fi
+        printf '%s\n' "$reviewer_stdout_marker" >>"$2"
+    fi
+    cat -- "$1" >>"$2"
+}
+
+# reviewer_log_tail <log-file> <lines> -- print the last lines of the log, or of
+# each stream in a log that holds two, so a long stdout cannot hide stderr.
+reviewer_log_tail() {
+    local marker_line
+    marker_line=$(grep -nxF -m 1 -e "$reviewer_stdout_marker" -- "$1" 2>/dev/null | cut -d : -f 1) || true
+    if [ -n "$marker_line" ]; then
+        head -n "$((marker_line - 1))" -- "$1" | tail -n "$2"
+        printf '%s\n' "$reviewer_stdout_marker"
+        tail -n "+$((marker_line + 1))" -- "$1" | tail -n "$2"
+    else
+        tail -n "$2" -- "$1" 2>/dev/null
+    fi
+}
+
 # dump_reviewer_log <agent> <log-file> -- print the bounded tail to stderr.
 dump_reviewer_log() {
     local label
     label=$(review_agent_label "$1") || return 0
     echo "---- last ${reviewer_log_tail_lines} lines of ${label} reviewer log (each cut to ${reviewer_log_tail_line_chars} chars) ----" >&2
-    tail -n "$reviewer_log_tail_lines" "$2" 2>/dev/null | awk -v max="$reviewer_log_tail_line_chars" '
+    reviewer_log_tail "$2" "$reviewer_log_tail_lines" | awk -v max="$reviewer_log_tail_line_chars" '
         length($0) > max { printf "%s... [truncated %d chars]\n", substr($0, 1, max), length($0) - max; next }
         { print }
     ' >&2 || true
@@ -177,8 +208,8 @@ dump_reviewer_log() {
 }
 
 # A reviewer that hits its usage limit ends with a short message at the end of
-# its log. Only the last few lines are searched (for Codex, only its error
-# events), so review text that merely quotes such a message is not mistaken
+# its log. Only the last few lines of each stream are searched (for Codex,
+# only its error events), so review text that merely quotes such a message is not mistaken
 # for one.
 reviewer_quota_tail_lines=5
 reviewer_quota_pattern='usage limit|session limit|weekly limit|hit your limit|limit reached|quota exceeded|exceeded your quota'
@@ -188,7 +219,7 @@ reviewer_quota_exit_code=75
 # message and return 0, or return 1 when the log has none.
 reviewer_quota_message() {
     local tail_text
-    tail_text=$(tail -n "$reviewer_quota_tail_lines" "$2" 2>/dev/null) || return 1
+    tail_text=$(reviewer_log_tail "$2" "$reviewer_quota_tail_lines") || return 1
     if [ "$1" = "codex" ]; then
         tail_text=$(printf '%s\n' "$tail_text" | grep -E '"type": ?"(error|turn\.failed)"') || return 1
     fi

@@ -59,6 +59,8 @@ instructions and tools to every request. No option or key changes this.
 ## Reviewer log
 
 On failure, the last 40 lines of the log go to stderr, each cut to 300
-characters and marked `... [truncated <n> chars]` when cut. The usage limit is
-detected only in the last 5 lines (for Codex, only in its error events), so a
+characters and marked `... [truncated <n> chars]` when cut. With
+`--output-file`, Claude's stderr and stdout are collected separately: the log
+holds stderr, a `---- reviewer stdout ----` line, then stdout, and the line
+limits apply to each. The usage limit is detected only in the last 5 lines (for Codex, only in its error events), so a
 review that quotes such a message is not mistaken for one.
