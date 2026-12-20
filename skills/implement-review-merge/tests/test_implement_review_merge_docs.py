@@ -176,14 +176,40 @@ def test_bug_fixes_are_verified_under_reproduction_conditions() -> None:
     skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
     implement = skill.split("### 2. Implement", 1)[1].split("### 3. Commit", 1)[0]
     for phrase in ("fixes a bug and states its reproduction conditions",
-                   "confirm the fix under those conditions once at the end",
+                   "confirm the fix under those conditions once on the PR's final code",
+                   "Follow **Bug fixes: reproduction conditions** in "
+                   "[Verification](references/verification.md) for when to start it",
                    "synthesize data the Issue describes",
                    "report only an environment you cannot prepare, with the reason"):
         assert phrase in implement
-    ref = " ".join((SKILL_DIR / "references/verification.md").read_text(encoding="utf-8").split())
+    assert "at the end" not in implement
+    benchmarks = skill.split("**Benchmarks:**", 1)[1].split("- **Images**", 1)[0]
+    assert ("for a bug's reproduction conditions, **Bug fixes: reproduction conditions** in "
+            "[Verification](references/verification.md) defines when that is") in benchmarks
+    verification = (SKILL_DIR / "references/verification.md").read_text(encoding="utf-8")
+    section = _flat(_section(verification, "Bug fixes: reproduction conditions"))
+    assert "at the end" not in section
+    for phrase in ("only a confirmation run on the PR's final code",
+                   "A rebase without conflicts is not a code change",
+                   "A fix for a must finding, a conflict resolution, a fix for a CI failure, "
+                   "and any other code change are",
+                   "as soon as the commit to be reviewed is pushed",
+                   "the small-data runs show that the fix works",
+                   "as **Background waits** in `SKILL.md` says, in parallel with the "
+                   "cross-review and the CI wait",
+                   "go on to the next step at once",
+                   "run it in a temporary detached worktree of the pushed commit",
+                   "stop the running confirmation, and start it again on the new commit right "
+                   "after pushing the change",
+                   "Standalone: before the merge",
+                   "Worker, Implementation: before `worker_done`",
+                   "Worker, Merge preparation: before `worker_done`, only when you changed code",
+                   "with the SHA of the commit it ran on"):
+        assert phrase in section
+    ref = _flat(verification)
     for phrase in ("Confirm the fix under those conditions",
                    "create it and verify with it", "under `tmp/`", "delete it when done",
-                   "run on small data", "confirm once under the reproduction conditions at the end",
+                   "run on small data",
                    "Report only the conditions you cannot prepare locally",
                    "is context, not a criterion",
                    "A Coordinator's brief does not lower the Issue's requirements"):
@@ -391,12 +417,18 @@ def test_background_waits_section_defines_how_to_wait() -> None:
             < skill.index("\n## Token budget\n"))
     waits = _flat(_section(skill, "Background waits"))
     for phrase in ("`pr-cross-review` review script", "full-suite run", "`gh pr checks <pr> --watch`",
+                   "the confirmation under a bug's reproduction conditions",
+                   "a full-suite run or the confirmation as unverified",
                    "background execution from the beginning", "`run_in_background`",
                    "`until`/`for`/`while`", "`codex exec`",
                    "at least once per minute", "`monitor-error`"):
         assert phrase in waits
     notified = waits.split("**With notifications:**", 1)[1].split("**Without notifications**", 1)[0]
-    assert "end the turn" in notified
+    assert "when it is time to wait, end the turn" in notified
+    when = waits.split("**When to wait:**", 1)[1].split("**With notifications:**", 1)[0]
+    for phrase in ("except the confirmation: after starting it, go on with the next steps",
+                   "wait for it only at the point [Verification](references/verification.md) sets"):
+        assert phrase in when
     assert "no `sleep` (not even a single one)" in notified
     assert "at least once per minute" not in notified
 
