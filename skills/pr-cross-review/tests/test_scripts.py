@@ -29,17 +29,30 @@ EXPLORATION_SCOPE = (
 
 @pytest.fixture(autouse=True)
 def isolated_skill(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Run a copy of the skill, so a user's config.local.conf cannot affect the tests."""
-    skill_dir = tmp_path_factory.mktemp("skill")
-    shutil.copytree(Path(__file__).resolve().parents[1] / "scripts", skill_dir / "scripts")
-    shutil.copy2(Path(__file__).resolve().parents[1] / "config.conf", skill_dir / "config.conf")
-    monkeypatch.setattr(sys.modules[__name__], "SCRIPTS_DIR", skill_dir / "scripts")
-    return skill_dir
+    """Run copies of this skill and run-reviewer in a temporary HOME.
+
+    The user's config.local.conf files and installed skills cannot affect the tests.
+    """
+    home = tmp_path_factory.mktemp("home")
+    installed = home / ".agents" / "skills"
+    for name in ("pr-cross-review", "run-reviewer"):
+        source = Path(__file__).resolve().parents[2] / name
+        shutil.copytree(source / "scripts", installed / name / "scripts")
+        shutil.copy2(source / "config.conf", installed / name / "config.conf")
+    monkeypatch.setenv("HOME", home.as_posix())
+    monkeypatch.delenv("RUN_REVIEWER_IN_PROGRESS", raising=False)
+    monkeypatch.setattr(sys.modules[__name__], "SCRIPTS_DIR", installed / "pr-cross-review" / "scripts")
+    return installed / "pr-cross-review"
 
 
 def write_local_config(skill_dir: Path, text: str, newline: str = "\n") -> None:
     """Write the personal settings file of the isolated skill copy."""
     (skill_dir / "config.local.conf").write_text(text, encoding="utf-8", newline=newline)
+
+
+def run_reviewer_dir(skill_dir: Path) -> Path:
+    """Return the isolated run-reviewer copy beside the isolated skill copy."""
+    return skill_dir.parent / "run-reviewer"
 
 
 def find_bash() -> str:
@@ -205,7 +218,7 @@ else
     fi
 fi
 
-bash "$REVIEW_SCRIPT" 123 "$@"
+bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS "$@"
 review_status=$?
 if [ -f "$REVIEW_CAPTURE_FILE" ]; then
     cat "$REVIEW_CAPTURE_FILE"
@@ -217,7 +230,7 @@ exit "$review_status"
 
 def run_review_script(
     tmp_path: Path,
-    script_name: str,
+    target: str,
     *,
     post_comment: bool,
     existing_review_commits: tuple[str, ...] = (),
@@ -240,7 +253,12 @@ def run_review_script(
     reviewer_delay: int = 0,
     duplicate_post: bool = False,
 ) -> subprocess.CompletedProcess[str]:
-    """Run a review script with deterministic fake CLI and GitHub commands."""
+    """Run a script with deterministic fake CLI and GitHub commands.
+
+    target is the reviewer ("claude" or "codex") of run_review.sh, reached
+    through the default for the other agent as the author, or a script name.
+    """
+    authors = {"claude": "codex", "codex": "claude"}
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(tmp_path)], check=True)
@@ -264,7 +282,8 @@ def run_review_script(
         output_file.write_text(reviewer_output, encoding="utf-8", newline="\n")
     environment = {
         **os.environ,
-        "REVIEW_SCRIPT": (SCRIPTS_DIR / script_name).as_posix(),
+        "REVIEW_SCRIPT": (SCRIPTS_DIR / ("run_review.sh" if target in authors else target)).as_posix(),
+        "REVIEW_AUTHOR_ARGS": f"--author {authors[target]}" if target in authors else "",
         "REVIEW_STATE_FILE": (tmp_path / "state").as_posix(),
         "REVIEW_CAPTURE_FILE": (tmp_path / "capture").as_posix(),
         "REVIEW_API_FILE": api_file.as_posix(),
@@ -275,7 +294,7 @@ def run_review_script(
         "REVIEW_EXISTING_COMMITS": " ".join(existing_review_commits),
         "REVIEW_HEAD_COMMIT": head_commit,
         "REVIEW_API_FAILURE_AFTER": str(api_failure_after_review).lower(),
-        "REVIEW_AGENT_LABEL": "Claude" if script_name == "run_claude_review.sh" else "Codex",
+        "REVIEW_AGENT_LABEL": "Claude" if target == "claude" else "Codex",
         "REVIEW_EXISTING_FINDINGS": existing_findings,
         "REVIEW_RUN_POST": str(run_post).lower(),
         "REVIEW_FAKE_CYGPATH": str(fake_cygpath).lower(),
@@ -293,7 +312,6 @@ def run_review_script(
         "REVIEW_DUPLICATE_POST": str(duplicate_post).lower(),
         "TMPDIR": temp_dir.as_posix(),
     }
-    environment.pop("PR_CROSS_REVIEW_IN_PROGRESS", None)
     return subprocess.run(
         [find_bash(), "-c", REVIEW_HARNESS, "harness", *extra_args],
         cwd=tmp_path,
@@ -305,17 +323,17 @@ def run_review_script(
     )
 
 
-SCRIPT_NAMES = ["run_claude_review.sh", "run_codex_review.sh"]
+REVIEWERS = ["claude", "codex"]
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 @pytest.mark.parametrize("existing", [(), (PREVIOUS_COMMIT,)])
 def test_review_prompt_classifies_findings(
-    tmp_path: Path, script_name: str, existing: tuple[str, ...]
+    tmp_path: Path, target: str, existing: tuple[str, ...]
 ) -> None:
     """Initial and incremental reviews share the merge-based classification contract."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, existing_review_commits=existing
+        tmp_path, target, post_comment=True, existing_review_commits=existing
     )
     assert result.returncode == 0, result.stderr
     for text in (
@@ -406,10 +424,10 @@ list_review_history owner/repo 123
     ]
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_reports_new_comment_url(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_reports_new_comment_url(tmp_path: Path, target: str) -> None:
     """A newly posted review comment is reported as successful completion."""
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 0, result.stderr
     assert "review-posted: https://github.com/owner/repo/pull/123#issuecomment-1001\n" in result.stdout
@@ -422,10 +440,10 @@ def test_review_script_reports_new_comment_url(tmp_path: Path, script_name: str)
     assert "warning:" not in result.stderr
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_reports_latest_of_duplicate_posts(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_reports_latest_of_duplicate_posts(tmp_path: Path, target: str) -> None:
     """When the reviewer posts twice, the latest comment is reported, both are counted, and stderr warns."""
-    result = run_review_script(tmp_path, script_name, post_comment=True, duplicate_post=True)
+    result = run_review_script(tmp_path, target, post_comment=True, duplicate_post=True)
 
     assert result.returncode == 0, result.stderr
     assert (
@@ -439,10 +457,10 @@ def test_review_script_reports_latest_of_duplicate_posts(tmp_path: Path, script_
     ) in result.stderr
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_uses_config_language(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_uses_config_language(tmp_path: Path, target: str) -> None:
     """The review language comes from config.conf."""
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     config = (SCRIPTS_DIR.parent / "config.conf").read_text(encoding="utf-8")
     language = next(
@@ -453,13 +471,13 @@ def test_review_script_uses_config_language(tmp_path: Path, script_name: str) ->
     assert f"Write the review comment in {language}." in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_assigns_body_file(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_assigns_body_file(tmp_path: Path, target: str) -> None:
     """The prompt names the body file under REVIEW_BODY_DIR; it is removed after posting."""
-    agent = "claude" if script_name == "run_claude_review.sh" else "codex"
+    agent = target
     body_file = tmp_path / "tmp" / f"pr-123-review-{agent}.md"
 
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 0, result.stderr
     assert "write the comment body to exactly this file" in result.stdout
@@ -468,10 +486,10 @@ def test_review_script_assigns_body_file(tmp_path: Path, script_name: str) -> No
     assert not body_file.exists()
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_unignored_body_dir(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_unignored_body_dir(tmp_path: Path, target: str) -> None:
     """With REVIEW_BODY_NOT_IGNORED=error, an unignored body file stops the run before launch."""
-    result = run_review_script(tmp_path, script_name, post_comment=True, ignore_body_dir=False)
+    result = run_review_script(tmp_path, target, post_comment=True, ignore_body_dir=False)
 
     assert result.returncode == 1
     assert "review body file is not ignored by git" in result.stderr
@@ -479,19 +497,19 @@ def test_review_script_rejects_unignored_body_dir(tmp_path: Path, script_name: s
 
 
 @pytest.mark.parametrize(
-    ("script_name", "expected"),
+    ("target", "expected"),
     [
-        ("run_claude_review.sh", "--model override-model --effort high"),
-        ("run_codex_review.sh", "--model override-model -c model_reasoning_effort=high"),
+        ("claude", "--model override-model --effort high"),
+        ("codex", "--model override-model -c model_reasoning_effort=high"),
     ],
 )
 def test_review_script_options_override_config(
-    tmp_path: Path, script_name: str, expected: str
+    tmp_path: Path, target: str, expected: str
 ) -> None:
     """Command-line options override the config.conf defaults."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=True,
         extra_args=("--model", "override-model", "--effort", "high"),
     )
@@ -500,32 +518,32 @@ def test_review_script_options_override_config(
     assert expected in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_appends_extra_instructions(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_appends_extra_instructions(tmp_path: Path, target: str) -> None:
     """Text after `--` is appended to the prompt."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, extra_args=("--", "focus", "on", "tests")
+        tmp_path, target, post_comment=True, extra_args=("--", "focus", "on", "tests")
     )
 
     assert result.returncode == 0, result.stderr
     assert "Additional instructions: focus on tests" in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_fails_without_new_comment(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_fails_without_new_comment(tmp_path: Path, target: str) -> None:
     """A successful CLI exit without a new comment is treated as failure."""
-    result = run_review_script(tmp_path, script_name, post_comment=False)
+    result = run_review_script(tmp_path, target, post_comment=False)
 
     assert result.returncode == 1
     assert "no new review comment was found" in result.stderr
     assert "review-posted:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_does_not_accept_existing_comment(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_does_not_accept_existing_comment(tmp_path: Path, target: str) -> None:
     """A review comment that predates the run is not accepted."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=False, existing_review_commits=(PREVIOUS_COMMIT,)
+        tmp_path, target, post_comment=False, existing_review_commits=(PREVIOUS_COMMIT,)
     )
 
     assert result.returncode == 1
@@ -533,12 +551,12 @@ def test_review_script_does_not_accept_existing_comment(tmp_path: Path, script_n
     assert "review-posted:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_review_over_limit(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_review_over_limit(tmp_path: Path, target: str) -> None:
     """A review beyond MAX_REVIEWS is rejected before an agent is launched."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
         existing_review_commits=("1" * 40, "2" * 40, "3" * 40),
     )
@@ -548,11 +566,11 @@ def test_review_script_rejects_review_over_limit(tmp_path: Path, script_name: st
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_unchanged_head(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_unchanged_head(tmp_path: Path, target: str) -> None:
     """A re-review without a new commit is rejected before launch."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=False, existing_review_commits=(HEAD_COMMIT,)
+        tmp_path, target, post_comment=False, existing_review_commits=(HEAD_COMMIT,)
     )
 
     assert result.returncode == 1
@@ -560,12 +578,12 @@ def test_review_script_rejects_unchanged_head(tmp_path: Path, script_name: str) 
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_untracked_previous_review(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_untracked_previous_review(tmp_path: Path, target: str) -> None:
     """A previous review comment without a commit cannot define a re-review range."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
         existing_review_commits=(PREVIOUS_COMMIT, "missing"),
     )
@@ -575,11 +593,11 @@ def test_review_script_rejects_untracked_previous_review(tmp_path: Path, script_
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_limits_rereview_prompt(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_limits_rereview_prompt(tmp_path: Path, target: str) -> None:
     """A re-review prompt identifies its commit range and allowed scope."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, existing_review_commits=(PREVIOUS_COMMIT,)
+        tmp_path, target, post_comment=True, existing_review_commits=(PREVIOUS_COMMIT,)
     )
 
     assert result.returncode == 0, result.stderr
@@ -589,16 +607,16 @@ def test_review_script_limits_rereview_prompt(tmp_path: Path, script_name: str) 
     assert EXPLORATION_SCOPE in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 @pytest.mark.parametrize("quota_message", [False, True])
 def test_review_script_distinguishes_api_failure(
-    tmp_path: Path, script_name: str, quota_message: bool
+    tmp_path: Path, target: str, quota_message: bool
 ) -> None:
     """An API failure preserves the body and takes precedence over quota text."""
-    output = reviewer_error_output(script_name, "Usage limit reached.") if quota_message else None
+    output = reviewer_error_output(target, "Usage limit reached.") if quota_message else None
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=True,
         api_failure_after_review=True,
         reviewer_output=output,
@@ -609,17 +627,17 @@ def test_review_script_distinguishes_api_failure(
     assert "no new review comment was found" not in result.stderr
     assert "review-posted:" not in result.stdout
     assert "reviewer-quota-exhausted:" not in result.stdout
-    agent = "claude" if script_name == "run_claude_review.sh" else "codex"
+    agent = target
     assert (tmp_path / "tmp" / f"pr-123-review-{agent}.md").read_text() == "review body\n"
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_nested_launch(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_nested_launch(tmp_path: Path, target: str) -> None:
     """A reviewer cannot launch another review."""
     result = subprocess.run(
-        [find_bash(), (SCRIPTS_DIR / script_name).as_posix(), "123"],
+        [find_bash(), (SCRIPTS_DIR / "run_review.sh").as_posix(), "123", "--author", "claude", "--reviewer", target],
         cwd=tmp_path,
-        env={**os.environ, "PR_CROSS_REVIEW_IN_PROGRESS": "1"},
+        env={**os.environ, "RUN_REVIEWER_IN_PROGRESS": "1"},
         check=False,
         capture_output=True,
         text=True,
@@ -704,11 +722,11 @@ def test_review_status_rejects_extra_arguments(tmp_path: Path) -> None:
     assert "usage:" in result.stderr
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_hides_reviewer_output_on_success(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_hides_reviewer_output_on_success(tmp_path: Path, target: str) -> None:
     """On success, the reviewer's own output reaches neither stdout nor stderr."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, reviewer_output="REVIEWER-REPLY-BODY\n"
+        tmp_path, target, post_comment=True, reviewer_output="REVIEWER-REPLY-BODY\n"
     )
 
     assert result.returncode == 0, result.stderr
@@ -718,12 +736,12 @@ def test_review_script_hides_reviewer_output_on_success(tmp_path: Path, script_n
     assert "---- last " not in result.stderr
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_dumps_reviewer_log_on_failed_exit(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_dumps_reviewer_log_on_failed_exit(tmp_path: Path, target: str) -> None:
     """A non-zero reviewer exit keeps its status and dumps the log tail to stderr."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
         reviewer_output="REVIEWER-ERROR-DETAIL\n",
         reviewer_exit_code=3,
@@ -735,35 +753,9 @@ def test_review_script_dumps_reviewer_log_on_failed_exit(tmp_path: Path, script_
     assert "REVIEWER-ERROR-DETAIL" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_dumps_bounded_reviewer_log_without_comment(
-    tmp_path: Path, script_name: str
-) -> None:
-    """Without a new comment, the log dump keeps the last 40 lines, each cut to 300 chars."""
-    lines = [f"line-{index:02d} " + "x" * 1000 for index in range(50)]
-    lines.append("short-final-line")
-    result = run_review_script(
-        tmp_path,
-        script_name,
-        post_comment=False,
-        reviewer_output="\n".join(lines) + "\n",
-    )
-
-    assert result.returncode == 1
-    assert "no new review comment was found" in result.stderr
-    assert "line-" not in result.stdout
-    dump = result.stderr.split("(each cut to 300 chars) ----\n", 1)[1]
-    dumped_lines = dump.split("---- end of ", 1)[0].splitlines()
-    assert len(dumped_lines) == 40
-    expected_first = f"{lines[11][:300]}... [truncated {len(lines[11]) - 300} chars]"
-    assert dumped_lines[0] == expected_first
-    assert all(len(line) <= len(expected_first) for line in dumped_lines)
-    assert dumped_lines[-1] == "short-final-line"
-
-
-def reviewer_error_output(script_name: str, message: str) -> str:
+def reviewer_error_output(target: str, message: str) -> str:
     """Format a reviewer error message the way each reviewer CLI ends its log."""
-    if script_name == "run_codex_review.sh":
+    if target == "codex":
         return (
             '{"type":"item.completed","item":{"type":"agent_message"}}\n'
             f'{{"type":"turn.failed","error":{{"message":"{message}"}}}}\n'
@@ -772,30 +764,30 @@ def reviewer_error_output(script_name: str, message: str) -> str:
 
 
 QUOTA_MESSAGES = {
-    "run_claude_review.sh": (
+    "claude": (
         "You've hit your session limit \u00b7 resets 10:10am (Asia/Tokyo)",
         "resets 10:10am (Asia/Tokyo)",
     ),
-    "run_codex_review.sh": (
+    "codex": (
         "You've hit your usage limit. Upgrade to Pro or try again at 10:10 AM.",
         "try again at 10:10 AM",
     ),
 }
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_reports_reviewer_quota_exhaustion(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_reports_reviewer_quota_exhaustion(tmp_path: Path, target: str) -> None:
     """A reviewer stopped by its usage limit exits 75 and reports the reset time."""
-    message, reset = QUOTA_MESSAGES[script_name]
+    message, reset = QUOTA_MESSAGES[target]
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
-        reviewer_output=reviewer_error_output(script_name, message),
+        reviewer_output=reviewer_error_output(target, message),
         reviewer_exit_code=1,
     )
 
-    agent = "claude" if script_name == "run_claude_review.sh" else "codex"
+    agent = target
     assert result.returncode == 75
     assert f"reviewer-quota-exhausted: {agent}\n" in result.stdout
     assert re.search(r"^reviewer-quota-detected-at: 20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$", result.stdout, re.M)
@@ -803,68 +795,20 @@ def test_review_script_reports_reviewer_quota_exhaustion(tmp_path: Path, script_
     assert "usage limit was reached" in result.stderr
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_reports_quota_without_comment(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_reports_quota_without_comment(tmp_path: Path, target: str) -> None:
     """A quota message after a zero exit without a comment is reported the same way."""
-    message, reset = QUOTA_MESSAGES[script_name]
+    message, reset = QUOTA_MESSAGES[target]
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
-        reviewer_output=reviewer_error_output(script_name, message),
+        reviewer_output=reviewer_error_output(target, message),
     )
 
     assert result.returncode == 75
     assert f"reviewer-quota-reset: {reset}\n" in result.stdout
     assert "no new review comment was found" in result.stderr
-
-
-def test_review_script_converts_epoch_reset_time(tmp_path: Path) -> None:
-    """A `limit reached|<epoch>` message is reported as an ISO 8601 local time."""
-    result = run_review_script(
-        tmp_path,
-        "run_claude_review.sh",
-        post_comment=False,
-        reviewer_output="Claude AI usage limit reached|1760580600\n",
-        reviewer_exit_code=1,
-    )
-
-    assert result.returncode == 75
-    assert re.search(r"^reviewer-quota-reset: 20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$", result.stdout, re.M)
-
-
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_reports_unknown_quota_reset(tmp_path: Path, script_name: str) -> None:
-    """A quota message without a time reports the reset as unknown."""
-    result = run_review_script(
-        tmp_path,
-        script_name,
-        post_comment=False,
-        reviewer_output=reviewer_error_output(script_name, "Usage limit reached. Please try again later."),
-        reviewer_exit_code=1,
-    )
-
-    assert result.returncode == 75
-    assert "reviewer-quota-reset: unknown\n" in result.stdout
-
-
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_ignores_quoted_quota_text(tmp_path: Path, script_name: str) -> None:
-    """Quota wording outside the reviewer's final error is not a quota failure."""
-    if script_name == "run_codex_review.sh":
-        output = '{"type":"item.completed","item":{"text":"usage limit reached, resets 10am"}}\n'
-    else:
-        output = "usage limit reached, resets 10am\n" + "other output\n" * 5
-    result = run_review_script(
-        tmp_path,
-        script_name,
-        post_comment=False,
-        reviewer_output=output,
-        reviewer_exit_code=3,
-    )
-
-    assert result.returncode == 3
-    assert "reviewer-quota" not in result.stdout
 
 
 POST_HARNESS = r"""
@@ -994,13 +938,13 @@ def test_post_comment_rejects_unassigned_body_file(tmp_path: Path, body_arg: str
     assert "body" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_runs_extra_review_over_limit(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_runs_extra_review_over_limit(tmp_path: Path, target: str) -> None:
     """--extra-review runs one review beyond MAX_REVIEWS without editing config.conf."""
     config = (SCRIPTS_DIR.parent / "config.conf").read_text(encoding="utf-8")
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=True,
         existing_review_commits=("1" * 40, "2" * 40, PREVIOUS_COMMIT),
         extra_args=("--extra-review",),
@@ -1013,12 +957,12 @@ def test_review_script_runs_extra_review_over_limit(tmp_path: Path, script_name:
     assert (SCRIPTS_DIR.parent / "config.conf").read_text(encoding="utf-8") == config
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_rejects_extra_review_below_limit(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_rejects_extra_review_below_limit(tmp_path: Path, target: str) -> None:
     """--extra-review is rejected before launch while the PR is below MAX_REVIEWS."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=True,
         existing_review_commits=(PREVIOUS_COMMIT,),
         extra_args=("--extra-review",),
@@ -1029,12 +973,12 @@ def test_review_script_rejects_extra_review_below_limit(tmp_path: Path, script_n
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_review_script_limit_error_names_extra_review(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_review_script_limit_error_names_extra_review(tmp_path: Path, target: str) -> None:
     """The limit error points to the option instead of the config file."""
     result = run_review_script(
         tmp_path,
-        script_name,
+        target,
         post_comment=False,
         existing_review_commits=("1" * 40, "2" * 40, "3" * 40),
     )
@@ -1072,27 +1016,29 @@ def test_local_config_is_ignored_by_git() -> None:
 
 
 @pytest.mark.parametrize("text", [None, "", "\n  \n", "# comment\n   # indented comment\n"])
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_empty_local_config_keeps_defaults(
-    tmp_path: Path, isolated_skill: Path, script_name: str, text: str | None
+    tmp_path: Path, isolated_skill: Path, target: str, text: str | None
 ) -> None:
     """No file, an empty file, or comments only leave the shared defaults in effect."""
     if text is not None:
         write_local_config(isolated_skill, text)
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 0, result.stderr
     assert "review-count: 1/3\n" in result.stdout
     assert "Write the review comment in Japanese." in result.stdout
-    assert "--effort medium" in result.stdout or "model_reasoning_effort=medium" in result.stdout
 
 
-LOCAL_CLAUDE_CONFIG = """\
+LOCAL_COMMON_CONFIG = """\
 REVIEW_LANGUAGE = English
 MAX_REVIEWS=5
 REVIEW_BODY_DIR=drafts
 REVIEW_BODY_NOT_IGNORED=warn
 REVIEW_BODY_PATH_ENFORCED=false
+"""
+
+LOCAL_CLAUDE_CONFIG = """\
 CLAUDE_MODEL=local-model
 CLAUDE_EFFORT=high
 CLAUDE_PERMISSION_MODE=plan
@@ -1109,9 +1055,10 @@ CODEX_HEARTBEAT_TIMEOUT_SECONDS=300
 
 
 def test_local_config_overrides_claude_and_common_keys(tmp_path: Path, isolated_skill: Path) -> None:
-    """Every common and Claude key can be overridden, with CRLF line endings."""
-    write_local_config(isolated_skill, LOCAL_CLAUDE_CONFIG, newline="\r\n")
-    result = run_review_script(tmp_path, "run_claude_review.sh", post_comment=True, ignore_body_dir=False)
+    """Both skills' settings can be overridden, with CRLF line endings."""
+    write_local_config(isolated_skill, LOCAL_COMMON_CONFIG, newline="\r\n")
+    write_local_config(run_reviewer_dir(isolated_skill), LOCAL_CLAUDE_CONFIG, newline="\r\n")
+    result = run_review_script(tmp_path, "claude", post_comment=True, ignore_body_dir=False)
 
     assert result.returncode == 0, result.stderr
     assert "--model local-model --effort high --permission-mode plan" in result.stdout
@@ -1124,8 +1071,8 @@ def test_local_config_overrides_claude_and_common_keys(tmp_path: Path, isolated_
 
 def test_local_config_overrides_codex_keys(tmp_path: Path, isolated_skill: Path) -> None:
     """Every Codex key can be overridden, and unset keys keep their defaults."""
-    write_local_config(isolated_skill, LOCAL_CODEX_CONFIG)
-    result = run_review_script(tmp_path, "run_codex_review.sh", post_comment=True)
+    write_local_config(run_reviewer_dir(isolated_skill), LOCAL_CODEX_CONFIG)
+    result = run_review_script(tmp_path, "codex", post_comment=True)
 
     assert result.returncode == 0, result.stderr
     assert (
@@ -1139,20 +1086,21 @@ def test_local_config_overrides_codex_keys(tmp_path: Path, isolated_skill: Path)
 
 
 @pytest.mark.parametrize(
-    ("script_name", "expected"),
+    ("target", "expected"),
     [
-        ("run_claude_review.sh", "--model cli-model --effort low --permission-mode plan"),
-        ("run_codex_review.sh", "--model cli-model -c model_reasoning_effort=low --sandbox read-only"),
+        ("claude", "--model cli-model --effort low --permission-mode plan"),
+        ("codex", "--model cli-model -c model_reasoning_effort=low --sandbox read-only"),
     ],
 )
 def test_cli_options_override_local_config(
-    tmp_path: Path, isolated_skill: Path, script_name: str, expected: str
+    tmp_path: Path, isolated_skill: Path, target: str, expected: str
 ) -> None:
     """A command-line option wins over the same key in config.local.conf."""
     codex_config = LOCAL_CODEX_CONFIG.replace("CODEX_SANDBOX=workspace-write", "CODEX_SANDBOX=read-only")
-    write_local_config(isolated_skill, LOCAL_CLAUDE_CONFIG + codex_config)
+    write_local_config(isolated_skill, LOCAL_COMMON_CONFIG)
+    write_local_config(run_reviewer_dir(isolated_skill), LOCAL_CLAUDE_CONFIG + codex_config)
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, ignore_body_dir=False,
+        tmp_path, target, post_comment=True, ignore_body_dir=False,
         extra_args=("--model", "cli-model", "--effort", "low"),
     )
 
@@ -1161,40 +1109,40 @@ def test_cli_options_override_local_config(
     assert "reviewer-env: model=cli-model effort=low\n" in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_local_max_reviews_sets_normal_limit(
-    tmp_path: Path, isolated_skill: Path, script_name: str
+    tmp_path: Path, isolated_skill: Path, target: str
 ) -> None:
     """With MAX_REVIEWS=5, a normal review runs after 4 reviews and is rejected after 5."""
     write_local_config(isolated_skill, "MAX_REVIEWS=5\n")
     four = tuple(str(n) * 40 for n in range(1, 5))
-    result = run_review_script(tmp_path / "four", script_name, post_comment=True, existing_review_commits=four)
+    result = run_review_script(tmp_path / "four", target, post_comment=True, existing_review_commits=four)
     assert result.returncode == 0, result.stderr
     assert "review-count: 5/5\n" in result.stdout
 
     five = (*four, PREVIOUS_COMMIT)
-    result = run_review_script(tmp_path / "five", script_name, post_comment=True, existing_review_commits=five)
+    result = run_review_script(tmp_path / "five", target, post_comment=True, existing_review_commits=five)
     assert result.returncode == 1
     assert "the maximum is 5" in result.stderr
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_local_max_reviews_sets_extra_review_threshold(
-    tmp_path: Path, isolated_skill: Path, script_name: str
+    tmp_path: Path, isolated_skill: Path, target: str
 ) -> None:
     """With MAX_REVIEWS=5, --extra-review is rejected after 4 reviews and runs after 5 as 6/5."""
     write_local_config(isolated_skill, "MAX_REVIEWS=5\n")
     four = tuple(str(n) * 40 for n in range(1, 5))
     result = run_review_script(
-        tmp_path / "four", script_name, post_comment=True,
+        tmp_path / "four", target, post_comment=True,
         existing_review_commits=four, extra_args=("--extra-review",),
     )
     assert result.returncode == 1
     assert "has 4 of 5 cross-reviews" in result.stderr
 
     result = run_review_script(
-        tmp_path / "five", script_name, post_comment=True,
+        tmp_path / "five", target, post_comment=True,
         existing_review_commits=(*four, PREVIOUS_COMMIT), extra_args=("--extra-review",),
     )
     assert result.returncode == 0, result.stderr
@@ -1213,13 +1161,13 @@ def test_review_status_uses_local_max_reviews(tmp_path: Path, isolated_skill: Pa
     assert result.stdout.startswith("review-count: 5/5\nreview-extra: 0\n")
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_body_dir_with_spaces_can_be_posted(
-    tmp_path: Path, isolated_skill: Path, script_name: str
+    tmp_path: Path, isolated_skill: Path, target: str
 ) -> None:
     """The reviewer can post the generated body from a directory whose name has spaces."""
     write_local_config(isolated_skill, "REVIEW_BODY_DIR=tmp/review drafts\n")
-    result = run_review_script(tmp_path, script_name, post_comment=True, run_post=True)
+    result = run_review_script(tmp_path, target, post_comment=True, run_post=True)
 
     assert result.returncode == 0, result.stderr
     assert "tmp/review drafts/pr-123-review-" in result.stdout
@@ -1244,23 +1192,24 @@ def test_post_comment_uses_local_path_enforcement(tmp_path: Path, isolated_skill
     [
         ("UNKNOWN_KEY=1\n", "line 1: unknown key: UNKNOWN_KEY"),
         ("# ok\nMAX_REVIEWS=4\nMAX_REVIEWS=5\n", "line 3: duplicate key: MAX_REVIEWS"),
-        ("CLAUDE_MODEL=  \n", "line 1: empty value for CLAUDE_MODEL"),
-        ("CLAUDE_MODEL\n", "line 1: expected KEY=value"),
+        ("CLAUDE_MODEL=opus\n", "line 1: unknown key: CLAUDE_MODEL"),
+        ("REVIEW_LANGUAGE=  \n", "line 1: empty value for REVIEW_LANGUAGE"),
+        ("REVIEW_LANGUAGE\n", "line 1: expected KEY=value"),
         ("=opus\n", "line 1: missing key"),
-        ("export CLAUDE_MODEL=opus\n", "line 1: unknown key: export CLAUDE_MODEL"),
+        ("export MAX_REVIEWS=5\n", "line 1: unknown key: export MAX_REVIEWS"),
         ("REVIEW_LANGUAGE MAX_REVIEWS=5\n", "line 1: unknown key: REVIEW_LANGUAGE MAX_REVIEWS"),
     ],
 )
-@pytest.mark.parametrize("script_name", [*SCRIPT_NAMES, "review_status.sh", "post_pr_comment.sh"])
+@pytest.mark.parametrize("target", [*REVIEWERS, "review_status.sh", "post_pr_comment.sh"])
 def test_invalid_local_config_is_rejected_first(
-    tmp_path: Path, isolated_skill: Path, script_name: str, text: str, reason: str
+    tmp_path: Path, isolated_skill: Path, target: str, text: str, reason: str
 ) -> None:
     """Syntax and key errors stop every script with exit 1 before GitHub or a reviewer is used."""
     write_local_config(isolated_skill, text)
-    if script_name == "post_pr_comment.sh":
+    if target == "post_pr_comment.sh":
         result = run_post_comment_script(tmp_path, HEAD_COMMIT)
     else:
-        result = run_review_script(tmp_path, script_name, post_comment=True)
+        result = run_review_script(tmp_path, target, post_comment=True)
         assert "api-calls: 0" in result.stdout
 
     assert result.returncode == 1
@@ -1270,13 +1219,13 @@ def test_invalid_local_config_is_rejected_first(
 
 
 @pytest.mark.parametrize("value", ["0", "05", "-1", "2147483648", "1.5", "five", "+3"])
-@pytest.mark.parametrize("script_name", [*SCRIPT_NAMES, "review_status.sh"])
+@pytest.mark.parametrize("target", [*REVIEWERS, "review_status.sh"])
 def test_invalid_max_reviews_is_rejected(
-    tmp_path: Path, isolated_skill: Path, script_name: str, value: str
+    tmp_path: Path, isolated_skill: Path, target: str, value: str
 ) -> None:
     """MAX_REVIEWS must be a decimal integer from 1 to 2147483647 without leading zeros."""
     write_local_config(isolated_skill, f"MAX_REVIEWS={value}\n")
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 1
     assert (
@@ -1295,28 +1244,28 @@ def test_max_reviews_accepts_upper_bound(tmp_path: Path, isolated_skill: Path) -
     assert "review-count: 0/2147483647\n" in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_local_config_values_are_literal(
-    tmp_path: Path, isolated_skill: Path, script_name: str
+    tmp_path: Path, isolated_skill: Path, target: str
 ) -> None:
     """Shell syntax, quotes, `=` and `#` in a value are kept and never executed."""
     marker = tmp_path / "executed"
     value = f'"x" $(touch {marker.as_posix()}) `touch {marker.as_posix()}` a=b # c'
     write_local_config(isolated_skill, f"REVIEW_LANGUAGE= {value} \n")
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 0, result.stderr
     assert f"Write the review comment in {value}." in result.stdout
     assert not marker.exists()
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_body_dir_shell_syntax_is_not_run_when_posting(
-    tmp_path: Path, isolated_skill: Path, script_name: str
+    tmp_path: Path, isolated_skill: Path, target: str
 ) -> None:
     """Shell syntax in REVIEW_BODY_DIR stays literal in the post command the reviewer runs."""
     write_local_config(isolated_skill, "REVIEW_BODY_DIR=tmp/$(touch marker) `touch marker2` $HOME\n")
-    result = run_review_script(tmp_path, script_name, post_comment=True, run_post=True)
+    result = run_review_script(tmp_path, target, post_comment=True, run_post=True)
 
     assert result.returncode == 0, result.stderr + result.stdout
     assert "posted-body: review body\n" in result.stdout
@@ -1345,7 +1294,7 @@ def test_post_command_is_one_powershell_command(
         isolated_skill, "REVIEW_BODY_DIR=tmp/a; Write-Output INJECTED; # $(x) `y` “e”\n"
     )
     result = run_review_script(
-        tmp_path, "run_codex_review.sh", post_comment=True, fake_cygpath=fake_cygpath
+        tmp_path, "codex", post_comment=True, fake_cygpath=fake_cygpath
     )
     assert result.returncode == 0, result.stderr
     post_command = re.search(r"^Then post it with exactly this command [^:]*: (.*)$", result.stdout, re.M)
@@ -1360,13 +1309,13 @@ def test_post_command_is_one_powershell_command(
 
 
 @pytest.mark.parametrize("quote", ["'", "‘", "’", "‚", "‛"])
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_body_dir_with_single_quote_is_rejected(
-    tmp_path: Path, isolated_skill: Path, script_name: str, quote: str
+    tmp_path: Path, isolated_skill: Path, target: str, quote: str
 ) -> None:
     """A quote that bash or PowerShell would close the quoted path with stops the run before GitHub."""
     write_local_config(isolated_skill, f"REVIEW_BODY_DIR=tmp/a{quote}; Write-Output INJECTED; #\n")
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
 
     assert result.returncode == 1
     assert "must not contain a single quote" in result.stderr
@@ -1398,17 +1347,17 @@ def reviewer_args(stdout: str) -> str:
 
 
 @pytest.mark.parametrize("fake_cygpath", [False, True])
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_post_command_form_follows_reviewer_shell(
-    tmp_path: Path, script_name: str, fake_cygpath: bool
+    tmp_path: Path, target: str, fake_cygpath: bool
 ) -> None:
     """Codex on Windows calls bash by its absolute path with `&`; other reviewers call `bash`."""
-    result = run_review_script(tmp_path, script_name, post_comment=True, fake_cygpath=fake_cygpath)
+    result = run_review_script(tmp_path, target, post_comment=True, fake_cygpath=fake_cygpath)
     assert result.returncode == 0, result.stderr
     match = POST_COMMAND_LINE.search(result.stdout)
     assert match is not None
-    agent = "claude" if script_name == "run_claude_review.sh" else "codex"
-    if script_name == "run_codex_review.sh" and fake_cygpath:
+    agent = target
+    if target == "codex" and fake_cygpath:
         wrapper = (tmp_path / "Git for Windows" / "bin" / "bash.exe").as_posix()
         assert re.fullmatch(rf"& '{re.escape(wrapper)}' '[^']*post_pr_comment\.sh' 123 '[^']*' codex", match.group(1))
     else:
@@ -1416,14 +1365,14 @@ def test_post_command_form_follows_reviewer_shell(
 
 
 @pytest.mark.parametrize("fake_cygpath", [False, True])
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_post_command_can_be_run_in_both_forms(
-    tmp_path: Path, isolated_skill: Path, script_name: str, fake_cygpath: bool
+    tmp_path: Path, isolated_skill: Path, target: str, fake_cygpath: bool
 ) -> None:
     """The post command handed to the reviewer posts the body, in either form."""
     write_local_config(isolated_skill, "REVIEW_BODY_DIR=tmp/review drafts\n")
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, run_post=True, fake_cygpath=fake_cygpath
+        tmp_path, target, post_comment=True, run_post=True, fake_cygpath=fake_cygpath
     )
     assert result.returncode == 0, result.stderr + result.stdout
     assert "posted-body: review body\n" in result.stdout
@@ -1442,7 +1391,7 @@ def test_post_command_prepares_git_path_in_powershell(tmp_path: Path) -> None:
     if cygpath.returncode != 0:
         pytest.skip("Git for Windows cygpath is required")
 
-    result = run_review_script(tmp_path, "run_codex_review.sh", post_comment=True)
+    result = run_review_script(tmp_path, "codex", post_comment=True)
     assert result.returncode == 0, result.stderr
     post_command = POST_COMMAND_LINE.search(result.stdout)
     assert post_command is not None
@@ -1461,7 +1410,7 @@ def test_post_command_prepares_git_path_in_powershell(tmp_path: Path) -> None:
 def test_post_command_rejects_missing_git_for_windows_bash(tmp_path: Path) -> None:
     """Fail before any GitHub lookup if cygpath's root has no wrapper."""
     result = run_review_script(
-        tmp_path, "run_codex_review.sh", post_comment=True, fake_cygpath=True,
+        tmp_path, "codex", post_comment=True, fake_cygpath=True,
         missing_git_bash=True,
     )
     wrapper = (tmp_path / "Git for Windows" / "bin" / "bash.exe").as_posix()
@@ -1473,23 +1422,23 @@ def test_post_command_rejects_missing_git_for_windows_bash(tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize(
-    ("script_name", "fake_cygpath", "sandbox", "expect_escalation"),
+    ("target", "fake_cygpath", "sandbox", "expect_escalation"),
     [
-        ("run_codex_review.sh", True, None, True),
-        ("run_codex_review.sh", True, "read-only", True),
-        ("run_codex_review.sh", True, "danger-full-access", False),
-        ("run_codex_review.sh", False, "workspace-write", False),
-        ("run_claude_review.sh", True, None, False),
+        ("codex", True, None, True),
+        ("codex", True, "read-only", True),
+        ("codex", True, "danger-full-access", False),
+        ("codex", False, "workspace-write", False),
+        ("claude", True, None, False),
     ],
 )
 def test_post_command_requests_escalation_for_sandboxed_windows_codex(
-    tmp_path: Path, script_name: str, fake_cygpath: bool, sandbox: str | None,
+    tmp_path: Path, target: str, fake_cygpath: bool, sandbox: str | None,
     expect_escalation: bool,
 ) -> None:
     """Only the PowerShell form for sandboxed Codex requires escalation."""
     extra_args = ("--sandbox", sandbox) if sandbox is not None else ()
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, fake_cygpath=fake_cygpath,
+        tmp_path, target, post_comment=True, fake_cygpath=fake_cygpath,
         extra_args=extra_args,
     )
     assert result.returncode == 0, result.stderr
@@ -1506,10 +1455,10 @@ def test_post_command_requests_escalation_for_sandboxed_windows_codex(
         assert instruction not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_prompt_limits_reviewer_steps(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_prompt_limits_reviewer_steps(tmp_path: Path, target: str) -> None:
     """The prompt rules out posting retries, re-fetching the context, and re-running the suite."""
-    result = run_review_script(tmp_path, script_name, post_comment=True)
+    result = run_review_script(tmp_path, target, post_comment=True)
     assert result.returncode == 0, result.stderr
     for text in (
         "Run the post command right after writing the file, in the same tool call when your tools allow it",
@@ -1529,14 +1478,14 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, script_name: str) -> None:
         assert text in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 @pytest.mark.parametrize("existing_review_commits", [(), (PREVIOUS_COMMIT,)], ids=["first", "re-review"])
 def test_prompt_names_repository_and_link_commit(
-    tmp_path: Path, script_name: str, existing_review_commits: tuple[str, ...]
+    tmp_path: Path, target: str, existing_review_commits: tuple[str, ...]
 ) -> None:
     """The prompt names the PR's owner/repo and links code at the reviewed head commit."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, existing_review_commits=existing_review_commits
+        tmp_path, target, post_comment=True, existing_review_commits=existing_review_commits
     )
     assert result.returncode == 0, result.stderr
     opening = "Re-review PR #123" if existing_review_commits else "prompt: Review PR #123"
@@ -1545,29 +1494,11 @@ def test_prompt_names_repository_and_link_commit(
     assert "do not guess the repository from local paths or remotes" in result.stdout
 
 
-def test_codex_disables_unused_features(tmp_path: Path) -> None:
-    """Codex runs without memories, plugins, apps, computer use, browser, image generation, or MCP."""
-    result = run_review_script(tmp_path, "run_codex_review.sh", post_comment=True)
-    assert result.returncode == 0, result.stderr
-    args = reviewer_args(result.stdout)
-    assert CODEX_DISABLED_FEATURES in args
-    assert "multi_agent" not in args
-
-
-def test_codex_exit_is_noticed_within_a_second(tmp_path: Path) -> None:
-    """A reviewer still running at the first check is noticed soon after it exits, not after 10 seconds."""
-    started = time.monotonic()
-    result = run_review_script(tmp_path, "run_codex_review.sh", post_comment=True, reviewer_delay=1)
-    elapsed = time.monotonic() - started
-    assert result.returncode == 0, result.stderr
-    assert elapsed < 6, f"run_codex_review.sh took {elapsed:.1f}s"
-
-
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_initial_prompt_includes_review_context(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_initial_prompt_includes_review_context(tmp_path: Path, target: str) -> None:
     """A first review gets the PR, its same-repository issues, and the merge-base diff range."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, pr_body="PR-BODY",
+        tmp_path, target, post_comment=True, pr_body="PR-BODY",
         issue_refs="owner/repo 45\nother/repo 7\nOwner/Repo 46\n",
     )
     assert result.returncode == 0, result.stderr
@@ -1589,19 +1520,19 @@ def test_initial_prompt_includes_review_context(tmp_path: Path, script_name: str
 def test_review_context_escapes_title_attribute(tmp_path: Path) -> None:
     """Quotes and ampersands in a title cannot close or garble the tag attribute."""
     result = run_review_script(
-        tmp_path, "run_codex_review.sh", post_comment=True, pr_title='Say "hi" & go'
+        tmp_path, "codex", post_comment=True, pr_title='Say "hi" & go'
     )
     assert result.returncode == 0, result.stderr
     assert '<pull-request number="123" title="Say &quot;hi&quot; &amp; go">' in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_rereview_prompt_includes_latest_review(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_rereview_prompt_includes_latest_review(tmp_path: Path, target: str) -> None:
     """A re-review gets the latest cross-review of either agent and the range since it."""
-    other = "Codex" if script_name == "run_claude_review.sh" else "Claude"
+    other = "Codex" if target == "claude" else "Claude"
     same = "Claude" if other == "Codex" else "Codex"
     result = run_review_script(
-        tmp_path, script_name, post_comment=True,
+        tmp_path, target, post_comment=True,
         existing_review_commits=("e" * 40 + f":{same}", f"{PREVIOUS_COMMIT}:{other}"),
     )
     assert result.returncode == 0, result.stderr
@@ -1624,13 +1555,13 @@ def test_rereview_prompt_includes_latest_review(tmp_path: Path, script_name: str
         ("previous-review", (PREVIOUS_COMMIT,), ""),
     ],
 )
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_context_lookup_failure_stops_before_reviewer(
-    tmp_path: Path, script_name: str, context_fail: str, existing: tuple[str, ...], issue_refs: str
+    tmp_path: Path, target: str, context_fail: str, existing: tuple[str, ...], issue_refs: str
 ) -> None:
     """A failed context lookup exits 2 without launching the reviewer."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, context_fail=context_fail,
+        tmp_path, target, post_comment=True, context_fail=context_fail,
         existing_review_commits=existing, issue_refs=issue_refs,
     )
     assert result.returncode == 2
@@ -1638,46 +1569,46 @@ def test_context_lookup_failure_stops_before_reviewer(
     assert "prompt:" not in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_missing_merge_base_stops_before_reviewer(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_missing_merge_base_stops_before_reviewer(tmp_path: Path, target: str) -> None:
     """Without a merge base, even after fetching the base branch, the run exits 2."""
-    result = run_review_script(tmp_path, script_name, post_comment=True, merge_base="missing")
+    result = run_review_script(tmp_path, target, post_comment=True, merge_base="missing")
     assert result.returncode == 2
     assert f"error: failed to find the merge base of {BASE_COMMIT} and {HEAD_COMMIT}" in result.stderr
     assert "prompt:" not in result.stdout
     assert "origin main" in (tmp_path / "git-fetch").read_text()
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_merge_base_found_after_fetching_base_branch(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_merge_base_found_after_fetching_base_branch(tmp_path: Path, target: str) -> None:
     """A base commit missing locally is fetched once from the base branch."""
-    result = run_review_script(tmp_path, script_name, post_comment=True, merge_base="after-fetch")
+    result = run_review_script(tmp_path, target, post_comment=True, merge_base="after-fetch")
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "git-fetch").read_text().count("fetch:") == 1
     assert f'<diff range="{MERGE_BASE_COMMIT}..{HEAD_COMMIT}">' in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_unavailable_diff_stat_keeps_the_range(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_unavailable_diff_stat_keeps_the_range(tmp_path: Path, target: str) -> None:
     """A diff stat git cannot compute is replaced by a note; the review still runs."""
     result = run_review_script(
-        tmp_path, script_name, post_comment=True, existing_review_commits=(PREVIOUS_COMMIT,),
+        tmp_path, target, post_comment=True, existing_review_commits=(PREVIOUS_COMMIT,),
         diff_stat="missing",
     )
     assert result.returncode == 0, result.stderr
     assert f'<diff range="{PREVIOUS_COMMIT}..{HEAD_COMMIT}">\n(diff stat unavailable)\n</diff>' in result.stdout
 
 
-@pytest.mark.parametrize("script_name", SCRIPT_NAMES)
-def test_long_prompt_goes_through_stdin(tmp_path: Path, script_name: str) -> None:
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_long_prompt_goes_through_stdin(tmp_path: Path, target: str) -> None:
     """A prompt over the Windows command-line limit reaches the reviewer whole, via stdin."""
     long_body = "x" * 40000
-    result = run_review_script(tmp_path, script_name, post_comment=True, pr_body=long_body)
+    result = run_review_script(tmp_path, target, post_comment=True, pr_body=long_body)
     assert result.returncode == 0, result.stderr
     assert f'title="T">\n{long_body}\n</pull-request>' in result.stdout
     args = reviewer_args(result.stdout)
     assert "Review PR" not in args
-    if script_name == "run_codex_review.sh":
+    if target == "codex":
         assert args.endswith(" -")
     else:
         assert args.startswith("-p --model ")
@@ -1719,3 +1650,107 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     assert '<pull-request number="123" title="Say &quot;hi&quot; &amp; go">' in result.stdout
     assert '<issue number="45"' in result.stdout
     assert '<issue number="7"' not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("arguments", "reviewer"),
+    [
+        (("--author", "claude", "--reviewer", "claude"), "claude"),
+        (("--reviewer", "codex", "--author", "codex"), "codex"),
+    ],
+)
+def test_reviewer_argument_wins_over_the_default(
+    tmp_path: Path, arguments: tuple[str, ...], reviewer: str
+) -> None:
+    """--reviewer picks the reviewer, also the author itself, and names it in the body file and the footer agent."""
+    # The last --author wins, so these arguments replace the helper's.
+    result = run_review_script(
+        tmp_path, reviewer, post_comment=True, run_post=True, extra_args=arguments
+    )
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert f"tmp/pr-123-review-{reviewer}.md" in result.stdout
+    assert re.search(rf"^Then post it with exactly this command .* {reviewer}$", result.stdout, re.M)
+    assert reviewer_args(result.stdout).startswith("-p " if reviewer == "claude" else "exec ")
+
+
+def test_configured_reviewer_is_used(tmp_path: Path, isolated_skill: Path) -> None:
+    """The default reviewer of an author comes from run-reviewer's settings."""
+    write_local_config(run_reviewer_dir(isolated_skill), "REVIEWER_FOR_CLAUDE=claude\n")
+    result = run_review_script(tmp_path, "claude", post_comment=True, extra_args=("--author", "claude"))
+
+    assert result.returncode == 0, result.stderr
+    assert reviewer_args(result.stdout).startswith("-p --model ")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "error"),
+    [
+        ((), "--author is required"),
+        (("--author", "claude", "--bogus"), "unknown option: --bogus"),
+        (("--author", "claude", "--permission-mode", "plan"), "--permission-mode is not supported by the codex reviewer"),
+        (("--author", "claude", "--check"), "unknown option: --check"),
+        (("--author", "claude", "--log-file", "x"), "unknown option: --log-file"),
+    ],
+)
+def test_invalid_launch_arguments_stop_before_github(
+    tmp_path: Path, arguments: tuple[str, ...], error: str
+) -> None:
+    """Launch arguments are validated before any GitHub lookup."""
+    result = run_review_script(tmp_path, "run_review.sh", post_comment=True, extra_args=arguments)
+
+    assert result.returncode == 1
+    assert f"error: {error}\n" in result.stderr
+    assert "api-calls: 0\n" in result.stdout
+    assert not (tmp_path / "repo-lookup").exists()
+
+
+def test_missing_run_reviewer_skill_is_reported(tmp_path: Path, isolated_skill: Path) -> None:
+    """Without the run-reviewer skill, the script names the missing file before any GitHub lookup."""
+    shutil.rmtree(run_reviewer_dir(isolated_skill))
+    result = run_review_script(tmp_path, "codex", post_comment=True)
+
+    assert result.returncode == 1
+    assert re.search(r"^error: run-reviewer skill not found: \S+/run_reviewer\.sh$", result.stderr, re.M)
+    assert "api-calls: 0\n" in result.stdout
+
+
+TERMINATE_HARNESS = REVIEW_HARNESS.split("bash \"$REVIEW_SCRIPT\"", 1)[0] + r"""
+long_reviewer() {
+    # A child process of the reviewer, as its tool calls are.
+    (while :; do date +%s%N >"$REVIEW_HEARTBEAT_FILE"; sleep 0.2; done) &
+    wait
+}
+claude() { long_reviewer; }
+codex() { long_reviewer; }
+export -f long_reviewer claude codex
+
+bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS >/dev/null 2>"$REVIEW_CAPTURE_FILE" &
+script_pid=$!
+for _ in $(seq 150); do
+    [ -s "$REVIEW_HEARTBEAT_FILE" ] && break
+    sleep 0.2
+done
+[ -s "$REVIEW_HEARTBEAT_FILE" ] || { cat "$REVIEW_CAPTURE_FILE"; echo "reviewer not started"; exit 99; }
+kill -TERM "$script_pid"
+wait "$script_pid"
+echo "status: $?"
+before=$(cat "$REVIEW_HEARTBEAT_FILE")
+sleep 1.5
+[ "$before" = "$(cat "$REVIEW_HEARTBEAT_FILE")" ] && echo "reviewer stopped"
+exit 0
+"""
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_terminating_the_script_stops_the_reviewer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """TERM to run_review.sh also ends the reviewer and its child processes, and removes the temp files."""
+    monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", TERMINATE_HARNESS)
+    monkeypatch.setenv("REVIEW_HEARTBEAT_FILE", (tmp_path / "heartbeat").as_posix())
+    result = run_review_script(tmp_path, target, post_comment=False)
+
+    assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert "reviewer stopped\n" in result.stdout
+    assert list((tmp_path / "temp").iterdir()) == []

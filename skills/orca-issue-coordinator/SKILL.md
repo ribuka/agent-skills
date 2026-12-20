@@ -475,9 +475,7 @@ only after the user confirms.
      any instruction that relaxes the Issue's conditions; running small
      while developing is left to the worker's **Token budget**.
    - Require implementation, tests, commit, push, PR creation,
-     and `pr-cross-review` with must findings addressed. Codex workers use the
-     Claude reviewer; Claude workers use the Codex reviewer, as that skill
-     specifies.
+     and `pr-cross-review` with must findings addressed.
    - Require the handoff fields in its `worker_done` report (see the
      implement-review-merge skill), including its `sync:` lines.
    - Require the worker to confirm CI completion (success or failure) on
@@ -1237,7 +1235,7 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
     start a fresh worker in the PR's worktree for the phase that hit the
     limit. Its handoff states that the user approved exactly one extra
     review and tells it to run the review script with `--extra-review`
-    (e.g. `bash ~/.agents/skills/pr-cross-review/scripts/run_codex_review.sh <pr-number> --extra-review`).
+    (e.g. `bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex> --extra-review`).
     Each further extra review needs a new approval.
   - **Stop:** leave the PR open and unmerged, and report it.
 

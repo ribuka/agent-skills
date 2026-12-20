@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# Shared helpers for run_reviewer.sh and diagnose_log.sh.
+#
+# Sourced, not executed. Provides config loading, option validation,
+# process-group management, the bounded reviewer log dump, and the detection of
+# a reviewer stopped by its usage limit.
+
+skill_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+config_file="${skill_dir}/config.conf"
+local_config_file="${skill_dir}/config.local.conf"
+in_progress_variable="RUN_REVIEWER_IN_PROGRESS"
+
+# Every key config.conf and config.local.conf may set.
+config_keys=(
+    REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX
+    CODEX_MODEL CODEX_EFFORT CODEX_SANDBOX CODEX_NETWORK_ACCESS CODEX_TIMEOUT_SECONDS
+    CODEX_HEARTBEAT_TIMEOUT_SECONDS
+    CLAUDE_MODEL CLAUDE_EFFORT CLAUDE_PERMISSION_MODE
+)
+
+die() {
+    echo "error: $*" >&2
+    exit 1
+}
+
+# read_config_file <file> -- validate the whole file and store its values in
+# config_values. Lines are KEY=value (LF or CRLF); blank lines and lines whose
+# first non-blank character is `#` are skipped. Key and value are trimmed, and
+# everything after the first `=` is taken literally: no shell evaluation, quote
+# removal, or inline comments.
+read_config_file() {
+    local file=$1
+    local name
+    local line
+    local line_number=0
+    local key
+    local value
+    local -A seen=()
+
+    name=$(basename -- "$file")
+    [ -f "$file" ] && [ -r "$file" ] || die "${name}: cannot read ${file}"
+    { : <"$file"; } 2>/dev/null || die "${name}: cannot read ${file}"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line_number=$((line_number + 1))
+        line=${line%$'\r'}
+        [[ "$line" =~ ^[[:space:]]*(#.*)?$ ]] && continue
+        [[ "$line" == *=* ]] || die "${name}: line ${line_number}: expected KEY=value"
+        key=${line%%=*}
+        value=${line#*=}
+        [[ "$key" =~ ^[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]] \
+            || die "${name}: line ${line_number}: missing key"
+        key=${BASH_REMATCH[1]}
+        if [[ "$value" =~ ^[[:space:]]*([^[:space:]].*[^[:space:]]|[^[:space:]])[[:space:]]*$ ]]; then
+            value=${BASH_REMATCH[1]}
+        else
+            die "${name}: line ${line_number}: empty value for ${key}"
+        fi
+        is_config_key "$key" || die "${name}: line ${line_number}: unknown key: ${key}"
+        [ -z "${seen[$key]:-}" ] || die "${name}: line ${line_number}: duplicate key: ${key}"
+        seen[$key]=1
+        config_values[$key]=$value
+    done <"$file"
+}
+
+is_config_key() {
+    local known
+    for known in "${config_keys[@]}"; do
+        [ "$1" = "$known" ] && return 0
+    done
+    return 1
+}
+
+# load_config KEY... -- read config.conf, then config.local.conf when present
+# (its keys override config.conf), validate both files whole, and set every
+# listed key as a shell variable. No value comes from the environment.
+load_config() {
+    local key
+    declare -gA config_values=()
+    read_config_file "$config_file"
+    if [ -e "$local_config_file" ] || [ -L "$local_config_file" ]; then
+        read_config_file "$local_config_file"
+    fi
+    for key in "$@"; do
+        [ -n "${config_values[$key]:-}" ] || die "${key} is not set in ${config_file}"
+        printf -v "$key" '%s' "${config_values[$key]}"
+    done
+    for key in REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX; do
+        if [ -n "${config_values[$key]:-}" ]; then
+            require_choice "$key" "${config_values[$key]}" claude codex
+        fi
+    done
+}
+
+require_choice() {
+    local name=$1
+    local value=$2
+    shift 2
+    local choice
+    for choice in "$@"; do
+        if [ "$value" = "$choice" ]; then
+            return 0
+        fi
+    done
+    die "${name} must be one of: $*; got: ${value}"
+}
+
+require_value() {
+    if [ "$#" -lt 2 ]; then
+        die "$1 requires a value"
+    fi
+}
+
+require_positive_int() {
+    if ! [[ "$2" =~ ^[0-9]+$ ]] || [ "$2" -le 0 ]; then
+        die "$1 must be a positive integer, got: $2"
+    fi
+}
+
+reject_nested_review() {
+    if [ -n "${!in_progress_variable:-}" ]; then
+        die "nested review launch is not allowed while ${in_progress_variable} is set"
+    fi
+}
+
+# Print a path in a form both bash and PowerShell can run (C:/... on Windows).
+native_path() {
+    if command -v cygpath >/dev/null 2>&1; then
+        cygpath -m "$1"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
+review_agent_label() {
+    case "$1" in
+        codex) printf '%s\n' 'Codex' ;;
+        claude) printf '%s\n' 'Claude' ;;
+        *)
+            echo "error: unknown review agent: $1" >&2
+            return 1
+            ;;
+    esac
+}
+
+# start_reviewer <prompt-file> <command> [args...] -- sets REVIEWER_PID.
+# The reviewer runs in its own process group (via job control) so that a kill
+# also reaches the tool/shell processes it spawns.
+# stdin is the prompt file, redirected explicitly: with job control on, bash
+# does not redirect a background job's stdin, and `codex exec` reads stdin
+# until EOF -- an open pipe would hang it forever, while a file ends.
+start_reviewer() {
+    local prompt_file=$1
+    shift
+    set -m
+    "$@" <"$prompt_file" &
+    REVIEWER_PID=$!
+    set +m
+}
+
+# The reviewer's own output is kept out of the caller's output: it goes
+# to a log file, and only its tail is dumped on failure. A single line (for example a JSONL event holding a whole command
+# output) can be huge, so each dumped line is also cut to a fixed length; the
+# dump stays within both bounds.
+reviewer_log_tail_lines=40
+reviewer_log_tail_line_chars=300
+
+# dump_reviewer_log <agent> <log-file> -- print the bounded tail to stderr.
+dump_reviewer_log() {
+    local label
+    label=$(review_agent_label "$1") || return 0
+    echo "---- last ${reviewer_log_tail_lines} lines of ${label} reviewer log (each cut to ${reviewer_log_tail_line_chars} chars) ----" >&2
+    tail -n "$reviewer_log_tail_lines" "$2" 2>/dev/null | awk -v max="$reviewer_log_tail_line_chars" '
+        length($0) > max { printf "%s... [truncated %d chars]\n", substr($0, 1, max), length($0) - max; next }
+        { print }
+    ' >&2 || true
+    echo "---- end of ${label} reviewer log ----" >&2
+}
+
+# A reviewer that hits its usage limit ends with a short message at the end of
+# its log. Only the last few lines are searched (for Codex, only its error
+# events), so review text that merely quotes such a message is not mistaken
+# for one.
+reviewer_quota_tail_lines=5
+reviewer_quota_pattern='usage limit|session limit|weekly limit|hit your limit|limit reached|quota exceeded|exceeded your quota'
+reviewer_quota_exit_code=75
+
+# reviewer_quota_message <agent> <log-file> -- print the reviewer's quota
+# message and return 0, or return 1 when the log has none.
+reviewer_quota_message() {
+    local tail_text
+    tail_text=$(tail -n "$reviewer_quota_tail_lines" "$2" 2>/dev/null) || return 1
+    if [ "$1" = "codex" ]; then
+        tail_text=$(printf '%s\n' "$tail_text" | grep -E '"type": ?"(error|turn\.failed)"') || return 1
+    fi
+    printf '%s\n' "$tail_text" | grep -iE "$reviewer_quota_pattern" | tail -n 1 | grep .
+}
+
+# quota_reset_text <message> -- print the reset time the message states: an
+# ISO 8601 local time for a `limit reached|<epoch>` message, otherwise the
+# message's own phrase (e.g. `resets 10:10am (Asia/Tokyo)`), or `unknown`
+# when it names no time.
+quota_reset_text() {
+    local message=$1
+    local epoch
+    local reset
+    epoch=$(printf '%s\n' "$message" | grep -oE 'limit reached\|[0-9]{9,}' | grep -oE '[0-9]+$' || true)
+    if [ -n "$epoch" ]; then
+        date -d "@${epoch}" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null \
+            || date -r "$epoch" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null \
+            || printf '@%s\n' "$epoch"
+        return 0
+    fi
+    reset=$(printf '%s\n' "$message" | grep -oiE '(resets?|try again)[^"\\]*[0-9][^"\\]*' | head -n 1 \
+        | sed -E 's/[[:space:].]+$//' | cut -c1-200 || true)
+    printf '%s\n' "${reset:-unknown}"
+}
+
+# report_reviewer_quota <agent> <log-file> -- when the reviewer stopped on its
+# usage limit, print `reviewer-quota-exhausted: <agent>`,
+# `reviewer-quota-detected-at: <ISO 8601 local time>` (a reset phrase without a
+# date means its occurrence nearest to it), and
+# `reviewer-quota-reset: <reset-time|unknown>`,
+# and return 0; otherwise return 1.
+report_reviewer_quota() {
+    local message
+    message=$(reviewer_quota_message "$1" "$2") || return 1
+    echo "error: the $(review_agent_label "$1") reviewer stopped because its usage limit was reached" >&2
+    echo "reviewer-quota-exhausted: $1"
+    echo "reviewer-quota-detected-at: $(date '+%Y-%m-%dT%H:%M:%S%z')"
+    echo "reviewer-quota-reset: $(quota_reset_text "$message")"
+}
+
+# diagnose_reviewer_log <agent> <log-file> -- dump the log tail, then return
+# reviewer_quota_exit_code after reporting the usage limit when the reviewer
+# stopped on it, otherwise 0.
+diagnose_reviewer_log() {
+    dump_reviewer_log "$1" "$2"
+    if report_reviewer_quota "$1" "$2"; then
+        return "$reviewer_quota_exit_code"
+    fi
+}
+
+stop_reviewer() {
+    if [ -z "${REVIEWER_PID:-}" ]; then
+        return 0
+    fi
+    if kill -0 "$REVIEWER_PID" 2>/dev/null; then
+        kill -TERM -- "-${REVIEWER_PID}" 2>/dev/null || kill -TERM "$REVIEWER_PID" 2>/dev/null || true
+        sleep 2
+        kill -KILL -- "-${REVIEWER_PID}" 2>/dev/null || kill -KILL "$REVIEWER_PID" 2>/dev/null || true
+    fi
+    wait "$REVIEWER_PID" 2>/dev/null || true
+}

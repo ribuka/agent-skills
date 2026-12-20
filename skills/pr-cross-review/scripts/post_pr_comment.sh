@@ -3,7 +3,7 @@
 # checkout's repository.
 #
 # This is a deliberately narrow wrapper around `gh pr comment`, handed to the
-# reviewer agent that run_codex_review.sh / run_claude_review.sh spawns,
+# reviewer agent that run_review.sh launches,
 # instead of raw `gh`/network access. Compared to calling `gh` directly, it:
 #   - always targets the current checkout's own repository (derived from
 #     `gh repo view`), so it cannot be pointed at an unrelated repository;
