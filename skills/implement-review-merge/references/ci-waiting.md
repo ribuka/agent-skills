@@ -43,14 +43,12 @@ inspection is needed, use `gh ... --json ... --jq ...`; `--jq` is built into
    Do not start a detached process whose result or termination cannot be
    collected. A short tool yield that returns a session ID only backgrounds
    the command; it does not enforce the overall deadline.
-2. Use background execution when available. Keep the returned session/task
-   ID. If the harness guarantees automatic completion notifications and a
-   hard timeout, wait for that notification and collect the result promptly;
-   no periodic output reads are needed. Otherwise collect output and exit
-   status from that same process at least once per minute until it exits.
+2. Run the watcher in the background and wait for it as `SKILL.md`'s
+   **Background waits** says. Keep the returned session/task ID.
    Do not start duplicate watchers. Report completion or failure as soon as
    it is collected, within a minute of the process ending. Do not end the
-   workflow or proceed to merge while the watcher is running.
+   workflow or proceed to merge while the watcher is running; ending the
+   turn to wait for the notification does not end the workflow.
 3. On timeout, terminate the watcher and report
    `monitor-error: CI watch timed out after <duration>`. On a GitHub/API,
    authentication, missing executable, or other monitoring error, stop and
