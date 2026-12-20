@@ -2,8 +2,8 @@
 
 Only checks that break silently: referenced paths exist, scripts are called
 with `uv run --no-project`, options passed to a script exist in its argument
-definitions, and the cross-skill contract with quota-guard holds. The
-instruction wording is not pinned.
+definitions, and the cross-skill contracts with quota-guard and
+implement-review-merge hold. The instruction wording is not pinned.
 
 Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 """
@@ -16,6 +16,7 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = SKILL_DIR.parent
 QUOTA_GUARD_MD = SKILLS_ROOT / "quota-guard" / "SKILL.md"
+IMPLEMENT_MD = SKILLS_ROOT / "implement-review-merge" / "SKILL.md"
 
 # `references/<file>.md` named as Orca's own (loaded through the Orca CLI).
 ORCA_REFERENCE = re.compile(r"(?:Orca's `|--reference )references/[\w.-]+\.md")
@@ -103,3 +104,12 @@ def test_docs_do_not_name_quota_guard_storage_paths() -> None:
 
 def test_quota_guard_does_not_name_this_skill() -> None:
     assert "orca-issue-coordinator" not in QUOTA_GUARD_MD.read_text(encoding="utf-8")
+
+
+def test_followup_candidates_are_rated_by_the_worker_only() -> None:
+    assert "起票の価値: <高|中|低>" in IMPLEMENT_MD.read_text(encoding="utf-8")
+    step17 = flat(SKILL_DIR / "SKILL.md").split(" 17. ", 1)[1].split("Then end the Run.", 1)[0]
+    assert "including its `起票の価値:` line" in step17
+    # The only value the Coordinator writes itself is the result of its check.
+    assert re.findall(r"起票の価値: ?([^`（]+)", step17) == ["不要"]
+    assert not re.search(r"[Cc]hoose `高`", step17)

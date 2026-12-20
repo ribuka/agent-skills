@@ -776,13 +776,15 @@ Use these checks in steps 12 and 14, against the current PR head:
     List any open Issues outside the fixed set that you noticed during the
     Run as outside this Run's scope, with their numbers and titles.
     Collect each Issue handoff's `follow-up candidates:` (as saved in the
-    Run checkpoint) under **起票候補**: for a review suggestion, its summary
-    and review comment URL; for a `local test failure:` item (no review
-    comment URL), its line as reported. Merge `local test failure:` items
-    with the same test ID into one entry stating the count and the Issue
-    numbers it came from. That count is the number of such reports plus
+    Run checkpoint) under **起票候補**, keeping each candidate's lines as
+    the worker reported them, including its `起票の価値:` line. Do not rate
+    candidates yourself; the worker that read the code did. Merge
+    `local test failure:` items with the same test ID into one entry stating
+    the count and the Issue numbers it came from, with the highest
+    `起票の価値:` among them. That count is the number of such reports plus
     every CI rerun of the same test ID recorded in step 14 (`ci-reruns:`);
-    a rerun test with no such report gets its own entry. Mark every entry
+    a rerun test with no such report gets its own entry, without a
+    `起票の価値:` line. Mark every entry
     whose total is two or more with "suggest filing an Issue", and still
     list entries with a total of one. Do not create Issues; the user
     decides which candidates to file.
@@ -800,14 +802,14 @@ Use these checks in steps 12 and 14, against the current PR head:
       tests, or start a worker.
     - When a candidate names nothing to check, state that it was not
       checked.
-    - Give each candidate one line
-      `起票の価値: <高|中|低|不要>（<one-line reason>）`. Use `不要` only when
-      the check confirmed the candidate no longer applies on the final
-      `origin/main`, and put the checked location (e.g. `<path>:<line>`) in
-      the reason; keep `不要` candidates in the list. Choose `高`, `中`, or
-      `低` from the impact on users, the effort, and any urgency.
-    - When candidates would be done by the same work, say they can be
-      filed as one Issue (e.g. 「1 と 5 は 1 件にまとめられます」).
+    - Only when the check confirmed the candidate no longer applies on the
+      final `origin/main`, replace its value line with
+      `起票の価値: 不要（<reason>）`, with the checked location (e.g. `<path>:<line>`) in the reason; keep
+      `不要` candidates in the list. Otherwise leave the worker's value.
+    - When candidates would be done by the same work, because a worker said
+      so or because different Issues reported them, say they can be filed as
+      one Issue, by their numbers in this list (e.g.
+      「1 と 5 は 1 件にまとめられます」).
     - A `高` value changes nothing about filing: do not file it or ask
       whether to file it.
     Alongside them under **起票候補**, list every PR merged with remaining

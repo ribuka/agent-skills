@@ -145,14 +145,37 @@ def test_findings_control_iteration_and_merge_gate() -> None:
     assert "optional suggestions do not block merging" in merge
 
 
+def test_followup_candidates_section_defines_kinds_format_and_places() -> None:
+    section = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Follow-up candidates").split())
+    for phrase in ("in every mode", "Never create the Issues yourself",
+                   "optional suggestions from cross-reviews that you did not adopt",
+                   "**Local test failures** in [Verification](references/verification.md)",
+                   "- <summary> — <review comment URL> 起票の価値: <高|中|低>（<one-line reason>）",
+                   "`local test failure: <test ID> — ...`",
+                   "whether the run ended with a merge or stopped without one",
+                   "`**起票候補**: なし`",
+                   "in both phases: `follow-up candidates:` in `worker_done`",
+                   "`follow-up candidates: none`"):
+        assert phrase in section, phrase
+
+
 def test_followup_candidates_are_reported_in_all_modes() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
-    assert "**起票候補** in the final report; do not create Issues" in skill
-    assert "summary and review comment URL for each" in skill
-    assert "In both worker phases" in skill
-    assert "`worker_done` as `follow-up candidates:`" in skill
+    text = SKILL_MD.read_text(encoding="utf-8")
+    skill = " ".join(text.split())
     modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
-    assert modes.count("`follow-up candidates:`") == 2
+    assert modes.count("`follow-up candidates:` (**Follow-up candidates**)") == 2
+    step10 = skill.split("### 10.", 1)[1].split("### Standalone post-merge completion", 1)[0]
+    completion = skill.split("### Standalone post-merge completion", 1)[1].split("## Follow-up candidates", 1)[0]
+    for part in (step10, completion):
+        assert "**起票候補** (**Follow-up candidates**)" in part
+    # Step 7 and Verification point to the section instead of repeating it.
+    step7 = skill.split("### 7.", 1)[1].split("### 8.", 1)[0]
+    verification = (SKILL_DIR / "references/verification.md").read_text(encoding="utf-8")
+    for part in (step7, verification):
+        assert "**Follow-up candidates**" in part
+        assert "起票候補" not in part
+        assert "`follow-up candidates:`" not in part
+    assert (text + verification).count("起票の価値") == 1
     step5 = skill.split("### 5.", 1)[1].split("### 6.", 1)[0]
     assert "For each optional suggestion not adopted, explain why in the PR reply" in step5
 
@@ -297,18 +320,15 @@ def test_local_test_failures_are_checked_on_main_before_judged_unrelated() -> No
                    "| cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated.",
                    "In worker mode, report it as a blocker with the reason",
                    "in Standalone mode, report it to the user and wait for instructions",
-                   "with no review comment URL", "Do not create Issues",
                    "local test failure: <test ID> — failed in: <the run that failed, "
                    "e.g. full suite on branch>; branch alone: <failed|passed>; "
                    "main alone (<first 7 characters of the main SHA>): <failed|passed>"):
         assert phrase in section
     step2 = skill.split("### 2.", 1)[1].split("### 3.", 1)[0]
-    step7 = skill.split("### 7.", 1)[1].split("### 8.", 1)[0]
     step9 = skill.split("### 9.", 1)[1].split("### 10.", 1)[0]
-    for step in (step2, step7, step9):
+    for step in (step2, step9):
         assert "**Local test failures** in [Verification](references/verification.md)" in step
     assert "Never judge a local test failure unrelated to the diff" in step2
-    assert "`local test failure:` items without a review comment URL" in step7
     modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
     assert "report as a blocker, with the reason, a local test failure" in modes
     assert "cannot run on `main`" in modes
