@@ -98,9 +98,9 @@ require_max_reviews() {
 
 # read_launch_info <check-output> -- set reviewer, model, effort, and sandbox
 # from the lines `run_reviewer.sh --check` printed.
+# shellcheck disable=SC2034 # read by run_review.sh
 read_launch_info() {
     local line
-    # shellcheck disable=SC2034 # read by run_review.sh
     reviewer="" model="" effort="" sandbox=""
     while IFS= read -r line; do
         case "$line" in
