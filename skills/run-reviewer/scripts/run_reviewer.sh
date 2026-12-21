@@ -159,21 +159,27 @@ stdout_file=""
 # collect_stdout -- move that stdout into the log, where the failure dump and the
 # quota detection look.
 collect_stdout() {
-    if [ -n "$stdout_file" ]; then
-        append_reviewer_stdout "$stdout_file" "$log_file"
-        stdout_file=""
+    local file=$stdout_file
+    # Cleared first, so that nothing is added twice if this is interrupted.
+    stdout_file=""
+    if [ -n "$file" ]; then
+        append_reviewer_stdout "$file" "$log_file"
     fi
 }
 
 cleanup() {
+    trap '' INT TERM
     stop_reviewer
     # Still there when the script was stopped while the reviewer ran.
     collect_stdout || true
     rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }
+exit_on_stop() {
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+exit_on_stop
 
 if [ -n "$log_file" ]; then
     { : >"$log_file"; } 2>/dev/null || die "cannot write the log file: ${log_file}"
@@ -296,7 +302,13 @@ fi
 exit_code=0
 wait "$REVIEWER_PID" || exit_code=$?
 
+# Put off a stop until the log is complete.
+stopped=""
+trap 'stopped=130' INT
+trap 'stopped=143' TERM
 collect_stdout
+exit_on_stop
+[ -z "$stopped" ] || exit "$stopped"
 if [ "$reviewer" = "copilot" ] && [ -n "$message_file" ]; then
     copilot_final_message <"$events_file" >"$message_file"
 fi

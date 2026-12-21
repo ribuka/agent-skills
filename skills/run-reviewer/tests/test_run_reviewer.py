@@ -407,6 +407,8 @@ def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path, ensure_as
 @pytest.mark.parametrize("last", [
     '{"type": "assistant.message", "data": {"content": "OK"}}',
     '{ "data" : { "toolRequests" : [ { "content" : "no" , "a" : [ "no" ] } ] , "content" : "OK" , "x" : { "content" : "no" } } , "content" : "no" , "type" : "assistant.message" }',
+    '{"type"\r:\r"assistant.message"\r,"data"\t:\t{"content"\r:"OK"}\r}\r',
+    r'{"\u0074ype":"assistant\u002emessage","d\u0061ta":{"con\u0074ent":"\u004fK"}}',
     # Not a message, though it names one.
     copilot_events("OK").splitlines()[2] + '\n{"type":"tool.result","data":{"content":"no","kind":"assistant.message"}}',
 ])
@@ -440,6 +442,29 @@ wait "$pid"
 
     assert result.returncode == 143, result.stderr
     assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nPARTIAL\n"
+    assert not (tmp_path / "out.md").exists()
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("reviewer", ["claude", "copilot"])
+def test_stop_while_the_log_is_completed(skill: Path, tmp_path: Path, reviewer: str) -> None:
+    """A stop that arrives while stdout is added to the log neither repeats nor drops it."""
+    script = tmp_path / "stop.sh"
+    script.write_text('''
+cat() {
+    command cat "$@"
+    if [ "${1-}" = "--" ]; then kill -TERM "$$"; fi
+}
+export -f cat
+bash "$@"
+''', encoding="utf-8", newline="\n")
+    (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
+    result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
+                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "log",
+                 script=script.as_posix(), stderr="NOISE\n", stdout="PRINTED\n")
+
+    assert result.returncode == 143, result.stderr
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nPRINTED\n"
     assert not (tmp_path / "out.md").exists()
     assert list((tmp_path / "temp").iterdir()) == []
 

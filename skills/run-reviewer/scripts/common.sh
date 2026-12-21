@@ -188,8 +188,8 @@ append_reviewer_stdout() {
 
 # copilot_final_message -- read Copilot's JSONL output from stdin and print the
 # content of its last `assistant.message` event, with the JSON escapes decoded.
-# Earlier ones are remarks made between tool calls. The keys may be in any order
-# and spaced in any way. In the C locale awk handles bytes, so UTF-8 text
+# Earlier ones are remarks made between tool calls. The events may be
+# written in any way JSON allows. In the C locale awk handles bytes, so UTF-8 text
 # passes through and `%c` prints single bytes.
 copilot_final_message() {
     LC_ALL=C awk '
@@ -209,9 +209,34 @@ copilot_final_message() {
             return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, \
                 128 + int(code / 64) % 64, 128 + code % 64)
         }
+        # decode <text> -- return the text a JSON string (without its quotes) stands for.
+        function decode(text, result, position, escape, code) {
+            result = ""
+            while ((position = index(text, "\\")) > 0) {
+                result = result substr(text, 1, position - 1)
+                escape = substr(text, position + 1, 1)
+                text = substr(text, position + 2)
+                if (escape == "n") result = result "\n"
+                else if (escape == "t") result = result "\t"
+                else if (escape == "r") result = result "\r"
+                else if (escape == "b") result = result "\b"
+                else if (escape == "f") result = result "\f"
+                else if (escape == "u") {
+                    code = hex4(substr(text, 1, 4))
+                    text = substr(text, 5)
+                    if (code >= 55296 && code < 56320 && substr(text, 1, 2) == "\\u") {
+                        code = 65536 + (code - 55296) * 1024 + hex4(substr(text, 3, 4)) - 56320
+                        text = substr(text, 7)
+                    }
+                    result = result utf8(code)
+                }
+                else result = result escape
+            }
+            return result text
+        }
         # Walk through the strings and brackets of the event, keeping the current
         # key of each level, to find the top-level "type" and "data"."content".
-        index($0, "\"assistant.message\"") {
+        {
             rest = $0
             depth = 0
             type = ""
@@ -223,37 +248,14 @@ copilot_final_message() {
                 else if (token == "}" || token == "]") depth--
                 else {
                     token = substr(token, 2, length(token) - 2)
-                    if (rest ~ /^[ \t]*:/) key[depth] = token
-                    else if (depth == 1 && key[1] == "type") type = token
+                    if (rest ~ /^[ \t\r]*:/) key[depth] = decode(token)
+                    else if (depth == 1 && key[1] == "type") type = decode(token)
                     else if (depth == 2 && key[1] == "data" && key[2] == "content") content = token
                 }
             }
             if (type == "assistant.message") message = content
         }
-        END {
-            while ((position = index(message, "\\")) > 0) {
-                printf "%s", substr(message, 1, position - 1)
-                escape = substr(message, position + 1, 1)
-                rest = position + 2
-                if (escape == "n") printf "\n"
-                else if (escape == "t") printf "\t"
-                else if (escape == "r") printf "\r"
-                else if (escape == "b") printf "\b"
-                else if (escape == "f") printf "\f"
-                else if (escape == "u") {
-                    code = hex4(substr(message, rest, 4))
-                    rest += 4
-                    if (code >= 55296 && code < 56320 && substr(message, rest, 2) == "\\u") {
-                        code = 65536 + (code - 55296) * 1024 + hex4(substr(message, rest + 2, 4)) - 56320
-                        rest += 6
-                    }
-                    printf "%s", utf8(code)
-                }
-                else printf "%s", escape
-                message = substr(message, rest)
-            }
-            printf "%s", message
-        }
+        END { printf "%s", decode(message) }
     '
 }
 
