@@ -153,29 +153,10 @@ fi
 temp_log=""
 message_file=""
 events_file=""
-# The stdout of a reviewer that is collected apart from the log.
-stdout_file=""
-stderr_size=""
-
-# collect_stdout -- add that stdout to the log, where the failure dump and the
-# quota detection look. A run cut short by a signal is done over by cleanup,
-# from the stderr alone.
-collect_stdout() {
-    [ -n "$stdout_file" ] || return 0
-    if [ -z "$stderr_size" ]; then
-        stderr_size=$(wc -c <"$log_file")
-    else
-        truncate -s "$((stderr_size))" -- "$log_file"
-    fi
-    append_reviewer_stdout "$stdout_file" "$log_file"
-    stdout_file=""
-}
-
 cleanup() {
+    # A second signal must not leave the reviewer or the temporary files behind.
     trap '' INT TERM
     stop_reviewer
-    # Left to do when the script was stopped before the log was complete.
-    collect_stdout || true
     rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }
 trap cleanup EXIT
@@ -286,14 +267,11 @@ elif [ "$reviewer" = "copilot" ]; then
         copilot_args+=(--effort "$effort")
     fi
     events_file=$(mktemp)
-    stdout_file=$events_file
     start_reviewer "$prompt_file" copilot "${copilot_args[@]}" >"$events_file" 2>"$log_file"
 else
     # Without a prompt argument, `claude -p` reads the prompt from stdin (the prompt file).
     claude_args=(-p --model "$model" --effort "$effort" --permission-mode "$permission_mode")
     if [ -n "$message_file" ]; then
-        # `claude -p` prints its final message, and also its errors, to stdout.
-        stdout_file=$message_file
         start_reviewer "$prompt_file" claude "${claude_args[@]}" >"$message_file" 2>"$log_file"
     else
         start_reviewer "$prompt_file" claude "${claude_args[@]}" >"$log_file" 2>&1
@@ -303,9 +281,16 @@ fi
 exit_code=0
 wait "$REVIEWER_PID" || exit_code=$?
 
-collect_stdout
-if [ "$reviewer" = "copilot" ] && [ -n "$message_file" ]; then
-    copilot_final_message <"$events_file" >"$message_file"
+# Copilot's events, and the final message and errors of `claude -p`, are in a
+# stdout collected apart: add it to the log, where the failure dump and the
+# quota detection look.
+if [ "$reviewer" = "copilot" ]; then
+    append_reviewer_stdout "$events_file" "$log_file"
+    if [ -n "$message_file" ]; then
+        copilot_final_message <"$events_file" >"$message_file"
+    fi
+elif [ "$reviewer" = "claude" ] && [ -n "$message_file" ]; then
+    append_reviewer_stdout "$message_file" "$log_file"
 fi
 
 if [ "$exit_code" -ne 0 ]; then
