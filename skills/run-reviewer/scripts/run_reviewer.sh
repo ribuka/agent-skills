@@ -153,8 +153,22 @@ fi
 temp_log=""
 message_file=""
 events_file=""
+# The stdout of a reviewer that is collected apart from the log.
+stdout_file=""
+
+# collect_stdout -- move that stdout into the log, where the failure dump and the
+# quota detection look.
+collect_stdout() {
+    if [ -n "$stdout_file" ]; then
+        append_reviewer_stdout "$stdout_file" "$log_file"
+        stdout_file=""
+    fi
+}
+
 cleanup() {
     stop_reviewer
+    # Still there when the script was stopped while the reviewer ran.
+    collect_stdout || true
     rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }
 trap cleanup EXIT
@@ -265,11 +279,14 @@ elif [ "$reviewer" = "copilot" ]; then
         copilot_args+=(--effort "$effort")
     fi
     events_file=$(mktemp)
+    stdout_file=$events_file
     start_reviewer "$prompt_file" copilot "${copilot_args[@]}" >"$events_file" 2>"$log_file"
 else
     # Without a prompt argument, `claude -p` reads the prompt from stdin (the prompt file).
     claude_args=(-p --model "$model" --effort "$effort" --permission-mode "$permission_mode")
     if [ -n "$message_file" ]; then
+        # `claude -p` prints its final message, and also its errors, to stdout.
+        stdout_file=$message_file
         start_reviewer "$prompt_file" claude "${claude_args[@]}" >"$message_file" 2>"$log_file"
     else
         start_reviewer "$prompt_file" claude "${claude_args[@]}" >"$log_file" 2>&1
@@ -279,16 +296,9 @@ fi
 exit_code=0
 wait "$REVIEWER_PID" || exit_code=$?
 
-# `claude -p` prints its final message, and also its errors, to stdout: keep
-# them in the log, where the failure dump and the quota detection look.
-if [ "$reviewer" = "claude" ] && [ -n "$message_file" ]; then
-    append_reviewer_stdout "$message_file" "$log_file"
-fi
-if [ "$reviewer" = "copilot" ]; then
-    append_reviewer_stdout "$events_file" "$log_file"
-    if [ -n "$message_file" ]; then
-        copilot_final_message <"$events_file" >"$message_file"
-    fi
+collect_stdout
+if [ "$reviewer" = "copilot" ] && [ -n "$message_file" ]; then
+    copilot_final_message <"$events_file" >"$message_file"
 fi
 
 if [ "$exit_code" -ne 0 ]; then

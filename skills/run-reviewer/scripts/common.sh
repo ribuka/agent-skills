@@ -188,8 +188,9 @@ append_reviewer_stdout() {
 
 # copilot_final_message -- read Copilot's JSONL output from stdin and print the
 # content of its last `assistant.message` event, with the JSON escapes decoded.
-# Earlier ones are remarks made between tool calls. In the C locale awk handles
-# bytes, so UTF-8 text passes through and `%c` prints single bytes.
+# Earlier ones are remarks made between tool calls. The keys may be in any order
+# and spaced in any way. In the C locale awk handles bytes, so UTF-8 text
+# passes through and `%c` prints single bytes.
 copilot_final_message() {
     LC_ALL=C awk '
         function hex4(digits, value, k) {
@@ -208,11 +209,26 @@ copilot_final_message() {
             return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, \
                 128 + int(code / 64) % 64, 128 + code % 64)
         }
-        /^\{"type":"assistant\.message",/ {
-            message = ""
-            if (match($0, /"content":"([^"\\]|\\.)*"/)) {
-                message = substr($0, RSTART + 11, RLENGTH - 12)
+        # Walk through the strings and brackets of the event, keeping the current
+        # key of each level, to find the top-level "type" and "data"."content".
+        index($0, "\"assistant.message\"") {
+            rest = $0
+            depth = 0
+            type = ""
+            content = ""
+            while (match(rest, /"([^"\\]|\\.)*"|[][{}]/)) {
+                token = substr(rest, RSTART, RLENGTH)
+                rest = substr(rest, RSTART + RLENGTH)
+                if (token == "{" || token == "[") key[++depth] = ""
+                else if (token == "}" || token == "]") depth--
+                else {
+                    token = substr(token, 2, length(token) - 2)
+                    if (rest ~ /^[ \t]*:/) key[depth] = token
+                    else if (depth == 1 && key[1] == "type") type = token
+                    else if (depth == 2 && key[1] == "data" && key[2] == "content") content = token
+                }
             }
+            if (type == "assistant.message") message = content
         }
         END {
             while ((position = index(message, "\\")) > 0) {
@@ -236,7 +252,7 @@ copilot_final_message() {
                 else printf "%s", escape
                 message = substr(message, rest)
             }
-            print message
+            printf "%s", message
         }
     '
 }

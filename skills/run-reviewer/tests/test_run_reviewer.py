@@ -399,8 +399,48 @@ def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path, ensure_as
                     stderr="NOISE\n", stdout=output)
 
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
-    assert (tmp_path / "out.md").read_bytes().decode("utf-8") == text + "\n"
+    assert (tmp_path / "out.md").read_bytes().decode("utf-8") == text
     assert (tmp_path / "log").read_text(encoding="utf-8") == f"NOISE\n---- reviewer stdout ----\n{output}"
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("last", [
+    '{"type": "assistant.message", "data": {"content": "OK"}}',
+    '{ "data" : { "toolRequests" : [ { "content" : "no" , "a" : [ "no" ] } ] , "content" : "OK" , "x" : { "content" : "no" } } , "content" : "no" , "type" : "assistant.message" }',
+    # Not a message, though it names one.
+    copilot_events("OK").splitlines()[2] + '\n{"type":"tool.result","data":{"content":"no","kind":"assistant.message"}}',
+])
+def test_copilot_event_layout_does_not_matter(skill: Path, tmp_path: Path, last: str) -> None:
+    """Spaces, the key order, and the same key elsewhere do not change which text is the final message."""
+    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md",
+                    stdout=copilot_events("Interim remark.") + last + "\n")
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "out.md").read_bytes() == b"OK"
+
+
+@pytest.mark.parametrize("reviewer", ["claude", "copilot"])
+def test_interrupted_reviewer_leaves_both_streams_in_the_log(skill: Path, tmp_path: Path, reviewer: str) -> None:
+    """Stopping the script keeps what the reviewer has printed so far, and leaves no temporary file."""
+    script = tmp_path / "interrupt.sh"
+    script.write_text('''
+bash "$@" &
+pid=$!
+for ((i = 0; i < 150; i++)); do
+    grep -qs PARTIAL "$TMPDIR"/* && break
+    sleep 0.1
+done
+kill -TERM "$pid"
+wait "$pid"
+''', encoding="utf-8", newline="\n")
+    (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
+    result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
+                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "log",
+                 script=script.as_posix(), stderr="NOISE\n", stdout="PARTIAL\n", delay=60)
+
+    assert result.returncode == 143, result.stderr
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nPARTIAL\n"
+    assert not (tmp_path / "out.md").exists()
     assert list((tmp_path / "temp").iterdir()) == []
 
 
