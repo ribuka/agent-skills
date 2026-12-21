@@ -163,7 +163,11 @@ collect_stdout() {
     # Cleared first, so that nothing is added twice if this is interrupted.
     stdout_file=""
     if [ -n "$file" ]; then
-        append_reviewer_stdout "$file" "$log_file"
+        # A signal to the whole process group must not end the commands that copy.
+        (
+            trap '' INT TERM
+            append_reviewer_stdout "$file" "$log_file"
+        )
     fi
 }
 

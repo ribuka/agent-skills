@@ -448,23 +448,25 @@ wait "$pid"
 
 @pytest.mark.parametrize("reviewer", ["claude", "copilot"])
 def test_stop_while_the_log_is_completed(skill: Path, tmp_path: Path, reviewer: str) -> None:
-    """A stop that arrives while stdout is added to the log neither repeats nor drops it."""
+    """A stop of the process group while stdout is added to the log neither repeats nor drops it."""
     script = tmp_path / "stop.sh"
     script.write_text('''
 cat() {
-    command cat "$@"
-    if [ "${1-}" = "--" ]; then kill -TERM "$$"; fi
+    if [ "${1-}" != "--" ]; then command cat "$@"; return; fi
+    command cat "$@" | bash -c 'IFS= read -r line; echo "$line"; kill -TERM 0; sleep 0.2; command cat'
 }
 export -f cat
-bash "$@"
+set -m
+bash "$@" &
+wait "$!"
 ''', encoding="utf-8", newline="\n")
     (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
     result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
                  "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "log",
-                 script=script.as_posix(), stderr="NOISE\n", stdout="PRINTED\n")
+                 script=script.as_posix(), stderr="NOISE\n", stdout="ONE\nTWO\n")
 
     assert result.returncode == 143, result.stderr
-    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nPRINTED\n"
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nONE\nTWO\n"
     assert not (tmp_path / "out.md").exists()
     assert list((tmp_path / "temp").iterdir()) == []
 
