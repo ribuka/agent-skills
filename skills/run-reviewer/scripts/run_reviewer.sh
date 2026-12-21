@@ -155,35 +155,32 @@ message_file=""
 events_file=""
 # The stdout of a reviewer that is collected apart from the log.
 stdout_file=""
+stderr_size=""
 
-# collect_stdout -- move that stdout into the log, where the failure dump and the
-# quota detection look.
+# collect_stdout -- add that stdout to the log, where the failure dump and the
+# quota detection look. A run cut short by a signal is done over by cleanup,
+# from the stderr alone.
 collect_stdout() {
-    local file=$stdout_file
-    # Cleared first, so that nothing is added twice if this is interrupted.
-    stdout_file=""
-    if [ -n "$file" ]; then
-        # A signal to the whole process group must not end the commands that copy.
-        (
-            trap '' INT TERM
-            append_reviewer_stdout "$file" "$log_file"
-        )
+    [ -n "$stdout_file" ] || return 0
+    if [ -z "$stderr_size" ]; then
+        stderr_size=$(wc -c <"$log_file")
+    else
+        truncate -s "$((stderr_size))" "$log_file"
     fi
+    append_reviewer_stdout "$stdout_file" "$log_file"
+    stdout_file=""
 }
 
 cleanup() {
     trap '' INT TERM
     stop_reviewer
-    # Still there when the script was stopped while the reviewer ran.
+    # Left to do when the script was stopped before the log was complete.
     collect_stdout || true
     rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }
-exit_on_stop() {
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
-}
 trap cleanup EXIT
-exit_on_stop
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 if [ -n "$log_file" ]; then
     { : >"$log_file"; } 2>/dev/null || die "cannot write the log file: ${log_file}"
@@ -306,13 +303,7 @@ fi
 exit_code=0
 wait "$REVIEWER_PID" || exit_code=$?
 
-# Put off a stop until the log is complete.
-stopped=""
-trap 'stopped=130' INT
-trap 'stopped=143' TERM
 collect_stdout
-exit_on_stop
-[ -z "$stopped" ] || exit "$stopped"
 if [ "$reviewer" = "copilot" ] && [ -n "$message_file" ]; then
     copilot_final_message <"$events_file" >"$message_file"
 fi

@@ -446,15 +446,20 @@ wait "$pid"
     assert list((tmp_path / "temp").iterdir()) == []
 
 
+@pytest.mark.parametrize("moment", ["wc() { kill -TERM 0; command wc \"$@\"; }; export -f wc",
+                                    "tail() { kill -TERM 0; command tail \"$@\"; }; export -f tail",
+                                    "HALFWAY=1", "HALFWAY="], ids=["start", "marker", "halfway", "end"])
 @pytest.mark.parametrize("reviewer", ["claude", "copilot"])
-def test_stop_while_the_log_is_completed(skill: Path, tmp_path: Path, reviewer: str) -> None:
+def test_stop_while_the_log_is_completed(skill: Path, tmp_path: Path, reviewer: str, moment: str) -> None:
     """A stop of the process group while stdout is added to the log neither repeats nor drops it."""
     script = tmp_path / "stop.sh"
-    script.write_text('''
+    script.write_text(moment + '''
 cat() {
-    if [ "${1-}" != "--" ]; then command cat "$@"; return; fi
+    if [ "${1-}" != "--" ] || [ -z "${HALFWAY+set}" ]; then command cat "$@"; return; fi
+    if [ -z "$HALFWAY" ]; then command cat "$@"; kill -TERM 0; return; fi
     command cat "$@" | bash -c 'IFS= read -r line; echo "$line"; kill -TERM 0; sleep 0.2; command cat'
 }
+export HALFWAY; [ "${HALFWAY+set}" ] || unset HALFWAY
 export -f cat
 set -m
 bash "$@" &
