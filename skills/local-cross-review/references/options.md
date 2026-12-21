@@ -34,8 +34,8 @@ settings of the `run-reviewer` skill, not of this one.
 
 | Option | Notes |
 |--------|-------|
-| `--author <claude\|codex>` | The agent asking for the review (required) |
-| `--reviewer <claude\|codex>` | The reviewer |
+| `--author <claude\|codex\|copilot>` | The agent asking for the review (required) |
+| `--reviewer <claude\|codex\|copilot>` | The reviewer |
 | `--model <model>`, `--effort <effort>` | The reviewer's model and reasoning effort |
 | `--base <branch>` | Local branch to merge into |
 | `--issue <file>` | Put this file in the prompt as the specification. Relative to the current directory; repeatable |
@@ -120,7 +120,7 @@ review file that is missing from the working tree (e.g. in a sparse checkout).
 |------|---------|
 | 0 | Review saved |
 | 1 | Usage/config error, a failed check above, no valid `review-findings:` line at the end of the review, or the review file could not be written, e.g. the reviewer created it (the review text goes to stderr) |
-| 75 | The reviewer stopped on its usage limit |
+| 75 | The reviewer, other than copilot, stopped on its usage limit |
 | 124 / 125 | Codex hard timeout / heartbeat timeout |
 | other | Exit status of the reviewer's CLI |
 

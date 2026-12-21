@@ -4,8 +4,10 @@
 # Uses neither GitHub nor a remote, and never commits.
 #
 # Usage:
-#   run_review.sh --author <claude|codex> [--reviewer <claude|codex>] [--base <branch>]
+#   run_review.sh --author <agent> [--reviewer <agent>] [--base <branch>]
 #                 [--issue <file>]... [--extra-review] [options] [-- <extra instructions>]
+#
+#   <agent>: claude | codex | copilot
 #
 #   --author <agent>     The agent asking for the review (required)
 #   --base <branch>      The local branch to merge into (default BASE_BRANCH)

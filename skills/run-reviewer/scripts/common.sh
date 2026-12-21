@@ -10,12 +10,16 @@ config_file="${skill_dir}/config.conf"
 local_config_file="${skill_dir}/config.local.conf"
 in_progress_variable="RUN_REVIEWER_IN_PROGRESS"
 
+# Every agent that can ask for a review or be the reviewer.
+review_agents=(claude codex copilot)
+
 # Every key config.conf and config.local.conf may set.
 config_keys=(
-    REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX
+    REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX REVIEWER_FOR_COPILOT
     CODEX_MODEL CODEX_EFFORT CODEX_SANDBOX CODEX_NETWORK_ACCESS CODEX_TIMEOUT_SECONDS
     CODEX_HEARTBEAT_TIMEOUT_SECONDS
     CLAUDE_MODEL CLAUDE_EFFORT CLAUDE_PERMISSION_MODE
+    COPILOT_MODEL COPILOT_EFFORT COPILOT_PERMISSION_MODE
 )
 
 die() {
@@ -84,9 +88,9 @@ load_config() {
         [ -n "${config_values[$key]:-}" ] || die "${key} is not set in ${config_file}"
         printf -v "$key" '%s' "${config_values[$key]}"
     done
-    for key in REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX; do
+    for key in REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX REVIEWER_FOR_COPILOT; do
         if [ -n "${config_values[$key]:-}" ]; then
-            require_choice "$key" "${config_values[$key]}" claude codex
+            require_choice "$key" "${config_values[$key]}" "${review_agents[@]}"
         fi
     done
 }
@@ -135,6 +139,7 @@ review_agent_label() {
     case "$1" in
         codex) printf '%s\n' 'Codex' ;;
         claude) printf '%s\n' 'Claude' ;;
+        copilot) printf '%s\n' 'Copilot' ;;
         *)
             echo "error: unknown review agent: $1" >&2
             return 1
@@ -181,6 +186,61 @@ append_reviewer_stdout() {
     cat -- "$1" >>"$2"
 }
 
+# copilot_final_message -- read Copilot's JSONL output from stdin and print the
+# content of its last `assistant.message` event, with the JSON escapes decoded.
+# Earlier ones are remarks made between tool calls. In the C locale awk handles
+# bytes, so UTF-8 text passes through and `%c` prints single bytes.
+copilot_final_message() {
+    LC_ALL=C awk '
+        function hex4(digits, value, k) {
+            value = 0
+            for (k = 1; k <= 4; k++) {
+                value = value * 16 + index("0123456789abcdef", tolower(substr(digits, k, 1))) - 1
+            }
+            return value
+        }
+        function utf8(code) {
+            if (code < 128) return sprintf("%c", code)
+            if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
+            if (code < 65536) {
+                return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
+            }
+            return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, \
+                128 + int(code / 64) % 64, 128 + code % 64)
+        }
+        /^\{"type":"assistant\.message",/ {
+            message = ""
+            if (match($0, /"content":"([^"\\]|\\.)*"/)) {
+                message = substr($0, RSTART + 11, RLENGTH - 12)
+            }
+        }
+        END {
+            while ((position = index(message, "\\")) > 0) {
+                printf "%s", substr(message, 1, position - 1)
+                escape = substr(message, position + 1, 1)
+                rest = position + 2
+                if (escape == "n") printf "\n"
+                else if (escape == "t") printf "\t"
+                else if (escape == "r") printf "\r"
+                else if (escape == "b") printf "\b"
+                else if (escape == "f") printf "\f"
+                else if (escape == "u") {
+                    code = hex4(substr(message, rest, 4))
+                    rest += 4
+                    if (code >= 55296 && code < 56320 && substr(message, rest, 2) == "\\u") {
+                        code = 65536 + (code - 55296) * 1024 + hex4(substr(message, rest + 2, 4)) - 56320
+                        rest += 6
+                    }
+                    printf "%s", utf8(code)
+                }
+                else printf "%s", escape
+                message = substr(message, rest)
+            }
+            print message
+        }
+    '
+}
+
 # reviewer_log_tail <log-file> <lines> -- print the last lines of the log, or of
 # each stream in a log that holds two, so a long stdout cannot hide stderr.
 reviewer_log_tail() {
@@ -210,7 +270,7 @@ dump_reviewer_log() {
 # A reviewer that hits its usage limit ends with a short message at the end of
 # its log. Only the last few lines of each stream are searched (for Codex,
 # only its error events), so review text that merely quotes such a message is not mistaken
-# for one.
+# for one. Copilot's message is not known, so its usage limit is not detected.
 reviewer_quota_tail_lines=5
 reviewer_quota_pattern='usage limit|session limit|weekly limit|hit your limit|limit reached|quota exceeded|exceeded your quota'
 reviewer_quota_exit_code=75
@@ -219,6 +279,7 @@ reviewer_quota_exit_code=75
 # message and return 0, or return 1 when the log has none.
 reviewer_quota_message() {
     local tail_text
+    [ "$1" != "copilot" ] || return 1
     tail_text=$(reviewer_log_tail "$2" "$reviewer_quota_tail_lines") || return 1
     if [ "$1" = "codex" ]; then
         tail_text=$(printf '%s\n' "$tail_text" | grep -E '"type": ?"(error|turn\.failed)"') || return 1

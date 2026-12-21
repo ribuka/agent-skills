@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Launch a coding agent (Codex CLI or Claude Code) non-interactively as a
-# reviewer, wait for it, and report how it ended. The caller writes the prompt.
+# Launch a coding agent (Codex CLI, Claude Code, or GitHub Copilot CLI)
+# non-interactively as a reviewer, wait for it, and report how it ended. The
+# caller writes the prompt.
 #
 # Usage:
-#   run_reviewer.sh --author <claude|codex> [--reviewer <claude|codex>] --prompt-file <file>
+#   run_reviewer.sh --author <agent> [--reviewer <agent>] --prompt-file <file>
 #                   [--output-file <file>] [--log-file <file>] [options]
-#   run_reviewer.sh --author <claude|codex> [--reviewer <claude|codex>] --check [options]
+#   run_reviewer.sh --author <agent> [--reviewer <agent>] --check [options]
+#
+#   <agent>: claude | codex | copilot
 #
 #   --author <agent>        The agent asking for the review (required)
 #   --reviewer <agent>      The reviewer; default REVIEWER_FOR_<AUTHOR>
@@ -16,8 +19,8 @@
 #                           effort, and (codex) sandbox
 #
 # Options (defaults come from config.local.conf, then config.conf):
-#   --model <model>                   CODEX_MODEL / CLAUDE_MODEL
-#   --effort <effort>                 CODEX_EFFORT / CLAUDE_EFFORT
+#   --model <model>                   CODEX_MODEL / CLAUDE_MODEL / COPILOT_MODEL
+#   --effort <effort>                 CODEX_EFFORT / CLAUDE_EFFORT / COPILOT_EFFORT
 #   codex only:
 #   --sandbox <mode>                  CODEX_SANDBOX (read-only|workspace-write|danger-full-access)
 #   --network-access <true|false>     CODEX_NETWORK_ACCESS (workspace-write only)
@@ -25,8 +28,8 @@
 #   --timeout-seconds <n>             CODEX_TIMEOUT_SECONDS; exit 124 on expiry
 #   --heartbeat-timeout-seconds <n>   CODEX_HEARTBEAT_TIMEOUT_SECONDS; exit 125 when
 #                                     the progress log stops growing that long
-#   claude only:
-#   --permission-mode <mode>          CLAUDE_PERMISSION_MODE
+#   claude and copilot:
+#   --permission-mode <mode>          CLAUDE_PERMISSION_MODE / COPILOT_PERMISSION_MODE
 
 set -euo pipefail
 
@@ -35,8 +38,9 @@ source "${script_dir}/common.sh"
 
 reject_nested_review
 
-load_config REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX CODEX_MODEL CODEX_EFFORT CODEX_SANDBOX CODEX_NETWORK_ACCESS \
-    CODEX_TIMEOUT_SECONDS CODEX_HEARTBEAT_TIMEOUT_SECONDS CLAUDE_MODEL CLAUDE_EFFORT CLAUDE_PERMISSION_MODE
+load_config REVIEWER_FOR_CLAUDE REVIEWER_FOR_CODEX REVIEWER_FOR_COPILOT CODEX_MODEL CODEX_EFFORT CODEX_SANDBOX CODEX_NETWORK_ACCESS \
+    CODEX_TIMEOUT_SECONDS CODEX_HEARTBEAT_TIMEOUT_SECONDS CLAUDE_MODEL CLAUDE_EFFORT CLAUDE_PERMISSION_MODE \
+    COPILOT_MODEL COPILOT_EFFORT COPILOT_PERMISSION_MODE
 
 author=""
 reviewer=""
@@ -83,18 +87,19 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$author" ] || die "--author is required"
-require_choice "--author" "$author" claude codex
+require_choice "--author" "$author" "${review_agents[@]}"
 if [ -z "$reviewer" ]; then
     case "$author" in
         claude) reviewer=$REVIEWER_FOR_CLAUDE ;;
         codex) reviewer=$REVIEWER_FOR_CODEX ;;
+        copilot) reviewer=$REVIEWER_FOR_COPILOT ;;
     esac
 fi
-require_choice "--reviewer" "$reviewer" claude codex
+require_choice "--reviewer" "$reviewer" "${review_agents[@]}"
 
 case "$reviewer" in
     codex) supported=" --model --effort --sandbox --network-access --approve-for-me --timeout-seconds --heartbeat-timeout-seconds " ;;
-    claude) supported=" --model --effort --permission-mode " ;;
+    claude | copilot) supported=" --model --effort --permission-mode " ;;
 esac
 for option in "${!given[@]}"; do
     [[ "$supported" == *" ${option} "* ]] || die "${option} is not supported by the ${reviewer} reviewer"
@@ -110,6 +115,12 @@ if [ "$reviewer" = "codex" ]; then
     command_label="codex exec"
     require_positive_int "timeout seconds" "$timeout_seconds"
     require_positive_int "heartbeat timeout seconds" "$heartbeat_timeout_seconds"
+elif [ "$reviewer" = "copilot" ]; then
+    model=${given[--model]-$COPILOT_MODEL}
+    effort=${given[--effort]-$COPILOT_EFFORT}
+    permission_mode=${given[--permission-mode]-$COPILOT_PERMISSION_MODE}
+    command_label="copilot"
+    require_choice "copilot permission mode" "$permission_mode" allow-all assisted
 else
     model=${given[--model]-$CLAUDE_MODEL}
     effort=${given[--effort]-$CLAUDE_EFFORT}
@@ -141,9 +152,10 @@ fi
 
 temp_log=""
 message_file=""
+events_file=""
 cleanup() {
     stop_reviewer
-    rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"}
+    rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -236,6 +248,24 @@ if [ "$reviewer" = "codex" ]; then
     # `-` makes codex read the prompt from stdin (the prompt file).
     start_reviewer "$prompt_file" codex "${codex_args[@]}" - >"$log_file" 2>&1
     wait_for_codex
+elif [ "$reviewer" = "copilot" ]; then
+    # Copilot reads the prompt from stdin (the prompt file). Its text output mixes
+    # the final message with remarks made between tool calls; the JSON events keep
+    # them apart. The built-in MCP servers would let the reviewer act on GitHub
+    # on its own.
+    copilot_args=(--output-format json --no-ask-user --disable-builtin-mcps)
+    case "$permission_mode" in
+        allow-all) copilot_args+=(--allow-all) ;;
+        assisted) copilot_args+=(--assisted-approval) ;;
+    esac
+    if [ "$model" != "default" ]; then
+        copilot_args+=(--model "$model")
+    fi
+    if [ "$effort" != "default" ]; then
+        copilot_args+=(--effort "$effort")
+    fi
+    events_file=$(mktemp)
+    start_reviewer "$prompt_file" copilot "${copilot_args[@]}" >"$events_file" 2>"$log_file"
 else
     # Without a prompt argument, `claude -p` reads the prompt from stdin (the prompt file).
     claude_args=(-p --model "$model" --effort "$effort" --permission-mode "$permission_mode")
@@ -253,6 +283,12 @@ wait "$REVIEWER_PID" || exit_code=$?
 # them in the log, where the failure dump and the quota detection look.
 if [ "$reviewer" = "claude" ] && [ -n "$message_file" ]; then
     append_reviewer_stdout "$message_file" "$log_file"
+fi
+if [ "$reviewer" = "copilot" ]; then
+    append_reviewer_stdout "$events_file" "$log_file"
+    if [ -n "$message_file" ]; then
+        copilot_final_message <"$events_file" >"$message_file"
+    fi
 fi
 
 if [ "$exit_code" -ne 0 ]; then

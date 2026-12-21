@@ -35,13 +35,13 @@ settings of the `run-reviewer` skill, not of this one.
 ## Options
 
 ```
-run_review.sh <pr-number> --author <claude|codex> [options] [-- <extra instructions>]
+run_review.sh <pr-number> --author <claude|codex|copilot> [options] [-- <extra instructions>]
 ```
 
 | Option | Notes |
 |--------|-------|
-| `--author <claude\|codex>` | The agent asking for the review (required) |
-| `--reviewer <claude\|codex>` | The reviewer |
+| `--author <claude\|codex\|copilot>` | The agent asking for the review (required) |
+| `--reviewer <claude\|codex\|copilot>` | The reviewer |
 | `--model <model>`, `--effort <effort>` | The reviewer's model and reasoning effort |
 | `--extra-review` | Run one review beyond `MAX_REVIEWS`, only after the user approved it. Rejected (exit 1) while the PR has fewer than `MAX_REVIEWS` cross-reviews. The success output then shows a count above the limit, e.g. `review-count: 4/3` |
 | others | Passed to the `run-reviewer` skill as they are; its options reference lists them and which reviewer takes each. Not available here: `--check`, `--prompt-file`, `--output-file`, `--log-file` |
@@ -56,7 +56,7 @@ Settings:
 | Key | Meaning |
 |-----|---------|
 | `REVIEW_LANGUAGE` | Language of the review comment, as an English name (`Japanese`, `English`, ...) |
-| `MAX_REVIEWS`     | Maximum cross-reviews per PR (Codex + Claude combined) |
+| `MAX_REVIEWS`     | Maximum cross-reviews per PR (all reviewers combined) |
 | `REVIEW_BODY_DIR` | Directory for the comment body file `pr-<number>-review-<agent>.md`; relative paths start at the repository root. The script creates it and passes the exact file path in the prompt, single-quoted in the post command, so the path must not contain `'` or the quotes PowerShell treats alike, U+2018 to U+201B (exit 1 before any GitHub lookup) |
 | `REVIEW_BODY_NOT_IGNORED` | `error` / `warn`: what to do when that file is not ignored by git |
 | `REVIEW_BODY_PATH_ENFORCED` | `true` / `false`: `post_pr_comment.sh` rejects any other body file (and stdin) |
@@ -66,7 +66,7 @@ The body file is removed after a successful post and kept on failure.
 Before launching the reviewer, the script fetches the review context and puts
 it in the prompt, so the reviewer does not look it up itself: the PR's title
 and body, its linked issues in the same repository (`closingIssuesReferences`),
-on a re-review the body of the latest cross-review (either agent), and the
+on a re-review the body of the latest cross-review (any agent), and the
 diff range with its `git diff --stat`. The first review's range starts at
 `git merge-base <baseRefOid> <headRefOid>`; when that fails, the script runs
 `git fetch --no-tags --quiet origin <baseRefName>` once and tries again. A
@@ -79,14 +79,15 @@ base that is still missing prints `error: failed to find the merge base of
 The prompt reaches the reviewer through stdin (a temp file that is always
 removed), not the command line, so a long context cannot exceed the Windows
 command-line limit. The post command in the prompt is
-`bash '<post script>' <pr> '<body file>' <agent>`, except for Codex on Windows
-(`cygpath` available), whose PowerShell may not have Git Bash on its `PATH`:
-it gets `& '<Git for Windows root>/bin/bash.exe' '<post script>' <pr> '<body file>' codex`.
+`bash '<post script>' <pr> '<body file>' <agent>`, except for Codex and
+Copilot on Windows (`cygpath` available), whose PowerShell may not have Git
+Bash on its `PATH`: they get
+`& '<Git for Windows root>/bin/bash.exe' '<post script>' <pr> '<body file>' <agent>`.
 The root comes from `cygpath -m /`. The `bin/bash.exe` wrapper sets up PATH
 for commands such as `dirname`, which `usr/bin/bash.exe` can leave unavailable.
 If the wrapper is missing, the review script exits 1 before querying GitHub
 with `error: Git for Windows bash not found: <path>` on stderr.
-For this PowerShell command, the prompt tells Codex to request escalated
+For this PowerShell command, the prompt tells Codex (not Copilot) to request escalated
 permissions on the first attempt when its sandbox is other than
 `danger-full-access`.
 
@@ -117,8 +118,8 @@ It reports `review-latest-findings: none` without a review, or
 | 2 | GitHub lookup failed (PR head, comment history, or review context) or merge base not found |
 | 124 | Codex hard timeout |
 | 125 | Codex heartbeat timeout (hang suspected) |
-| 75 | The reviewer stopped on its usage limit (`reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>` on stdout) |
-| other | Exit status of `codex exec` / `claude -p` |
+| 75 | The reviewer, other than copilot, stopped on its usage limit (`reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>` on stdout) |
+| other | Exit status of `codex exec` / `claude -p` / `copilot` |
 
 ## post_pr_comment.sh
 
@@ -130,10 +131,10 @@ malformed counts prevent posting and exit 1 with this stderr message:
 
 The footer also records the model and reasoning effort the review wrapper
 launched the reviewer with (after `--model` / `--effort` and config are
-applied):
+applied; `default` when Copilot CLI decided):
 
 ```text
-_Reviewed by <Codex|Claude>. Posted via pr-cross-review skill._
+_Reviewed by <Codex|Claude|Copilot>. Posted via pr-cross-review skill._
 Reviewer model: <model>
 Reasoning effort: <effort>
 Reviewed commit: <sha>

@@ -3,8 +3,10 @@
 # current checkout's repository, and confirm that it posted the review comment.
 #
 # Usage:
-#   run_review.sh <pr-number> --author <claude|codex> [--reviewer <claude|codex>]
+#   run_review.sh <pr-number> --author <agent> [--reviewer <agent>]
 #                 [--extra-review] [options] [-- <extra instructions>]
+#
+#   <agent>: claude | codex | copilot
 #
 #   --author <agent>     The agent asking for the review (required)
 #   --extra-review       Run one user-approved review beyond MAX_REVIEWS
@@ -19,7 +21,7 @@ script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
 
 if [ "$#" -lt 1 ]; then
-    die "usage: $0 <pr-number> --author <claude|codex> [options] [-- <extra instructions>]"
+    die "usage: $0 <pr-number> --author <claude|codex|copilot> [options] [-- <extra instructions>]"
 fi
 
 pr_number=$1

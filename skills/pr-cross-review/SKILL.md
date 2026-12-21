@@ -11,12 +11,12 @@ of the current repository. Run the script from the repository root (it uses `gh`
 the current checkout).
 
 ```
-bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex>
+bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex|copilot>
 ```
 
 - `--author` (required): yourself, the agent asking for the review: `claude`
-  for Claude Code, `codex` for Codex.
-- `--reviewer <claude|codex>`, `--model <model>`, `--effort <effort>`: who
+  for Claude Code, `codex` for Codex, `copilot` for GitHub Copilot.
+- `--reviewer <claude|codex|copilot>`, `--model <model>`, `--effort <effort>`: who
   reviews. Each one omitted takes its configured default.
 - `-- <text>` at the end adds instructions to the review prompt (for example
   what to focus on).
@@ -79,8 +79,8 @@ need to read the review comment.
 
 - The first review covers the whole PR; later reviews cover only commits added
   since the previous review. Re-running without new commits is rejected.
-- At most `MAX_REVIEWS` (the effective setting) cross-reviews per PR, Codex and
-  Claude combined; `review-count: <count>/<max>` prints it.
+- At most `MAX_REVIEWS` (the effective setting) cross-reviews per PR, all
+  reviewers combined; `review-count: <count>/<max>` prints it.
 - Extra review beyond the limit: only when the user approved one more review
   for this PR, add `--extra-review` to the review script. It runs exactly one
   review and is rejected while the PR is still below the limit. Each further

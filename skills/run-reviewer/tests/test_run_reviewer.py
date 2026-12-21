@@ -1,10 +1,11 @@
-"""Tests for the run-reviewer scripts, using fake codex/claude commands.
+"""Tests for the run-reviewer scripts, using fake codex/claude/copilot commands.
 
 Run with: uv run --no-project --with pytest -m pytest skills/run-reviewer/tests
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,8 @@ import pytest
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 REVIEWERS = ["claude", "codex"]
-AUTHOR_FOR = {"claude": "codex", "codex": "claude"}
+AUTHOR_FOR = {"claude": "codex", "codex": "claude", "copilot": "copilot"}
+COPILOT_ARGUMENTS = "--output-format json --no-ask-user --disable-builtin-mcps"
 CODEX_DISABLED_FEATURES = (
     "--disable memories --disable plugins --disable apps --disable computer_use "
     "--disable browser_use --disable image_generation -c mcp_servers={}"
@@ -46,7 +48,8 @@ fake_reviewer() {
 }
 claude() { fake_reviewer "$@"; }
 codex() { fake_reviewer "$@"; }
-export -f fake_reviewer claude codex
+copilot() { fake_reviewer "$@"; }
+export -f fake_reviewer claude codex copilot
 bash "$@"
 """
 
@@ -130,6 +133,16 @@ def final_message(reviewer: str, text: str) -> dict[str, str]:
     return {"message": text} if reviewer == "codex" else {"stdout": text}
 
 
+def copilot_events(*contents: str) -> str:
+    """Return Copilot's JSONL output with one `assistant.message` event for each content."""
+    events: list[dict[str, object]] = [{"type": "session.start", "data": {"content": "not a message"}}]
+    for content in contents:
+        events.append({"type": "assistant.message_delta", "data": {"deltaContent": content}})
+        events.append({"type": "assistant.message", "data": {"messageId": "m", "content": content, "toolRequests": []}})
+    events.append({"type": "result", "exitCode": 0})
+    return "".join(json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n" for event in events)
+
+
 def reviewer_error(reviewer: str, message: str) -> str:
     """Format an error message the way each reviewer CLI ends its log."""
     if reviewer == "codex":
@@ -151,6 +164,9 @@ def reviewer_error(reviewer: str, message: str) -> str:
         (("--author", "claude", "--reviewer", "claude"), "reviewer: claude\nmodel: opus\neffort: medium\n"),
         (("--author", "codex", "--reviewer", "codex", "--model", "m", "--effort", "low", "--sandbox", "read-only"),
          "reviewer: codex\nmodel: m\neffort: low\nsandbox: read-only\n"),
+        (("--author", "copilot"), "reviewer: copilot\nmodel: default\neffort: default\n"),
+        (("--author", "claude", "--reviewer", "copilot", "--model", "m", "--effort", "low"),
+         "reviewer: copilot\nmodel: m\neffort: low\n"),
     ],
 )
 def test_check_prints_effective_values(
@@ -174,11 +190,28 @@ def test_local_config_changes_the_default_reviewer(skill: Path, tmp_path: Path) 
 
 
 @pytest.mark.parametrize(
+    ("author", "setting", "reviewer"),
+    [("copilot", "REVIEWER_FOR_COPILOT=claude\n", "claude"), ("claude", "REVIEWER_FOR_CLAUDE=copilot\n", "copilot"),
+     ("codex", "REVIEWER_FOR_CODEX=copilot\n", "copilot")],
+)
+def test_copilot_as_configured_author_and_reviewer(
+    skill: Path, tmp_path: Path, author: str, setting: str, reviewer: str
+) -> None:
+    """Copilot can ask any agent for a review and be the reviewer of any agent."""
+    write_local_config(skill, setting)
+    result = run(skill, tmp_path, "--author", author, "--check")
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith(f"reviewer: {reviewer}\n")
+
+
+@pytest.mark.parametrize(
     ("arguments", "error"),
     [
         (("--check",), "--author is required"),
-        (("--author", "gemini", "--check"), "--author must be one of: claude codex; got: gemini"),
-        (("--author", "claude", "--reviewer", "gemini", "--check"), "--reviewer must be one of: claude codex; got: gemini"),
+        (("--author", "gemini", "--check"), "--author must be one of: claude codex copilot; got: gemini"),
+        (("--author", "claude", "--reviewer", "gemini", "--check"),
+         "--reviewer must be one of: claude codex copilot; got: gemini"),
         (("--author", "claude", "--check", "--bogus"), "unknown option: --bogus"),
         (("--author",), "--author requires a value"),
         (("--author", "claude", "--check", "--permission-mode", "plan"),
@@ -186,6 +219,16 @@ def test_local_config_changes_the_default_reviewer(skill: Path, tmp_path: Path) 
         (("--author", "codex", "--check", "--sandbox", "read-only"), "--sandbox is not supported by the claude reviewer"),
         (("--author", "codex", "--check", "--approve-for-me"),
          "--approve-for-me is not supported by the claude reviewer"),
+        *(
+            (("--author", "copilot", "--check", *option), f"{option[0]} is not supported by the copilot reviewer")
+            for option in (("--sandbox", "read-only"), ("--network-access", "false"), ("--approve-for-me",),
+                           ("--timeout-seconds", "1"), ("--heartbeat-timeout-seconds", "1"))
+        ),
+        *(
+            (("--author", "copilot", *mode, "--permission-mode", "plan"),
+             "copilot permission mode must be one of: allow-all assisted; got: plan")
+            for mode in (("--check",), ("--prompt-file", "prompt.txt"))
+        ),
         (("--author", "claude", "--check", "--timeout-seconds", "0"), "timeout seconds must be a positive integer, got: 0"),
         (("--author", "claude", "--check", "--log-file", "x"),
          "--check cannot be combined with --prompt-file, --output-file, or --log-file"),
@@ -208,7 +251,8 @@ def test_invalid_arguments(skill: Path, tmp_path: Path, arguments: tuple[str, ..
         ("# ok\nCODEX_MODEL=a\nCODEX_MODEL=b\n", "config.local.conf: line 3: duplicate key: CODEX_MODEL"),
         ("CLAUDE_MODEL=  \n", "config.local.conf: line 1: empty value for CLAUDE_MODEL"),
         ("CLAUDE_MODEL\n", "config.local.conf: line 1: expected KEY=value"),
-        ("REVIEWER_FOR_CODEX=gemini\n", "REVIEWER_FOR_CODEX must be one of: claude codex; got: gemini"),
+        ("REVIEWER_FOR_CODEX=gemini\n", "REVIEWER_FOR_CODEX must be one of: claude codex copilot; got: gemini"),
+        ("REVIEWER_FOR_COPILOT=gemini\n", "REVIEWER_FOR_COPILOT must be one of: claude codex copilot; got: gemini"),
     ],
 )
 def test_invalid_settings(skill: Path, tmp_path: Path, text: str, reason: str) -> None:
@@ -227,27 +271,29 @@ def test_local_config_is_ignored_by_git() -> None:
     assert result.returncode == 0
 
 
+@pytest.mark.parametrize("author", ["claude", "copilot"])
 @pytest.mark.parametrize("arguments", [("--check",), ("--prompt-file", "prompt.txt")])
-def test_nested_launch_is_rejected(skill: Path, tmp_path: Path, arguments: tuple[str, ...]) -> None:
+def test_nested_launch_is_rejected(skill: Path, tmp_path: Path, arguments: tuple[str, ...], author: str) -> None:
     """A reviewer cannot launch another reviewer."""
     (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
-    result = run(skill, tmp_path, "--author", "claude", *arguments, environment={"RUN_REVIEWER_IN_PROGRESS": "1"})
+    result = run(skill, tmp_path, "--author", author, *arguments, environment={"RUN_REVIEWER_IN_PROGRESS": "1"})
 
     assert result.returncode == 1
     assert "nested review launch is not allowed" in result.stderr
     assert captured(tmp_path) == ""
 
 
-def test_missing_cli_is_reported(skill: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize(("author", "reviewer"), [("claude", "codex"), ("copilot", "copilot")])
+def test_missing_cli_is_reported(skill: Path, tmp_path: Path, author: str, reviewer: str) -> None:
     """--check fails when the reviewer's CLI is not installed."""
     tools = find_bash()
     result = subprocess.run(
-        [tools, "-c", 'command() { [ "$*" = "-v codex" ] && return 1; builtin command "$@"; }; export -f command; bash "$@"',
-         "harness", (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", "claude", "--check"],
+        [tools, "-c", 'command() { [ "$*" = "-v $MISSING" ] && return 1; builtin command "$@"; }; export -f command; bash "$@"',
+         "harness", (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", author, "--check"],
         cwd=tmp_path, check=False, capture_output=True, text=True, encoding="utf-8",
-        env={key: value for key, value in os.environ.items() if key != "RUN_REVIEWER_IN_PROGRESS"},
+        env={**{key: value for key, value in os.environ.items() if key != "RUN_REVIEWER_IN_PROGRESS"}, "MISSING": reviewer},
     )
-    assert (result.returncode, result.stderr) == (1, "error: codex command not found in PATH\n")
+    assert (result.returncode, result.stderr) == (1, f"error: {reviewer} command not found in PATH\n")
 
 
 # Launch
@@ -266,6 +312,10 @@ def test_missing_cli_is_reported(skill: Path, tmp_path: Path) -> None:
          f"-c sandbox_workspace_write.network_access=false {CODEX_DISABLED_FEATURES} -"),
         ("claude", (), "-p --model opus --effort medium --permission-mode bypassPermissions"),
         ("claude", ("--permission-mode", "plan", "--effort", "max"), "-p --model opus --effort max --permission-mode plan"),
+        ("copilot", (), f"{COPILOT_ARGUMENTS} --allow-all"),
+        ("copilot", ("--permission-mode", "assisted", "--model", "default", "--effort", "default"),
+         f"{COPILOT_ARGUMENTS} --assisted-approval"),
+        ("copilot", ("--model", "m", "--effort", "high"), f"{COPILOT_ARGUMENTS} --allow-all --model m --effort high"),
     ],
 )
 def test_launch_arguments_prompt_and_environment(
@@ -327,6 +377,58 @@ def test_failed_reviewer_dumps_a_bounded_log(skill: Path, tmp_path: Path, review
     assert dump[0] == f"{lines[11][:300]}... [truncated {len(lines[11]) - 300} chars]"
     assert dump[-1] == "short-final-line"
     assert (tmp_path / "log").read_text(encoding="utf-8").splitlines() == lines
+
+
+def test_copilot_settings_reach_the_launch(skill: Path, tmp_path: Path) -> None:
+    """The Copilot keys set the launch arguments."""
+    write_local_config(skill, "COPILOT_MODEL=m\nCOPILOT_EFFORT=low\nCOPILOT_PERMISSION_MODE=assisted\n")
+    result = launch(skill, tmp_path, "copilot")
+
+    assert result.returncode == 0, result.stderr
+    assert captured(tmp_path).startswith(f"args: {COPILOT_ARGUMENTS} --assisted-approval --model m --effort low\n")
+
+
+@pytest.mark.parametrize("ensure_ascii", [False, True])
+def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path, ensure_ascii: bool) -> None:
+    """Only the last message reaches the output file, as the text it stands for; the log keeps both streams."""
+    text = 'Line "one"\n\ttab \\ back\\nslash C:\\new\\u0041 100%s\n日本語 é 😀 {"content":"x"}\n\nreview-findings: must=0 optional=1'
+    output = copilot_events("I will look at the diff.", text)
+    if ensure_ascii:
+        output = "".join(json.dumps(json.loads(line), separators=(",", ":")) + "\n" for line in output.splitlines())
+    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md", "--log-file", "log",
+                    stderr="NOISE\n", stdout=output)
+
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+    assert (tmp_path / "out.md").read_bytes().decode("utf-8") == text + "\n"
+    assert (tmp_path / "log").read_text(encoding="utf-8") == f"NOISE\n---- reviewer stdout ----\n{output}"
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("output", [copilot_events(), copilot_events("Interim remark.", ""), "plain text\n", ""])
+def test_copilot_without_a_final_message(skill: Path, tmp_path: Path, output: str) -> None:
+    """Without a message, or when the last one is empty, the output file stays as it was."""
+    (tmp_path / "out.md").write_text("old", encoding="utf-8")
+    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md", stdout=output)
+
+    assert (result.returncode, result.stdout) == (1, "")
+    assert "error: the reviewer returned no final message\n" in result.stderr
+    assert (tmp_path / "out.md").read_text(encoding="utf-8") == "old"
+
+
+@pytest.mark.parametrize("stream", ["stdout", "stderr"])
+def test_copilot_failure_is_never_a_usage_limit(skill: Path, tmp_path: Path, stream: str) -> None:
+    """Copilot's own exit status is returned with the log tail, whatever the message says."""
+    message = "You've hit your usage limit, resets 10:10am"
+    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md", "--log-file", "log",
+                    exit_code=3, **{stream: f"{message}\n"})
+
+    assert (result.returncode, result.stdout) == (3, "")
+    assert result.stderr.startswith("error: copilot exited with status 3\n")
+    assert message in result.stderr
+    assert not (tmp_path / "out.md").exists()
+    result = run(skill, tmp_path, "copilot", "log", script="diagnose_log.sh")
+    assert (result.returncode, result.stdout) == (0, "")
+    assert message in result.stderr
 
 
 def test_codex_exit_is_noticed_within_a_second(skill: Path, tmp_path: Path) -> None:
