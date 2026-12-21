@@ -1,10 +1,11 @@
-"""Tests for the local-cross-review scripts, using real git and fake codex/claude commands.
+"""Tests for the local-cross-review scripts, using real git and fake codex/claude/copilot commands.
 
 Run with: uv run --no-project --with pytest -m pytest skills/local-cross-review/tests
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -38,7 +39,11 @@ fake_reviewer() {
 }
 claude() { fake_reviewer "$@"; }
 codex() { fake_reviewer "$@"; }
-export -f gh fake_reviewer claude codex
+copilot() {
+    local FAKE_REVIEW_FILE=$FAKE_EVENTS_FILE
+    fake_reviewer "$@"
+}
+export -f gh fake_reviewer claude codex copilot
 bash "$@"
 """
 
@@ -111,6 +116,11 @@ class Repo:
             setup: str = "", exit_code: int = 0, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
         """Run a script of the skill with a fake reviewer returning the review."""
         (self.files / "review").write_text(review, encoding="utf-8", newline="\n")
+        # Copilot prints JSON events, with a remark before the review.
+        (self.files / "events").write_text("".join(
+            json.dumps({"type": "assistant.message", "data": {"content": content}}, separators=(",", ":")) + "\n"
+            for content in ("INTERIM-REMARK", review.rstrip("\n"))
+        ), encoding="utf-8", newline="\n")
         (self.files / "capture").unlink(missing_ok=True)
         temp_dir = self.files / "temp"
         temp_dir.mkdir(exist_ok=True)
@@ -123,6 +133,7 @@ class Repo:
                 "FAKE_GH_FILE": (self.files / "gh").as_posix(),
                 "FAKE_CAPTURE_FILE": (self.files / "capture").as_posix(),
                 "FAKE_REVIEW_FILE": (self.files / "review").as_posix(),
+                "FAKE_EVENTS_FILE": (self.files / "events").as_posix(),
                 "FAKE_ACTION": action, "FAKE_SETUP": setup, "FAKE_LOG": log, "FAKE_EXIT_CODE": str(exit_code),
             },
         )
@@ -161,7 +172,8 @@ SECOND = "docs/reviews/feature/a/review-2.md"
 @pytest.mark.parametrize(
     ("author", "header"),
     [("claude", "reviewer: codex\nmodel: gpt-6.2-sol\neffort: high\n"),
-     ("codex", "reviewer: claude\nmodel: opus\neffort: medium\n")],
+     ("codex", "reviewer: claude\nmodel: opus\neffort: medium\n"),
+     ("copilot", "reviewer: copilot\nmodel: default\neffort: default\n")],
 )
 def test_first_review_is_saved(repo: Repo, author: str, header: str) -> None:
     """The review is saved in the documented format; neither gh nor a commit is involved."""

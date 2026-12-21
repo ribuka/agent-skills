@@ -1,4 +1,4 @@
-"""Tests for the pr-cross-review scripts, using fake gh/codex/claude commands.
+"""Tests for the pr-cross-review scripts, using fake gh/codex/claude/copilot commands.
 
 Run with: uv run --with pytest -m pytest <skill-dir>/tests
 """
@@ -201,8 +201,9 @@ fake_reviewer() {
 
 claude() { fake_reviewer "$@"; }
 codex() { fake_reviewer "$@"; }
+copilot() { fake_reviewer "$@"; }
 
-export -f gh context_lookup git fake_reviewer claude codex
+export -f gh context_lookup git fake_reviewer claude codex copilot
 if [ "$REVIEW_FAKE_CYGPATH" = "true" ]; then
     export -f cygpath
 else
@@ -255,10 +256,10 @@ def run_review_script(
 ) -> subprocess.CompletedProcess[str]:
     """Run a script with deterministic fake CLI and GitHub commands.
 
-    target is the reviewer ("claude" or "codex") of run_review.sh, reached
-    through the default for the other agent as the author, or a script name.
+    target is the reviewer ("claude", "codex", or "copilot") of run_review.sh,
+    reached through the default for an author, or a script name.
     """
-    authors = {"claude": "codex", "codex": "claude"}
+    authors = {"claude": "codex", "codex": "claude", "copilot": "copilot"}
     git = shutil.which("git")
     assert git is not None
     subprocess.run([git, "init", "-q", str(tmp_path)], check=True)
@@ -294,7 +295,7 @@ def run_review_script(
         "REVIEW_EXISTING_COMMITS": " ".join(existing_review_commits),
         "REVIEW_HEAD_COMMIT": head_commit,
         "REVIEW_API_FAILURE_AFTER": str(api_failure_after_review).lower(),
-        "REVIEW_AGENT_LABEL": "Claude" if target == "claude" else "Codex",
+        "REVIEW_AGENT_LABEL": {"claude": "Claude", "copilot": "Copilot"}.get(target, "Codex"),
         "REVIEW_EXISTING_FINDINGS": existing_findings,
         "REVIEW_RUN_POST": str(run_post).lower(),
         "REVIEW_FAKE_CYGPATH": str(fake_cygpath).lower(),
@@ -400,6 +401,7 @@ def test_history_parses_real_footer_counts_and_historical_reviews(tmp_path: Path
         {"id": 3, "html_url": "ordinary", "body": "review-findings: must=0 optional=0"},
         {"id": 4, "html_url": "crlf", "body": (footer + "\nreview-findings: must=12 optional=3\n").replace("\n", "\r\n")},
         {"id": 5, "html_url": "model", "body": reviewer_footer + "\nreview-findings: must=2 optional=1\n"},
+        {"id": 7, "html_url": "copilot", "body": footer.replace("Claude", "Copilot") + "\nreview-findings: must=1 optional=0\n"},
         {"id": 6, "html_url": "model-crlf", "body": (reviewer_footer + "\nreview-findings: must=0 optional=0\n").replace("\n", "\r\n")},
     ]
     fixtures = tmp_path / "comments.json"
@@ -420,6 +422,7 @@ list_review_history owner/repo 123
         f"2\tnew\t{HEAD_COMMIT}\tClaude\tmust=0 optional=4",
         f"4\tcrlf\t{HEAD_COMMIT}\tClaude\tmust=12 optional=3",
         f"5\tmodel\t{HEAD_COMMIT}\tCodex\tmust=2 optional=1",
+        f"7\tcopilot\t{HEAD_COMMIT}\tCopilot\tmust=1 optional=0",
         f"6\tmodel-crlf\t{HEAD_COMMIT}\tCodex\tmust=0 optional=0",
     ]
 
@@ -819,6 +822,7 @@ gh() {
         "pr comment")
             while [ "$#" -gt 0 ]; do
                 if [ "$1" = "--body-file" ]; then
+                    echo "gh-app-profile: $GH_APP_PROFILE" >&2
                     cat "$2"
                     return 0
                 fi
@@ -831,7 +835,7 @@ gh() {
 }
 
 export -f gh
-bash "$POST_SCRIPT" 123 "$REVIEW_BODY_FILE" claude <<<"stdin body"
+bash "$POST_SCRIPT" 123 "$REVIEW_BODY_FILE" "$POST_AGENT" <<<"stdin body"
 """
 
 
@@ -843,6 +847,7 @@ def run_post_comment_script(
     body: str = "review body\nreview-findings: must=1 optional=2\n",
     reviewer_model: str | None = "opus",
     reviewer_effort: str | None = "medium",
+    agent: str = "claude",
 ) -> subprocess.CompletedProcess[str]:
     """Run post_pr_comment.sh with a fake GitHub CLI.
 
@@ -854,6 +859,7 @@ def run_post_comment_script(
     environment = {
         **os.environ,
         "POST_SCRIPT": (SCRIPTS_DIR / "post_pr_comment.sh").as_posix(),
+        "POST_AGENT": agent,
         "REVIEW_BODY_FILE": body_arg if body_arg is not None else body_file.as_posix(),
         "PR_CROSS_REVIEW_BODY_FILE": body_file.as_posix(),
     }
@@ -876,6 +882,21 @@ def run_post_comment_script(
         capture_output=True,
         text=True,
         encoding="utf-8",
+    )
+
+
+def test_post_comment_by_copilot(tmp_path: Path) -> None:
+    """Copilot posts with its own signature and GitHub profile, and the `default` it was launched with."""
+    result = run_post_comment_script(
+        tmp_path, HEAD_COMMIT, agent="copilot", reviewer_model="default", reviewer_effort="default"
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "gh-app-profile: copilot\n" in result.stderr
+    assert result.stdout.endswith(
+        "\n\n_Reviewed by Copilot. Posted via pr-cross-review skill._\n"
+        "Reviewer model: default\nReasoning effort: default\n"
+        f"Reviewed commit: {HEAD_COMMIT}\nreview-findings: must=1 optional=2\n"
     )
 
 
@@ -1347,19 +1368,19 @@ def reviewer_args(stdout: str) -> str:
 
 
 @pytest.mark.parametrize("fake_cygpath", [False, True])
-@pytest.mark.parametrize("target", REVIEWERS)
+@pytest.mark.parametrize("target", [*REVIEWERS, "copilot"])
 def test_post_command_form_follows_reviewer_shell(
     tmp_path: Path, target: str, fake_cygpath: bool
 ) -> None:
-    """Codex on Windows calls bash by its absolute path with `&`; other reviewers call `bash`."""
+    """Codex and Copilot on Windows call bash by its absolute path with `&`; other reviewers call `bash`."""
     result = run_review_script(tmp_path, target, post_comment=True, fake_cygpath=fake_cygpath)
     assert result.returncode == 0, result.stderr
     match = POST_COMMAND_LINE.search(result.stdout)
     assert match is not None
     agent = target
-    if target == "codex" and fake_cygpath:
+    if target != "claude" and fake_cygpath:
         wrapper = (tmp_path / "Git for Windows" / "bin" / "bash.exe").as_posix()
-        assert re.fullmatch(rf"& '{re.escape(wrapper)}' '[^']*post_pr_comment\.sh' 123 '[^']*' codex", match.group(1))
+        assert re.fullmatch(rf"& '{re.escape(wrapper)}' '[^']*post_pr_comment\.sh' 123 '[^']*' {agent}", match.group(1))
     else:
         assert re.match(rf"^bash '[^']*post_pr_comment\.sh' 123 '[^']*' {agent}$", match.group(1))
 
@@ -1429,6 +1450,7 @@ def test_post_command_rejects_missing_git_for_windows_bash(tmp_path: Path) -> No
         ("codex", True, "danger-full-access", False),
         ("codex", False, "workspace-write", False),
         ("claude", True, None, False),
+        ("copilot", True, None, False),
     ],
 )
 def test_post_command_requests_escalation_for_sandboxed_windows_codex(
@@ -1657,6 +1679,7 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     [
         (("--author", "claude", "--reviewer", "claude"), "claude"),
         (("--reviewer", "codex", "--author", "codex"), "codex"),
+        (("--author", "claude", "--reviewer", "copilot"), "copilot"),
     ],
 )
 def test_reviewer_argument_wins_over_the_default(
@@ -1671,7 +1694,18 @@ def test_reviewer_argument_wins_over_the_default(
     assert result.returncode == 0, result.stderr + result.stdout
     assert f"tmp/pr-123-review-{reviewer}.md" in result.stdout
     assert re.search(rf"^Then post it with exactly this command .* {reviewer}$", result.stdout, re.M)
-    assert reviewer_args(result.stdout).startswith("-p " if reviewer == "claude" else "exec ")
+    assert reviewer_args(result.stdout).startswith(
+        {"claude": "-p ", "codex": "exec ", "copilot": "--output-format json "}[reviewer]
+    )
+
+
+def test_copilot_review_is_reported(tmp_path: Path) -> None:
+    """A review by Copilot is found by its signature, and gets the launch values `default`."""
+    result = run_review_script(tmp_path, "copilot", post_comment=True, run_post=True)
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "review-posted: https://" in result.stdout
+    assert "reviewer-env: model=default effort=default\n" in result.stdout
 
 
 def test_configured_reviewer_is_used(tmp_path: Path, isolated_skill: Path) -> None:

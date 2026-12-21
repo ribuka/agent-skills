@@ -24,7 +24,7 @@
 #     PR_CROSS_REVIEW_REVIEWER_EFFORT).
 #
 # Usage:
-#   post_pr_comment.sh <pr-number> <body-file> <codex|claude>
+#   post_pr_comment.sh <pr-number> <body-file> <claude|codex|copilot>
 #
 # <body-file> is the path to a text file containing the Markdown comment
 # body. Use "-" to read the body from stdin instead (rejected while
@@ -38,7 +38,7 @@ load_config REVIEW_BODY_PATH_ENFORCED
 require_choice REVIEW_BODY_PATH_ENFORCED "$REVIEW_BODY_PATH_ENFORCED" true false
 
 if [ "$#" -ne 3 ]; then
-    echo "usage: $0 <pr-number> <body-file> <codex|claude>" >&2
+    echo "usage: $0 <pr-number> <body-file> <claude|codex|copilot>" >&2
     exit 1
 fi
 
@@ -73,8 +73,9 @@ fi
 case "$agent" in
     codex) agent_label="Codex" ;;
     claude) agent_label="Claude" ;;
+    copilot) agent_label="Copilot" ;;
     *)
-        echo "error: <agent> must be 'codex' or 'claude', got: $agent" >&2
+        echo "error: <agent> must be 'claude', 'codex', or 'copilot', got: $agent" >&2
         exit 1
         ;;
 esac

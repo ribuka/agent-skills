@@ -12,12 +12,12 @@ the current branch. The script saves the review to
 replies and commit the file, so that the review stays in the history.
 
 ```
-bash ~/.agents/skills/local-cross-review/scripts/run_review.sh --author <claude|codex> [--issue <file>]...
+bash ~/.agents/skills/local-cross-review/scripts/run_review.sh --author <claude|codex|copilot> [--issue <file>]...
 ```
 
 - `--author` (required): yourself, the agent asking for the review: `claude`
-  for Claude Code, `codex` for Codex.
-- `--reviewer <claude|codex>`, `--model <model>`, `--effort <effort>`: who
+  for Claude Code, `codex` for Codex, `copilot` for GitHub Copilot.
+- `--reviewer <claude|codex|copilot>`, `--model <model>`, `--effort <effort>`: who
   reviews. Each one omitted takes its configured default.
 - `--issue <file>`: a markdown file with the specification or acceptance
   criteria (e.g. under `docs/issues/`). Repeatable. Files are never searched

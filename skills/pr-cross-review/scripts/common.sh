@@ -131,6 +131,7 @@ review_agent_label() {
     case "$1" in
         codex) printf '%s\n' 'Codex' ;;
         claude) printf '%s\n' 'Claude' ;;
+        copilot) printf '%s\n' 'Copilot' ;;
         *)
             echo "error: unknown review agent: $1" >&2
             return 1
@@ -147,7 +148,7 @@ list_review_history() {
     local pr_number=$2
     local jq_filter
 
-    jq_filter='.[] | (.body | try capture("_Reviewed by (?<agent>Codex|Claude)\\. Posted via pr-cross-review skill\\._\\r?\\n(?:Reviewer model: [^\\r\\n]+\\r?\\nReasoning effort: [^\\r\\n]+\\r?\\n)?Reviewed commit: (?<sha>[0-9a-fA-F]{40})(?:\\r?\\nreview-findings: (?<findings>must=[0-9]+ optional=[0-9]+))?\\r?\\n?$") catch empty) as $footer | [.id, .html_url, $footer.sha, $footer.agent, ($footer.findings // "unknown")] | @tsv'
+    jq_filter='.[] | (.body | try capture("_Reviewed by (?<agent>Codex|Claude|Copilot)\\. Posted via pr-cross-review skill\\._\\r?\\n(?:Reviewer model: [^\\r\\n]+\\r?\\nReasoning effort: [^\\r\\n]+\\r?\\n)?Reviewed commit: (?<sha>[0-9a-fA-F]{40})(?:\\r?\\nreview-findings: (?<findings>must=[0-9]+ optional=[0-9]+))?\\r?\\n?$") catch empty) as $footer | [.id, .html_url, $footer.sha, $footer.agent, ($footer.findings // "unknown")] | @tsv'
     gh api --paginate "repos/${repo}/issues/${pr_number}/comments" --jq "$jq_filter"
 }
 
@@ -203,7 +204,7 @@ find_new_review_comments() {
 # prepare_review_context <repo> <pr-number> <agent> <extra-review: true|false>
 # Sets REVIEW_HEAD_COMMIT, REVIEW_COUNT, PREVIOUS_REVIEW_COMMIT,
 # PREVIOUS_REVIEW_COMMENT_ID, PREVIOUS_REVIEW_URL (the latest cross-review of
-# either agent) and REVIEW_COMMENT_IDS_BEFORE, and rejects the run when the PR has no commits
+# any agent) and REVIEW_COMMENT_IDS_BEFORE, and rejects the run when the PR has no commits
 # since the previous review, or when it already reached MAX_REVIEWS (without
 # --extra-review) or has not reached it yet (with --extra-review).
 prepare_review_context() {
@@ -384,16 +385,16 @@ prepare_body_file() {
 }
 
 # set_post_runner <agent> -- sets REVIEW_POST_RUNNER, the start of the post
-# command the reviewer runs. Codex on Windows runs it in PowerShell, whose PATH
-# (from Codex's shell environment policy) may not include Git Bash, so it gets
-# Git for Windows' PATH-initializing bash wrapper, invoked with `&`. Every
-# other reviewer gets plain `bash`, which runs in both bash and PowerShell.
+# command the reviewer runs. Codex and Copilot on Windows run it in PowerShell,
+# whose PATH may not include Git Bash, so they get Git for Windows'
+# PATH-initializing bash wrapper, invoked with `&`. Claude gets plain `bash`,
+# which runs in both bash and PowerShell.
 set_post_runner() {
     local bash_path
     local git_root
     local quoted
     REVIEW_POST_RUNNER="bash"
-    if [ "$1" = "codex" ] && command -v cygpath >/dev/null 2>&1; then
+    if [ "$1" != "claude" ] && command -v cygpath >/dev/null 2>&1; then
         git_root=$(cygpath -m /)
         bash_path="${git_root%/}/bin/bash.exe"
         [ -f "$bash_path" ] || die "Git for Windows bash not found: ${bash_path}"
@@ -438,7 +439,7 @@ build_review_prompt() {
     post_command="${REVIEW_POST_RUNNER} $(quoted_native_path "$post_script") ${pr_number} $(quoted_native_path "$REVIEW_BODY_FILE") ${agent}"
     REVIEW_PROMPT+=$'\n'"When the review is done, write the comment body to exactly this file (its directory already exists; do not write it anywhere else): ${body_file}"
     REVIEW_PROMPT+=$'\n'"Then post it with exactly this command (do not use \`gh pr comment\` directly): ${post_command}"
-    if [[ "$REVIEW_POST_RUNNER" == '& '* ]] && [ "$codex_sandbox" != "danger-full-access" ]; then
+    if [ "$agent" = "codex" ] && [[ "$REVIEW_POST_RUNNER" == '& '* ]] && [ "$codex_sandbox" != "danger-full-access" ]; then
         REVIEW_PROMPT+=$'\n'"Run the post command outside the sandbox from the first attempt (request escalated permissions): it needs network access and the GitHub credentials, and it fails inside the sandbox."
     fi
     REVIEW_PROMPT+=$'\n'"Run the post command right after writing the file, in the same tool call when your tools allow it, and do not read the post script first. When the post succeeds, reply with only the comment URL."
