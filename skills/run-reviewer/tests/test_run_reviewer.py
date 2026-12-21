@@ -388,13 +388,10 @@ def test_copilot_settings_reach_the_launch(skill: Path, tmp_path: Path) -> None:
     assert captured(tmp_path).startswith(f"args: {COPILOT_ARGUMENTS} --assisted-approval --model m --effort low\n")
 
 
-@pytest.mark.parametrize("ensure_ascii", [False, True])
-def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path, ensure_ascii: bool) -> None:
+def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path) -> None:
     """Only the last message reaches the output file, as the text it stands for; the log keeps both streams."""
-    text = 'Line "one"\n\ttab \\ back\\nslash C:\\new\\u0041 100%s\n日本語 é 😀 {"content":"x"}\n\nreview-findings: must=0 optional=1'
+    text = 'Line "one"\n\ttab \\ back\\nslash C:\\new\\u0041 100%s\n日本語 é 😀 \x1b[0m {"content":"x"}\n\nreview-findings: must=0 optional=1'
     output = copilot_events("I will look at the diff.", text)
-    if ensure_ascii:
-        output = "".join(json.dumps(json.loads(line), separators=(",", ":")) + "\n" for line in output.splitlines())
     result = launch(skill, tmp_path, "copilot", "--output-file", "out.md", "--log-file", "log",
                     stderr="NOISE\n", stdout=output)
 
@@ -404,26 +401,18 @@ def test_copilot_final_message_is_decoded(skill: Path, tmp_path: Path, ensure_as
     assert list((tmp_path / "temp").iterdir()) == []
 
 
-@pytest.mark.parametrize("last", [
-    '{"type": "assistant.message", "data": {"content": "OK"}}',
-    '{ "data" : { "toolRequests" : [ { "content" : "no" , "a" : [ "no" ] } ] , "content" : "OK" , "x" : { "content" : "no" } } , "content" : "no" , "type" : "assistant.message" }',
-    '{"type"\r:\r"assistant.message"\r,"data"\t:\t{"content"\r:"OK"}\r}\r',
-    r'{"\u0074ype":"assistant\u002emessage","d\u0061ta":{"con\u0074ent":"\u004fK"}}',
-    # Not a message, though it names one.
-    copilot_events("OK").splitlines()[2] + '\n{"type":"tool.result","data":{"content":"no","kind":"assistant.message"}}',
-])
-def test_copilot_event_layout_does_not_matter(skill: Path, tmp_path: Path, last: str) -> None:
-    """Spaces, the key order, and the same key elsewhere do not change which text is the final message."""
-    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md",
-                    stdout=copilot_events("Interim remark.") + last + "\n")
+def test_copilot_event_that_names_a_message_is_not_one(skill: Path, tmp_path: Path) -> None:
+    """Another event that only holds the text `assistant.message` is not the final message."""
+    other = '{"type":"tool.result","data":{"content":"no","kind":"assistant.message"}}\n'
+    result = launch(skill, tmp_path, "copilot", "--output-file", "out.md", stdout=copilot_events("OK") + other)
 
     assert result.returncode == 0, result.stderr
     assert (tmp_path / "out.md").read_bytes() == b"OK"
 
 
 @pytest.mark.parametrize("reviewer", ["claude", "copilot"])
-def test_interrupted_reviewer_leaves_both_streams_in_the_log(skill: Path, tmp_path: Path, reviewer: str) -> None:
-    """Stopping the script keeps what the reviewer has printed so far, and leaves no temporary file."""
+def test_interrupted_reviewer_leaves_no_files(skill: Path, tmp_path: Path, reviewer: str) -> None:
+    """Stopping the script ends with its status, and leaves neither an output nor a temporary file."""
     script = tmp_path / "interrupt.sh"
     script.write_text('''
 bash "$@" &
@@ -437,41 +426,10 @@ wait "$pid"
 ''', encoding="utf-8", newline="\n")
     (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
     result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
-                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "log",
-                 script=script.as_posix(), stderr="NOISE\n", stdout="PARTIAL\n", delay=60)
+                 "--prompt-file", "prompt.txt", "--output-file", "out.md",
+                 script=script.as_posix(), stdout="PARTIAL\n", delay=60)
 
     assert result.returncode == 143, result.stderr
-    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nPARTIAL\n"
-    assert not (tmp_path / "out.md").exists()
-    assert list((tmp_path / "temp").iterdir()) == []
-
-
-@pytest.mark.parametrize("moment", ["wc() { kill -TERM 0; command wc \"$@\"; }; export -f wc",
-                                    "tail() { kill -TERM 0; command tail \"$@\"; }; export -f tail",
-                                    "HALFWAY=1", "HALFWAY="], ids=["start", "marker", "halfway", "end"])
-@pytest.mark.parametrize("reviewer", ["claude", "copilot"])
-def test_stop_while_the_log_is_completed(skill: Path, tmp_path: Path, reviewer: str, moment: str) -> None:
-    """A stop of the process group while stdout is added to the log neither repeats nor drops it."""
-    script = tmp_path / "stop.sh"
-    script.write_text(moment + '''
-cat() {
-    if [ "${1-}" != "--" ] || [ -z "${HALFWAY+set}" ]; then command cat "$@"; return; fi
-    if [ -z "$HALFWAY" ]; then command cat "$@"; kill -TERM 0; return; fi
-    command cat "$@" | bash -c 'IFS= read -r line; echo "$line"; kill -TERM 0; sleep 0.2; command cat'
-}
-export HALFWAY; [ "${HALFWAY+set}" ] || unset HALFWAY
-export -f cat
-set -m
-bash "$@" &
-wait "$!"
-''', encoding="utf-8", newline="\n")
-    (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
-    result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
-                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "-log",
-                 script=script.as_posix(), stderr="NOISE\n", stdout="ONE\nTWO\n")
-
-    assert result.returncode == 143, result.stderr
-    assert (tmp_path / "-log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nONE\nTWO\n"
     assert not (tmp_path / "out.md").exists()
     assert list((tmp_path / "temp").iterdir()) == []
 

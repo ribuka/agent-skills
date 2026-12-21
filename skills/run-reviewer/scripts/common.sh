@@ -188,74 +188,29 @@ append_reviewer_stdout() {
 
 # copilot_final_message -- read Copilot's JSONL output from stdin and print the
 # content of its last `assistant.message` event, with the JSON escapes decoded.
-# Earlier ones are remarks made between tool calls. The events may be
-# written in any way JSON allows. In the C locale awk handles bytes, so UTF-8 text
-# passes through and `%c` prints single bytes.
+# Earlier ones are remarks made between tool calls. Only the form Copilot CLI
+# writes is read: one event per line, no spaces, "type" first, "content" ahead of
+# any nested object, and \u only for control characters (other text is plain UTF-8).
 copilot_final_message() {
     LC_ALL=C awk '
-        function hex4(digits, value, k) {
-            value = 0
-            for (k = 1; k <= 4; k++) {
-                value = value * 16 + index("0123456789abcdef", tolower(substr(digits, k, 1))) - 1
-            }
-            return value
+        /^\{"type":"assistant\.message",/ {
+            message = match($0, /"content":"([^"\\]|\\.)*"/) ? substr($0, RSTART + 11, RLENGTH - 12) : ""
         }
-        function utf8(code) {
-            if (code < 128) return sprintf("%c", code)
-            if (code < 2048) return sprintf("%c%c", 192 + int(code / 64), 128 + code % 64)
-            if (code < 65536) {
-                return sprintf("%c%c%c", 224 + int(code / 4096), 128 + int(code / 64) % 64, 128 + code % 64)
-            }
-            return sprintf("%c%c%c%c", 240 + int(code / 262144), 128 + int(code / 4096) % 64, \
-                128 + int(code / 64) % 64, 128 + code % 64)
-        }
-        # decode <text> -- return the text a JSON string (without its quotes) stands for.
-        function decode(text, result, position, escape, code) {
-            result = ""
-            while ((position = index(text, "\\")) > 0) {
-                result = result substr(text, 1, position - 1)
-                escape = substr(text, position + 1, 1)
-                text = substr(text, position + 2)
-                if (escape == "n") result = result "\n"
-                else if (escape == "t") result = result "\t"
-                else if (escape == "r") result = result "\r"
-                else if (escape == "b") result = result "\b"
-                else if (escape == "f") result = result "\f"
-                else if (escape == "u") {
-                    code = hex4(substr(text, 1, 4))
-                    text = substr(text, 5)
-                    if (code >= 55296 && code < 56320 && substr(text, 1, 2) == "\\u") {
-                        code = 65536 + (code - 55296) * 1024 + hex4(substr(text, 3, 4)) - 56320
-                        text = substr(text, 7)
-                    }
-                    result = result utf8(code)
+        END {
+            decoded["n"] = "\n"; decoded["t"] = "\t"; decoded["r"] = "\r"; decoded["b"] = "\b"; decoded["f"] = "\f"
+            while ((position = index(message, "\\")) > 0) {
+                printf "%s", substr(message, 1, position - 1)
+                escape = substr(message, position + 1, 1)
+                message = substr(message, position + 2)
+                if (escape == "u" && message ~ /^00[01]/) {
+                    printf "%c", substr(message, 3, 1) * 16 + index("123456789abcdef", substr(message, 4, 1))
+                    message = substr(message, 5)
                 }
-                else result = result escape
+                else if (escape == "u") printf "\\u"
+                else printf "%s", (escape in decoded) ? decoded[escape] : escape
             }
-            return result text
+            printf "%s", message
         }
-        # Walk through the strings and brackets of the event, keeping the current
-        # key of each level, to find the top-level "type" and "data"."content".
-        {
-            rest = $0
-            depth = 0
-            type = ""
-            content = ""
-            while (match(rest, /"([^"\\]|\\.)*"|[][{}]/)) {
-                token = substr(rest, RSTART, RLENGTH)
-                rest = substr(rest, RSTART + RLENGTH)
-                if (token == "{" || token == "[") key[++depth] = ""
-                else if (token == "}" || token == "]") depth--
-                else {
-                    token = substr(token, 2, length(token) - 2)
-                    if (rest ~ /^[ \t\r]*:/) key[depth] = decode(token)
-                    else if (depth == 1 && key[1] == "type") type = decode(token)
-                    else if (depth == 2 && key[1] == "data" && key[2] == "content") content = token
-                }
-            }
-            if (type == "assistant.message") message = content
-        }
-        END { printf "%s", decode(message) }
     '
 }
 
