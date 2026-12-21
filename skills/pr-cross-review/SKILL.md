@@ -17,13 +17,15 @@ bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author
 - `--author` (required): yourself, the agent asking for the review: `claude`
   for Claude Code, `codex` for Codex, `copilot` for GitHub Copilot.
 - `--reviewer <claude|codex|copilot>`, `--model <model>`, `--effort <effort>`: who
-  reviews. Each one omitted takes its configured default.
+  reviews. Each one omitted takes its configured default; `--model` and
+  `--effort` come from this skill's settings for that reviewer, or from the
+  `run-reviewer` skill's when those are `inherit`.
 - `-- <text>` at the end adds instructions to the review prompt (for example
   what to focus on).
 
 Other options are in [references/options.md](references/options.md). The
-`run-reviewer` skill launches the reviewer and holds the launch defaults
-(reviewer, model, effort, timeouts, ...). The review's own defaults live in
+`run-reviewer` skill launches the reviewer and holds the other launch
+defaults (reviewer, timeouts, ...). The review's own defaults live in
 `~/.agents/skills/pr-cross-review/config.conf`; the user's git-ignored
 `config.local.conf` beside it overrides any of its keys (format and keys in
 the reference).

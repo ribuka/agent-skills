@@ -16,6 +16,8 @@
 #
 # Every other option (--reviewer, --model, --effort, ...) goes to the
 # run-reviewer skill, which launches the reviewer and holds the defaults.
+# --model / --effort, when omitted, come from this skill's settings for the
+# reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
 
 set -euo pipefail
@@ -23,7 +25,8 @@ set -euo pipefail
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
 
-load_config REVIEW_LANGUAGE MAX_REVIEWS REVIEW_DIR BASE_BRANCH
+load_config REVIEW_LANGUAGE MAX_REVIEWS REVIEW_DIR BASE_BRANCH \
+    CODEX_MODEL CODEX_EFFORT CLAUDE_MODEL CLAUDE_EFFORT COPILOT_MODEL COPILOT_EFFORT
 
 base=$BASE_BRANCH
 extra_review="false"
@@ -86,17 +89,13 @@ for script in "$run_reviewer_script" "$diagnose_script"; do
     [ -f "$script" ] || die "run-reviewer skill not found: ${script}"
 done
 
-reviewer=""
-model=""
-effort=""
 launch_info=$(bash "$run_reviewer_script" --check ${reviewer_args[@]+"${reviewer_args[@]}"}) || exit $?
-while IFS= read -r line; do
-    case "$line" in
-        "reviewer: "*) reviewer=${line#*: } ;;
-        "model: "*) model=${line#*: } ;;
-        "effort: "*) effort=${line#*: } ;;
-    esac
-done <<<"$launch_info"
+read_launch_info "$launch_info"
+# This skill's model and effort for that reviewer, then validate them too.
+if add_configured_launch_options "$reviewer"; then
+    launch_info=$(bash "$run_reviewer_script" --check "${reviewer_args[@]}") || exit $?
+    read_launch_info "$launch_info"
+fi
 # The reviewer posts nothing, so Codex needs no network unless the caller says so.
 if [ "$reviewer" = "codex" ] && [ "$network_access_given" = "false" ]; then
     reviewer_args+=(--network-access false)

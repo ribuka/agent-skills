@@ -13,6 +13,8 @@
 #
 # Every other option (--reviewer, --model, --effort, ...) goes to the
 # run-reviewer skill, which launches the reviewer and holds the defaults.
+# --model / --effort, when omitted, come from this skill's settings for the
+# reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
 
 set -euo pipefail
@@ -28,7 +30,8 @@ pr_number=$1
 shift
 require_positive_int "<pr-number>" "$pr_number"
 
-load_config REVIEW_LANGUAGE MAX_REVIEWS REVIEW_BODY_DIR REVIEW_BODY_NOT_IGNORED
+load_config REVIEW_LANGUAGE MAX_REVIEWS REVIEW_BODY_DIR REVIEW_BODY_NOT_IGNORED \
+    CODEX_MODEL CODEX_EFFORT CLAUDE_MODEL CLAUDE_EFFORT COPILOT_MODEL COPILOT_EFFORT
 
 extra_review="false"
 extra_instructions=""
@@ -61,19 +64,13 @@ run_reviewer_script="${run_reviewer_dir}/run_reviewer.sh"
 [ -f "$run_reviewer_script" ] || die "run-reviewer skill not found: ${run_reviewer_script}"
 
 # Validate the launch before any GitHub lookup, and learn what will run.
-reviewer=""
-model=""
-effort=""
-sandbox=""
 launch_info=$(bash "$run_reviewer_script" --check ${reviewer_args[@]+"${reviewer_args[@]}"}) || exit $?
-while IFS= read -r line; do
-    case "$line" in
-        "reviewer: "*) reviewer=${line#*: } ;;
-        "model: "*) model=${line#*: } ;;
-        "effort: "*) effort=${line#*: } ;;
-        "sandbox: "*) sandbox=${line#*: } ;;
-    esac
-done <<<"$launch_info"
+read_launch_info "$launch_info"
+# This skill's model and effort for that reviewer, then validate them too.
+if add_configured_launch_options "$reviewer"; then
+    launch_info=$(bash "$run_reviewer_script" --check "${reviewer_args[@]}") || exit $?
+    read_launch_info "$launch_info"
+fi
 
 prepare_body_file "$pr_number" "$reviewer"
 repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)

@@ -15,6 +15,7 @@ Each value comes from, in order of precedence:
 | `MAX_REVIEWS` | Maximum reviews per cycle of a branch, all reviewers combined. A decimal integer from 1 to 2147483647 without leading zeros |
 | `REVIEW_DIR` | Directory of the review files, relative to the repository root. No empty, `.` or `..` parts, backslashes, colons, quotes, or glob characters |
 | `BASE_BRANCH` | The local branch to merge into when `--base` is omitted |
+| `CODEX_MODEL`, `CODEX_EFFORT`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `COPILOT_MODEL`, `COPILOT_EFFORT` | The model and effort given to that reviewer as `--model` / `--effort`, taken as they are (a copilot `default` leaves the choice to Copilot CLI). `inherit` (the shipped value) passes nothing, so the `run-reviewer` skill's setting applies |
 
 Both files use the same format, with LF or CRLF line endings:
 
@@ -27,8 +28,14 @@ Both files use the same format, with LF or CRLF line endings:
 An unknown key, a duplicate key, an empty value, a line without `=`, or an
 unreadable file prints `error: <file>: ...` to stderr and exits 1.
 
-The reviewer, its model, effort, sandbox, permissions, and timeouts are
-settings of the `run-reviewer` skill, not of this one.
+The reviewer, its sandbox, permissions, and timeouts are settings of the
+`run-reviewer` skill, not of this one. The model and effort can also be set
+here, for each reviewer. Each comes from, in order of precedence:
+
+1. `--model` / `--effort` given to `run_review.sh`.
+2. This skill's `<REVIEWER>_MODEL` / `<REVIEWER>_EFFORT` for the reviewer that
+   runs (`CODEX_*`, `CLAUDE_*`, `COPILOT_*`), unless it is `inherit`.
+3. The `run-reviewer` skill's settings.
 
 ## Options of run_review.sh
 

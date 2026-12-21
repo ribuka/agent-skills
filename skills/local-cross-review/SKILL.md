@@ -18,7 +18,9 @@ bash ~/.agents/skills/local-cross-review/scripts/run_review.sh --author <claude|
 - `--author` (required): yourself, the agent asking for the review: `claude`
   for Claude Code, `codex` for Codex, `copilot` for GitHub Copilot.
 - `--reviewer <claude|codex|copilot>`, `--model <model>`, `--effort <effort>`: who
-  reviews. Each one omitted takes its configured default.
+  reviews. Each one omitted takes its configured default; `--model` and
+  `--effort` come from this skill's settings for that reviewer, or from the
+  `run-reviewer` skill's when those are `inherit`.
 - `--issue <file>`: a markdown file with the specification or acceptance
   criteria (e.g. under `docs/issues/`). Repeatable. Files are never searched
   for automatically.

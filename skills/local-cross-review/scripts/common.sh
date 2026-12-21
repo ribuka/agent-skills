@@ -9,7 +9,10 @@ config_file="${skill_dir}/config.conf"
 local_config_file="${skill_dir}/config.local.conf"
 
 # Every key config.conf and config.local.conf may set.
-config_keys=(REVIEW_LANGUAGE MAX_REVIEWS REVIEW_DIR BASE_BRANCH)
+config_keys=(
+    REVIEW_LANGUAGE MAX_REVIEWS REVIEW_DIR BASE_BRANCH
+    CODEX_MODEL CODEX_EFFORT CLAUDE_MODEL CLAUDE_EFFORT COPILOT_MODEL COPILOT_EFFORT
+)
 max_int32=2147483647
 
 die() {
@@ -91,6 +94,48 @@ require_max_reviews() {
     if ! [[ "$1" =~ ^[1-9][0-9]{0,9}$ ]] || [ "$1" -gt "$max_int32" ]; then
         die "MAX_REVIEWS must be an integer from 1 to ${max_int32} without leading zeros, got: $1"
     fi
+}
+
+# read_launch_info <check-output> -- set reviewer, model, and effort from the
+# lines `run_reviewer.sh --check` printed.
+# shellcheck disable=SC2034 # read by run_review.sh
+read_launch_info() {
+    local line
+    reviewer="" model="" effort=""
+    while IFS= read -r line; do
+        case "$line" in
+            "reviewer: "*) reviewer=${line#*: } ;;
+            "model: "*) model=${line#*: } ;;
+            "effort: "*) effort=${line#*: } ;;
+        esac
+    done <<<"$1"
+}
+
+# add_configured_launch_options <reviewer> -- append `--model` / `--effort`
+# from this skill's <REVIEWER>_MODEL / <REVIEWER>_EFFORT keys to reviewer_args,
+# each unless reviewer_args already has that option or the key is `inherit`.
+# Returns 0 when it appended an option, 1 otherwise.
+add_configured_launch_options() {
+    local prefix=${1^^}
+    local appended=1
+    local given=" "
+    local name
+    local key
+    local arg
+    # Decided before appending, so an appended value is never taken for an option.
+    for arg in ${reviewer_args[@]+"${reviewer_args[@]}"}; do
+        case "$arg" in
+            --model | --effort) given+="${arg} " ;;
+        esac
+    done
+    for name in model effort; do
+        [[ "$given" == *" --${name} "* ]] && continue
+        key="${prefix}_${name^^}"
+        [ "${!key}" = "inherit" ] && continue
+        reviewer_args+=("--${name}" "${!key}")
+        appended=0
+    done
+    return "$appended"
 }
 
 # REVIEW_DIR: a plain path below the repository root. It is used in a git

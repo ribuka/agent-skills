@@ -1130,6 +1130,94 @@ def test_cli_options_override_local_config(
     assert "reviewer-env: model=cli-model effort=low\n" in result.stdout
 
 
+SKILL_MODEL_CONFIG = """\
+CODEX_MODEL=skill-codex
+CODEX_EFFORT=minimal
+CLAUDE_MODEL=skill-claude
+CLAUDE_EFFORT=max
+"""
+
+
+def count_launch_checks(skill_dir: Path) -> Path:
+    """Wrap the isolated run_reviewer.sh to record each --check call, and return the record file."""
+    scripts = run_reviewer_dir(skill_dir) / "scripts"
+    (scripts / "run_reviewer.sh").rename(scripts / "real_run_reviewer.sh")
+    record = skill_dir.parent / "checks"
+    (scripts / "run_reviewer.sh").write_text(
+        f'[[ " $* " == *" --check "* ]] && echo check >>"{record.as_posix()}"\n'
+        'exec bash "$(dirname -- "${BASH_SOURCE[0]}")/real_run_reviewer.sh" "$@"\n',
+        encoding="utf-8", newline="\n",
+    )
+    return record
+
+
+def test_inherited_model_and_effort_keep_run_reviewer_settings(tmp_path: Path, isolated_skill: Path) -> None:
+    """With `inherit`, run-reviewer's settings apply and the launch is checked once."""
+    record = count_launch_checks(isolated_skill)
+    write_local_config(run_reviewer_dir(isolated_skill), LOCAL_CLAUDE_CONFIG)
+    result = run_review_script(tmp_path, "claude", post_comment=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "--model local-model --effort high --permission-mode plan" in result.stdout
+    assert "reviewer-env: model=local-model effort=high\n" in result.stdout
+    assert record.read_text(encoding="utf-8") == "check\n"
+
+
+@pytest.mark.parametrize(
+    ("target", "expected", "env", "other"),
+    [
+        ("claude", "--model skill-claude --effort max", "model=skill-claude effort=max", "skill-codex"),
+        ("codex", "--model skill-codex -c model_reasoning_effort=minimal", "model=skill-codex effort=minimal",
+         "skill-claude"),
+    ],
+)
+def test_skill_config_sets_model_and_effort_by_reviewer(
+    tmp_path: Path, isolated_skill: Path, target: str, expected: str, env: str, other: str
+) -> None:
+    """The running reviewer's keys of this skill win over run-reviewer's settings; the other reviewer's do not apply."""
+    write_local_config(isolated_skill, SKILL_MODEL_CONFIG)
+    write_local_config(run_reviewer_dir(isolated_skill), LOCAL_CLAUDE_CONFIG + LOCAL_CODEX_CONFIG)
+    result = run_review_script(tmp_path, target, post_comment=True)
+
+    assert result.returncode == 0, result.stderr
+    assert expected in result.stdout
+    assert f"reviewer-env: {env}\n" in result.stdout
+    assert other not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("target", "extra_args", "expected", "env"),
+    [
+        ("claude", ("--model", "cli-model"), "--model cli-model --effort max", "model=cli-model effort=max"),
+        ("codex", ("--model", "cli-model"), "--model cli-model -c model_reasoning_effort=minimal",
+         "model=cli-model effort=minimal"),
+        ("claude", ("--effort", "low"), "--model skill-claude --effort low", "model=skill-claude effort=low"),
+        ("codex", ("--effort", "low"), "--model skill-codex -c model_reasoning_effort=low",
+         "model=skill-codex effort=low"),
+    ],
+)
+def test_cli_option_overrides_skill_config(
+    tmp_path: Path, isolated_skill: Path, target: str, extra_args: tuple[str, ...], expected: str, env: str
+) -> None:
+    """A command-line --model or --effort wins over this skill's key; the other still comes from this skill."""
+    write_local_config(isolated_skill, SKILL_MODEL_CONFIG)
+    result = run_review_script(tmp_path, target, post_comment=True, extra_args=extra_args)
+
+    assert result.returncode == 0, result.stderr
+    assert expected in result.stdout
+    assert f"reviewer-env: {env}\n" in result.stdout
+
+
+def test_configured_model_is_not_taken_for_an_option(tmp_path: Path, isolated_skill: Path) -> None:
+    """A model value that looks like `--effort` does not stop this skill's effort from being passed."""
+    write_local_config(isolated_skill, "CLAUDE_MODEL=--effort\nCLAUDE_EFFORT=max\n")
+    result = run_review_script(tmp_path, "claude", post_comment=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "--model --effort --effort max" in result.stdout
+    assert "reviewer-env: model=--effort effort=max\n" in result.stdout
+
+
 @pytest.mark.parametrize("target", REVIEWERS)
 def test_local_max_reviews_sets_normal_limit(
     tmp_path: Path, isolated_skill: Path, target: str
@@ -1213,8 +1301,9 @@ def test_post_comment_uses_local_path_enforcement(tmp_path: Path, isolated_skill
     [
         ("UNKNOWN_KEY=1\n", "line 1: unknown key: UNKNOWN_KEY"),
         ("# ok\nMAX_REVIEWS=4\nMAX_REVIEWS=5\n", "line 3: duplicate key: MAX_REVIEWS"),
-        ("CLAUDE_MODEL=opus\n", "line 1: unknown key: CLAUDE_MODEL"),
+        ("CODEX_SANDBOX=read-only\n", "line 1: unknown key: CODEX_SANDBOX"),
         ("REVIEW_LANGUAGE=  \n", "line 1: empty value for REVIEW_LANGUAGE"),
+        ("CODEX_EFFORT=\n", "line 1: empty value for CODEX_EFFORT"),
         ("REVIEW_LANGUAGE\n", "line 1: expected KEY=value"),
         ("=opus\n", "line 1: missing key"),
         ("export MAX_REVIEWS=5\n", "line 1: unknown key: export MAX_REVIEWS"),

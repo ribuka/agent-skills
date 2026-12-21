@@ -442,6 +442,74 @@ def test_launch_options_are_passed_on(repo: Repo) -> None:
     assert "reviewer: claude\nmodel: m\neffort: low\n" in (repo.root / FIRST).read_text(encoding="utf-8")
 
 
+SKILL_MODEL_CONFIG = "CODEX_MODEL=skill-codex\nCODEX_EFFORT=minimal\nCLAUDE_MODEL=skill-claude\nCLAUDE_EFFORT=max\n"
+
+
+def count_launch_checks(repo: Repo) -> Path:
+    """Wrap the copied run_reviewer.sh to record each --check call, and return the record file."""
+    scripts = repo.skills / "run-reviewer" / "scripts"
+    (scripts / "run_reviewer.sh").rename(scripts / "real_run_reviewer.sh")
+    record = repo.files / "checks"
+    (scripts / "run_reviewer.sh").write_text(
+        f'[[ " $* " == *" --check "* ]] && echo check >>"{record.as_posix()}"\n'
+        'exec bash "$(dirname -- "${BASH_SOURCE[0]}")/real_run_reviewer.sh" "$@"\n',
+        encoding="utf-8", newline="\n",
+    )
+    return record
+
+
+def test_inherited_model_and_effort_keep_run_reviewer_settings(repo: Repo) -> None:
+    """With `inherit`, run-reviewer's settings apply and the launch is checked once."""
+    record = count_launch_checks(repo)
+    repo.configure("run-reviewer", "CLAUDE_MODEL=rr-model\nCLAUDE_EFFORT=high\n")
+    result = repo.review("--reviewer", "claude")
+    assert result.returncode == 0, result.stderr
+    assert repo.prompt().startswith("args: -p --model rr-model --effort high ")
+    assert "reviewer: claude\nmodel: rr-model\neffort: high\n" in (repo.root / FIRST).read_text(encoding="utf-8")
+    assert record.read_text(encoding="utf-8") == "check\n"
+
+
+@pytest.mark.parametrize(
+    ("reviewer", "args", "header", "other"),
+    [("claude", "args: -p --model skill-claude --effort max ", "model: skill-claude\neffort: max\n", "skill-codex"),
+     ("codex", "--model skill-codex -c model_reasoning_effort=minimal ", "model: skill-codex\neffort: minimal\n",
+      "skill-claude")],
+)
+def test_skill_config_sets_model_and_effort_by_reviewer(
+    repo: Repo, reviewer: str, args: str, header: str, other: str
+) -> None:
+    """The running reviewer's keys of this skill win over run-reviewer's settings; the other reviewer's do not apply."""
+    repo.configure("local-cross-review", SKILL_MODEL_CONFIG)
+    repo.configure("run-reviewer", "CLAUDE_MODEL=rr-model\nCLAUDE_EFFORT=high\nCODEX_EFFORT=low\n")
+    result = repo.review("--reviewer", reviewer)
+    assert result.returncode == 0, result.stderr
+    first_line = repo.prompt().splitlines()[0]
+    assert args in first_line + " "
+    assert other not in first_line
+    assert f"reviewer: {reviewer}\n{header}" in (repo.root / FIRST).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("arguments", "model", "effort"),
+    [(("--model", "cli-model"), "cli-model", "max"), (("--effort", "low"), "skill-claude", "low")],
+)
+def test_cli_option_overrides_skill_config(repo: Repo, arguments: tuple[str, ...], model: str, effort: str) -> None:
+    """A command-line --model or --effort wins over this skill's key; the other still comes from this skill."""
+    repo.configure("local-cross-review", SKILL_MODEL_CONFIG)
+    result = repo.review("--reviewer", "claude", *arguments)
+    assert result.returncode == 0, result.stderr
+    assert repo.prompt().startswith(f"args: -p --model {model} --effort {effort} ")
+    assert f"reviewer: claude\nmodel: {model}\neffort: {effort}\n" in (repo.root / FIRST).read_text(encoding="utf-8")
+
+
+def test_configured_model_is_not_taken_for_an_option(repo: Repo) -> None:
+    """A model value that looks like `--effort` does not stop this skill's effort from being passed."""
+    repo.configure("local-cross-review", "CLAUDE_MODEL=--effort\nCLAUDE_EFFORT=max\n")
+    result = repo.review("--reviewer", "claude")
+    assert result.returncode == 0, result.stderr
+    assert repo.prompt().startswith("args: -p --model --effort --effort max ")
+
+
 # Checks before the launch
 
 
@@ -824,14 +892,17 @@ def test_any_short_name_of_the_git_directory_is_refused(repo: Repo) -> None:
     ("text", "error"),
     [("UNKNOWN=1\n", "config.local.conf: line 1: unknown key: UNKNOWN"),
      ("MAX_REVIEWS=0\n", "MAX_REVIEWS must be an integer"),
-     ("BASE_BRANCH=\n", "config.local.conf: line 1: empty value for BASE_BRANCH")],
+     ("BASE_BRANCH=\n", "config.local.conf: line 1: empty value for BASE_BRANCH"),
+     ("CODEX_EFFORT=\n", "config.local.conf: line 1: empty value for CODEX_EFFORT"),
+     ("CODEX_SANDBOX=read-only\n", "config.local.conf: line 1: unknown key: CODEX_SANDBOX")],
 )
 def test_invalid_settings(repo: Repo, text: str, error: str) -> None:
-    """Invalid settings stop both scripts."""
+    """Invalid settings stop both scripts before a reviewer runs."""
     repo.configure("local-cross-review", text)
     for result in (repo.review(), repo.run("review_status.sh")):
         assert result.returncode == 1
         assert f"error: {error}" in result.stderr
+    assert repo.prompt() == ""
 
 
 def test_local_config_is_ignored_by_git() -> None:

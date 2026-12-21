@@ -29,8 +29,14 @@ to 2147483647 without leading zeros.
 `review_status.sh` use the same effective value. To go past it on one PR, use
 `--extra-review` with the user's approval; never edit either file for that.
 
-The reviewer, its model, effort, sandbox, permissions, and timeouts are
-settings of the `run-reviewer` skill, not of this one.
+The reviewer, its sandbox, permissions, and timeouts are settings of the
+`run-reviewer` skill, not of this one. The model and effort can also be set
+here, for each reviewer. Each comes from, in order of precedence:
+
+1. `--model` / `--effort` given to `run_review.sh`.
+2. This skill's `<REVIEWER>_MODEL` / `<REVIEWER>_EFFORT` for the reviewer that
+   runs (`CODEX_*`, `CLAUDE_*`, `COPILOT_*`), unless it is `inherit`.
+3. The `run-reviewer` skill's settings.
 
 ## Options
 
@@ -60,6 +66,7 @@ Settings:
 | `REVIEW_BODY_DIR` | Directory for the comment body file `pr-<number>-review-<agent>.md`; relative paths start at the repository root. The script creates it and passes the exact file path in the prompt, single-quoted in the post command, so the path must not contain `'` or the quotes PowerShell treats alike, U+2018 to U+201B (exit 1 before any GitHub lookup) |
 | `REVIEW_BODY_NOT_IGNORED` | `error` / `warn`: what to do when that file is not ignored by git |
 | `REVIEW_BODY_PATH_ENFORCED` | `true` / `false`: `post_pr_comment.sh` rejects any other body file (and stdin) |
+| `CODEX_MODEL`, `CODEX_EFFORT`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `COPILOT_MODEL`, `COPILOT_EFFORT` | The model and effort given to that reviewer as `--model` / `--effort`, taken as they are (a copilot `default` leaves the choice to Copilot CLI). `inherit` (the shipped value) passes nothing, so the `run-reviewer` skill's setting applies |
 
 The body file is removed after a successful post and kept on failure.
 
