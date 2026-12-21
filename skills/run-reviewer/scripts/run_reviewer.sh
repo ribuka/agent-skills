@@ -154,6 +154,8 @@ temp_log=""
 message_file=""
 events_file=""
 cleanup() {
+    # A second signal must not leave the reviewer or the temporary files behind.
+    trap '' INT TERM
     stop_reviewer
     rm -f -- ${temp_log:+"$temp_log"} ${message_file:+"$message_file"} ${events_file:+"$events_file"}
 }

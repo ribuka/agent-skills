@@ -412,7 +412,7 @@ def test_copilot_event_that_names_a_message_is_not_one(skill: Path, tmp_path: Pa
 
 @pytest.mark.parametrize("reviewer", ["claude", "copilot"])
 def test_interrupted_reviewer_leaves_no_files(skill: Path, tmp_path: Path, reviewer: str) -> None:
-    """Stopping the script ends with its status, and leaves neither an output nor a temporary file."""
+    """Stopping the script, even twice, ends with its status and leaves neither an output nor a temporary file."""
     script = tmp_path / "interrupt.sh"
     script.write_text('''
 bash "$@" &
@@ -421,6 +421,8 @@ for ((i = 0; i < 150; i++)); do
     grep -qs PARTIAL "$TMPDIR"/* && break
     sleep 0.1
 done
+kill -TERM "$pid"
+sleep 0.5
 kill -TERM "$pid"
 wait "$pid"
 ''', encoding="utf-8", newline="\n")
