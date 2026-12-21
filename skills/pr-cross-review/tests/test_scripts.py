@@ -1186,22 +1186,36 @@ def test_skill_config_sets_model_and_effort_by_reviewer(
 
 
 @pytest.mark.parametrize(
-    ("target", "expected", "env"),
+    ("target", "extra_args", "expected", "env"),
     [
-        ("claude", "--model cli-model --effort max", "model=cli-model effort=max"),
-        ("codex", "--model cli-model -c model_reasoning_effort=minimal", "model=cli-model effort=minimal"),
+        ("claude", ("--model", "cli-model"), "--model cli-model --effort max", "model=cli-model effort=max"),
+        ("codex", ("--model", "cli-model"), "--model cli-model -c model_reasoning_effort=minimal",
+         "model=cli-model effort=minimal"),
+        ("claude", ("--effort", "low"), "--model skill-claude --effort low", "model=skill-claude effort=low"),
+        ("codex", ("--effort", "low"), "--model skill-codex -c model_reasoning_effort=low",
+         "model=skill-codex effort=low"),
     ],
 )
 def test_cli_option_overrides_skill_config(
-    tmp_path: Path, isolated_skill: Path, target: str, expected: str, env: str
+    tmp_path: Path, isolated_skill: Path, target: str, extra_args: tuple[str, ...], expected: str, env: str
 ) -> None:
-    """A command-line --model wins over this skill's key, and the effort still comes from this skill."""
+    """A command-line --model or --effort wins over this skill's key; the other still comes from this skill."""
     write_local_config(isolated_skill, SKILL_MODEL_CONFIG)
-    result = run_review_script(tmp_path, target, post_comment=True, extra_args=("--model", "cli-model"))
+    result = run_review_script(tmp_path, target, post_comment=True, extra_args=extra_args)
 
     assert result.returncode == 0, result.stderr
     assert expected in result.stdout
     assert f"reviewer-env: {env}\n" in result.stdout
+
+
+def test_configured_model_is_not_taken_for_an_option(tmp_path: Path, isolated_skill: Path) -> None:
+    """A model value that looks like `--effort` does not stop this skill's effort from being passed."""
+    write_local_config(isolated_skill, "CLAUDE_MODEL=--effort\nCLAUDE_EFFORT=max\n")
+    result = run_review_script(tmp_path, "claude", post_comment=True)
+
+    assert result.returncode == 0, result.stderr
+    assert "--model --effort --effort max" in result.stdout
+    assert "reviewer-env: model=--effort effort=max\n" in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)

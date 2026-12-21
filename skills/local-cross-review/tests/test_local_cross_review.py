@@ -489,13 +489,25 @@ def test_skill_config_sets_model_and_effort_by_reviewer(
     assert f"reviewer: {reviewer}\n{header}" in (repo.root / FIRST).read_text(encoding="utf-8")
 
 
-def test_cli_option_overrides_skill_config(repo: Repo) -> None:
-    """A command-line --model wins over this skill's key, and the effort still comes from this skill."""
+@pytest.mark.parametrize(
+    ("arguments", "model", "effort"),
+    [(("--model", "cli-model"), "cli-model", "max"), (("--effort", "low"), "skill-claude", "low")],
+)
+def test_cli_option_overrides_skill_config(repo: Repo, arguments: tuple[str, ...], model: str, effort: str) -> None:
+    """A command-line --model or --effort wins over this skill's key; the other still comes from this skill."""
     repo.configure("local-cross-review", SKILL_MODEL_CONFIG)
-    result = repo.review("--reviewer", "claude", "--model", "cli-model")
+    result = repo.review("--reviewer", "claude", *arguments)
     assert result.returncode == 0, result.stderr
-    assert repo.prompt().startswith("args: -p --model cli-model --effort max ")
-    assert "reviewer: claude\nmodel: cli-model\neffort: max\n" in (repo.root / FIRST).read_text(encoding="utf-8")
+    assert repo.prompt().startswith(f"args: -p --model {model} --effort {effort} ")
+    assert f"reviewer: claude\nmodel: {model}\neffort: {effort}\n" in (repo.root / FIRST).read_text(encoding="utf-8")
+
+
+def test_configured_model_is_not_taken_for_an_option(repo: Repo) -> None:
+    """A model value that looks like `--effort` does not stop this skill's effort from being passed."""
+    repo.configure("local-cross-review", "CLAUDE_MODEL=--effort\nCLAUDE_EFFORT=max\n")
+    result = repo.review("--reviewer", "claude")
+    assert result.returncode == 0, result.stderr
+    assert repo.prompt().startswith("args: -p --model --effort --effort max ")
 
 
 # Checks before the launch

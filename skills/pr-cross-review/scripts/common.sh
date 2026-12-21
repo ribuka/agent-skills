@@ -119,13 +119,18 @@ read_launch_info() {
 add_configured_launch_options() {
     local prefix=${1^^}
     local appended=1
+    local given=" "
     local name
     local key
     local arg
+    # Decided before appending, so an appended value is never taken for an option.
+    for arg in ${reviewer_args[@]+"${reviewer_args[@]}"}; do
+        case "$arg" in
+            --model | --effort) given+="${arg} " ;;
+        esac
+    done
     for name in model effort; do
-        for arg in ${reviewer_args[@]+"${reviewer_args[@]}"}; do
-            [ "$arg" = "--${name}" ] && continue 2
-        done
+        [[ "$given" == *" --${name} "* ]] && continue
         key="${prefix}_${name^^}"
         [ "${!key}" = "inherit" ] && continue
         reviewer_args+=("--${name}" "${!key}")
