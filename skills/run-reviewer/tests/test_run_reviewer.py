@@ -467,11 +467,11 @@ wait "$!"
 ''', encoding="utf-8", newline="\n")
     (tmp_path / "prompt.txt").write_text("x", encoding="utf-8")
     result = run(skill, tmp_path, (skill / "scripts" / "run_reviewer.sh").as_posix(), "--author", AUTHOR_FOR[reviewer],
-                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "log",
+                 "--prompt-file", "prompt.txt", "--output-file", "out.md", "--log-file", "-log",
                  script=script.as_posix(), stderr="NOISE\n", stdout="ONE\nTWO\n")
 
     assert result.returncode == 143, result.stderr
-    assert (tmp_path / "log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nONE\nTWO\n"
+    assert (tmp_path / "-log").read_text(encoding="utf-8") == "NOISE\n---- reviewer stdout ----\nONE\nTWO\n"
     assert not (tmp_path / "out.md").exists()
     assert list((tmp_path / "temp").iterdir()) == []
 

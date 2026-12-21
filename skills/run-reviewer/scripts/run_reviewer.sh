@@ -165,7 +165,7 @@ collect_stdout() {
     if [ -z "$stderr_size" ]; then
         stderr_size=$(wc -c <"$log_file")
     else
-        truncate -s "$((stderr_size))" "$log_file"
+        truncate -s "$((stderr_size))" -- "$log_file"
     fi
     append_reviewer_stdout "$stdout_file" "$log_file"
     stdout_file=""
