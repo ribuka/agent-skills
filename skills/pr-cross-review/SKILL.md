@@ -45,8 +45,8 @@ the reference).
   (`gh pr view --comments`); they include every earlier review.
 - Failure: non-zero exit with an `error:` line on stderr, followed by the tail
   of the reviewer's log when the reviewer ran. The exit code (listed in
-  references/options.md) does not tell these cases apart; the `error:` line
-  does:
+  references/options.md) alone does not tell these cases apart; read the
+  `error:` line too:
   - **Your own mistake, rejected before the reviewer started:** a wrong option
     or PR number; `error: PR #<n> has no commits after the previous review
     (<sha>)` while you have commits of your own that you did not push; or

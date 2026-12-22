@@ -255,17 +255,17 @@ Run the `pr-cross-review` skill for the pull request.
   stop the phase and send `worker_done` with `--outcome failed`, the handoff
   fields, and the three lines exactly as printed.
 - Two failures are not a reason to stop, in Standalone and worker mode alike.
-  Tell them by the `error:` line, not by the exit code. Neither posted a
-  review or counts toward `MAX_REVIEWS`. When the new run ends in another way,
-  follow the rules for that result.
+  The exit code alone does not tell them apart; read the `error:` line too.
+  Neither posted a review or counts toward `MAX_REVIEWS`. When the new run ends
+  in another way, follow the rules for that result.
   - **Your own mistake, rejected before the reviewer started:** a wrong option
     or PR number; `no commits after the previous review` while you have
     commits of your own that you did not push; or `--extra-review` left out
     for an approved extra review. Correct it (push the commits) and run the
-    script again; do not ask, and do not report it as a blocker. If the same
-    rejection comes back, handle it as step 7's script error. Raising the
-    limit in the settings, or adding `--extra-review` without an approval, is
-    never a correction.
+    script again, without asking or reporting. If the same rejection comes
+    back, handle it as step 7's script error. Raising the limit in the
+    settings, or adding `--extra-review` without an approval, is never a
+    correction.
   - **Review not posted:** exit 1 with `exited successfully, but no new review
     comment was found`. Without asking or reporting first, run the script
     again on the same head with the same arguments, at most once per head.
