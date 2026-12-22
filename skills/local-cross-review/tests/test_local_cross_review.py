@@ -218,6 +218,7 @@ def test_fix_reply_and_rereview(repo: Repo) -> None:
     stat = prompt.split("<diff range=", 1)[1]
     assert "app.txt" in stat and "docs/reviews" not in stat
     assert "whole branch again" not in prompt
+    assert_classification(prompt)
 
 
 def test_commit_list_omits_record_only_commits(repo: Repo) -> None:
@@ -404,6 +405,16 @@ def test_limit_and_extra_review(repo: Repo) -> None:
     assert "review-count: 3/1\n" in repo.review("--extra-review").stdout
 
 
+def assert_classification(prompt: str) -> None:
+    """Check that the prompt limits must findings to real harm in normal use, without the old broad definition."""
+    for text in ("State both, the situation and the harm, in the finding",
+                 "These are [must] even when they are rare or need crafted input",
+                 "a security or permission check lets through what it must stop", "data is lost or leaked",
+                 "if nothing shows it, the finding is [optional]"):
+        assert text in prompt
+    assert "bugs or incorrect behavior" not in prompt
+
+
 def test_prompt_contents(repo: Repo) -> None:
     """The prompt has the rules, every issue file, and the extra instructions, and the reviewer runs at the root."""
     (repo.files / "one.md").write_text("ISSUE-ONE", encoding="utf-8")
@@ -422,6 +433,7 @@ def test_prompt_contents(repo: Repo) -> None:
                  "Do not change, create, or delete any file", "do not commit",
                  "Do not run the repository's test suite", "Your final message is saved as the review"):
         assert text in prompt
+    assert_classification(prompt)
 
 
 @pytest.mark.parametrize(

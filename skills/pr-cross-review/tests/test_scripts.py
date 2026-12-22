@@ -342,10 +342,13 @@ def test_review_prompt_classifies_findings(
         "at the start of its heading", "Do not use P0-P3", "last non-empty line",
         "review-findings: must=<n> optional=<n>", "both 0",
         "only unresolved must findings", "do not repeat previous optional suggestions",
-        "unmet Issue specifications or acceptance criteria", "missing required tests",
-        "security or data-loss risks", "misleading instructions or documentation errors",
+        "State both, the situation and the harm, in the finding",
+        "These are [must] even when they are rare or need crafted input",
+        "a security or permission check lets through what it must stop", "data is lost or leaked",
+        "if nothing shows it, the finding is [optional]",
     ):
         assert text in result.stdout
+    assert "bugs or incorrect behavior" not in result.stdout
 
 
 @pytest.mark.parametrize("findings", ["must=0 optional=0", "must=2 optional=10"])
