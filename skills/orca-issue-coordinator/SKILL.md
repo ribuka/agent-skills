@@ -136,7 +136,9 @@ Always pass `--agent <agent>` and the resolved model/effort on every
 `MAX_IMPL_WORKERS` implementation workers run, and a merge-preparation worker
 (including a retry or fresh worker of that phase) only while fewer than
 `MAX_MERGE_WORKERS` merge-preparation workers run; the other phase's workers
-do not count. With `serial: true`, run at most one worker at a time.
+do not count. A diagnosis or reset worker
+([Review limit reached](references/review-limit.md)) counts as an
+implementation worker. With `serial: true`, run at most one worker at a time.
 Claude effort values: `low`, `medium`, `high`, `xhigh`, `max`;
 Codex: `minimal`, `low`, `medium`, `high`, `xhigh` (no `max`).
 
@@ -144,10 +146,10 @@ Codex: `minimal`, `low`, `medium`, `high`, `xhigh` (no `max`).
 
 Write the files a Run needs this way:
 
-- Write each implementation brief, each merge-preparation or review-retry
-  handoff, and a new Run checkpoint (`coordinator.md`) with your file-writing
-  tool under `tmp/<run-id>/`, never with a shell heredoc. Write a new quota
-  checkpoint with that tool too, but where
+- Write each implementation brief, each merge-preparation, review-retry,
+  diagnosis, or reset handoff, and a new Run checkpoint (`coordinator.md`)
+  with your file-writing tool under `tmp/<run-id>/`, never with a shell
+  heredoc. Write a new quota checkpoint with that tool too, but where
   [Quota pause](references/quota-pause.md) says, not under `tmp/<run-id>/`.
 - Change part of an existing checkpoint by any means except a Python that
   reads its script from standard input (`python -`): with an empty script it
@@ -224,10 +226,11 @@ only after the user confirms.
    dependencies (e.g. `gh issue list --json number,title,labels` or
    `gh issue view <n> --json number,title,labels`), plus existing PRs and
    branches. Do not read full Issue bodies or investigate code; workers do
-   that. Only two exceptions exist: step 3 with
-   `PRE_DISPATCH_CHECK: false`, and step 17's check of follow-up candidates
-   on the final `origin/main`. Avoid duplicating or overwriting existing
-   changes.
+   that. Only three exceptions exist: step 3 with
+   `PRE_DISPATCH_CHECK: false`, the check of a declined must finding's quoted
+   line (**Common verification conditions**), and step 17's check of
+   follow-up candidates on the final `origin/main`. Avoid duplicating or
+   overwriting existing changes.
    Fix the Run's Issue set at this step: resolve even "all open Issues" to
    the Issues open now. Record it as `issues: #<n> #<n> ...` when saving the
    Run checkpoint in step 3; do not expand it by listing Issues again after
@@ -385,7 +388,10 @@ only after the user confirms.
      `worker-start --task <task_id> --agent <agent>` (step 6).
    - Never create a Task you will not start. Never start a worker with
      `--spec-file` for an Issue that already has a Task; that leaves an unused
-     Task in the Run, and cancelling it leaves a `failed` one.
+     Task in the Run, and cancelling it leaves a `failed` one. The only
+     exception is the new Task of a restart
+     ([Review limit reached](references/review-limit.md)), whose earlier Task
+     is already completed.
    - Every implementation dispatch starts a new top-level worktree named
      after the Issue. Pass exactly these `start_worker.py` arguments (only
      the first part differs):
@@ -526,15 +532,16 @@ only after the user confirms.
    - Tell the worker to stop only processes it started itself, by PID, and
      never by image name (e.g. `taskkill /IM uv.exe`, `pkill python`): that
      also kills the Coordinator's and other workers' processes.
-8. Fill available implementation worker slots (within `MAX_IMPL_WORKERS`)
-   before waiting for completions.
+8. Fill available implementation worker slots (within `MAX_IMPL_WORKERS`,
+   which diagnosis and reset workers also use) before waiting for completions.
    Dispatch additional tasks as slots become available, holding back
    dependent Tasks until their dependency PRs are merged, and ordered Tasks
    until the earlier PR is merged or waiting for the user (step 5).
 9. Then save the checkpoint and end the turn; Orca wakes you (see
    **Waiting**). Never run a watcher, a waiter, or a `check` loop.
 10. Track each Task's worktree ID, branch, PR URL, review status, review count,
-    blockers, CI-verified head and CI result, the last `sync:` line, and
+    blockers, CI-verified head and CI result, the last `sync:` line,
+    `declined must findings:`, and
     `unmet/unverified acceptance criteria:`. Apply **Unmet or unverified acceptance
     criteria** below to each handoff. Verify reports
     rather than treating `worker_done` as proof of completion; a failed
@@ -612,8 +619,18 @@ Use these checks in steps 12 and 14, against the current PR head:
   Inspect any other non-zero result
   and report monitoring errors as blockers instead of treating them as
   pending. An empty check set is not proof of success.
-- `review_status.sh` reports `review-latest-findings: must=0 optional=<n>`,
-  consistent with the worker handoff. For `review-latest-findings: unknown`,
+- The latest worker handoff has `declined must findings:`. A missing field is
+  not `none`: ask the worker for it. When it is not `none`, read the Issue's
+  current body (`gh issue view <n> --json body --jq .body`) only to confirm
+  that every quoted `Out of scope:` line is in its `## Out of scope` section.
+  If one is not, do not merge: block the PR and ask the user.
+- No unresolved must findings remain: `review_status.sh` reports
+  `review-latest-findings: must=<m> optional=<n>`, consistent with the worker
+  handoff, where `<m>` minus the number of `declined must findings:` entries
+  of the latest review (their URL is `review-latest`) is 0. Only the head the
+  user approved with **Merge as is** (Run checkpoint), or a head the **Sync
+  exception** accepts from it, may keep unresolved must findings. For
+  `review-latest-findings: unknown`,
   read only the latest review body to determine whether unresolved must
   findings remain. `review-latest-findings: none` means no review; do not merge.
 - The latest cross-review saw the current head: run
@@ -655,8 +672,10 @@ Use these checks in steps 12 and 14, against the current PR head:
     - **Unreviewed head:** while `<count>` in `review-count: <count>/<max>`
       is below `<max>`, do not take this shortcut: run step 13, and state
       the reviewed commit and the head in its handoff. Once the limit is
-      reached, follow **Limit reached with unreviewed fix commits**
-      (**Rules**) instead.
+      reached, follow **Review limit reached** (**Rules**) instead.
+    - **Unresolved must findings** once the limit is reached, without an
+      approved **Merge as is**: follow **Review limit reached** (**Rules**)
+      too, instead of step 13.
 13. When a merge-preparation worker slot is free (within
     `MAX_MERGE_WORKERS`; implementation workers do not count) and, with
     `QUOTA_CHECK: true`, after a READY quota `check`, start a **new** worker for
@@ -677,8 +696,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     - Issue number, PR URL, branch, and worktree.
     - Cross-reviews used so far (the latest `review-count: <count>/<max>`)
       and any unresolved must findings or blockers, plus
-      `follow-up candidates:`, `unmet/unverified acceptance criteria:`, and
-      `restated acceptance criteria:`
+      `follow-up candidates:`, `unmet/unverified acceptance criteria:`,
+      `restated acceptance criteria:`, and `declined must findings:`
       from the Implementation handoff.
     - When the latest cross-review did not see the head (**Unreviewed
       head** in steps 12 and 14): the reviewed commit and the head, and the
@@ -697,7 +716,8 @@ Use these checks in steps 12 and 14, against the current PR head:
         cross-review has seen (e.g. re-applying this PR's change to a file
         or section that `main` added or rewrote). Repeat cross-review
         within `MAX_REVIEWS`; if the limit is already reached, report a
-        blocker instead of merging.
+        blocker instead of merging (you then follow **Review limit reached**,
+        **Rules**).
     - The `worker_done` report must state, besides the handoff fields,
       whether the resolution was `none`, `mechanical`, or `newly written`
       (naming the files), whether cross-review was repeated, and the PR
@@ -708,14 +728,17 @@ Use these checks in steps 12 and 14, against the current PR head:
     - Only if a worker reported a `newly written` resolution (an
       Implementation `sync:` line or merge preparation): a cross-review
       ran after it with no unresolved must findings.
-      If that review is missing, has unresolved must findings, or could not run
-      because the limit was reached, block the PR and ask the user.
+      If that review is missing or has unresolved must findings, block the PR
+      and ask the user; once the limit is reached, follow
+      **Review limit reached** (**Rules**) instead. This check is met without
+      that review when the user approved the head with that resolution with
+      **Merge as is** (Run checkpoint); a resolution `newly written` after
+      the approval still needs one.
     - A head difference the **Sync exception** does not accept is an
       **Unreviewed head**: under the limit, start merge preparation
       (step 13) with the reviewed commit and the head in the handoff; once
-      the limit is reached, follow
-      **Limit reached with unreviewed fix commits** (**Rules**). Do not
-      merge until this check passes.
+      the limit is reached, follow **Review limit reached** (**Rules**). Do
+      not merge until this check passes.
     - No more than `<max>` cross-reviews on the PR, plus the extra reviews
       the user approved for it: use the same `review_status.sh` output
       from **Common verification conditions** and check its
@@ -781,7 +804,9 @@ Use these checks in steps 12 and 14, against the current PR head:
     (see step 5).
     Report each merge to the user. When the handoff's
     `restated acceptance criteria:` is not `none`, add one line per
-    restated criterion (original check → new check). For a PR merged
+    restated criterion (original check → new check). When its
+    `declined must findings:` is not `none`, list each entry with its quoted
+    line, keeping `（途中で足した）` where the worker wrote it. For a PR merged
     with remaining criteria (**Unmet or unverified acceptance criteria**), also list it under
     **起票候補** with the PR, the original Issue (closed by the merge), the
     summary, the reasons for proposing an Issue, and the draft comment URL.
@@ -799,7 +824,9 @@ Use these checks in steps 12 and 14, against the current PR head:
     `起票の価値:` among them. That count is the number of such reports plus
     every CI rerun of the same test ID recorded in step 14 (`ci-reruns:`);
     a rerun test with no such report gets its own entry, without a
-    `起票の価値:` line. Mark every entry
+    `起票の価値:` line. Also list, without that line, every `outside-diff`
+    must finding of a PR merged with **Merge as is**, as recorded in the
+    checkpoint. Mark every `local test failure:` or rerun entry
     whose total is two or more with "suggest filing an Issue", and still
     list entries with a total of one. Do not create Issues; the user
     decides which candidates to file.
@@ -1238,25 +1265,13 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   counting all phases and dispatches, except for extra reviews the user
   approved (below). Track this across worker restarts and pass it in every
   handoff.
-- **Limit reached with unreviewed fix commits:** when a PR reached the
-  limit (`MAX_REVIEWS` plus any approved extra reviews) and commits were
-  pushed after its latest cross-review (e.g. fixes for its findings;
-  **Unreviewed head** in steps 12 and 14), block
-  the PR and ask the user with these options:
-  - **Merge as is:** record the approved head (full SHA) in the Run
-    checkpoint and continue merging; the latest commits stay unreviewed.
-    The approval covers only that head (steps 12 and 14). If merge
-    preparation is needed, its handoff states that the user approved
-    merging that head without a further review.
-  - **One extra review:** record the approval in the Run checkpoint and
-    start a fresh worker in the PR's worktree for the phase that hit the
-    limit. Its handoff states that the user approved exactly one extra
-    review and tells it to run the review script with `--extra-review`
-    (e.g. `bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex> --extra-review`).
-    Each further extra review needs a new approval.
-  - **Stop:** leave the PR open and unmerged, and report it.
-
-  Never edit another skill's config file (e.g. to raise `MAX_REVIEWS`), and
+- **Review limit reached:** when a PR reached the limit (`MAX_REVIEWS` plus
+  any approved extra reviews) and still has unresolved must findings, or
+  commits were pushed after its latest cross-review (**Unreviewed head** in
+  steps 12 and 14), block the PR and follow
+  [Review limit reached](references/review-limit.md): a worker diagnoses the
+  PR, then the user chooses once how to go on.
+- Never edit another skill's config file (e.g. to raise `MAX_REVIEWS`), and
   never tell a worker to do so.
 - If a worker reports that the reviewer's quota is exhausted
   (`reviewer-quota-exhausted`) with a known reset time, do not ask the user:
@@ -1264,8 +1279,7 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   retry the review then, following
   [Reviewer quota retry](references/review-quota-retry.md).
 - If any other review failure occurs, the reset time is unknown, the
-  quota retry fails again, the limit is reached (with unreviewed commits,
-  use the options above), or a conflict cannot be resolved safely, block
+  quota retry fails again, or a conflict cannot be resolved safely, block
   that PR and ask the user.
 - Continue other independent Tasks whenever possible, except while the Run
   is paused for quota: after a `<quota-check>` or a worker's limit report

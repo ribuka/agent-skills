@@ -38,7 +38,7 @@ Task:
      same conversation would be written to the cache again in full and then
      resent on every call. Release the worker as `SKILL.md` step 11 says.
 2. Record in the checkpoint the Task, dispatch ID, the worker's terminal
-   handle (`<worker-terminal>`), worktree, branch, PR URL, review count, unresolved must findings, follow-up candidates, the work left,
+   handle (`<worker-terminal>`), worktree, branch, PR URL, review count, unresolved must findings, `declined must findings:`, follow-up candidates, the work left,
    `context-tokens`, and the chosen resume method.
 3. Run `<quota-check>`. On PAUSED_QUOTA or UNKNOWN, follow
    **On PAUSED_QUOTA or UNKNOWN** (or **While paused** when the Run is
@@ -55,7 +55,7 @@ written to the expired prompt cache again in full. Always use the **fresh
 worker** method:
 
 1. Record in the checkpoint the Task, dispatch ID, the worker's terminal
-   handle, worktree, branch, PR URL (if any), review count, unresolved must findings, follow-up candidates, and the
+   handle, worktree, branch, PR URL (if any), review count, unresolved must findings, `declined must findings:`, follow-up candidates, and the
    resume method `fresh worker`. The work left is unknown until the branch
    and PR are checked (**Handoff to a retried worker**).
 2. Stop the old dispatch, so that it cannot continue beside its successor:
@@ -88,7 +88,8 @@ that handoff in the checkpoint. It holds:
 
 - Issue number, PR URL, branch, and worktree.
 - The review count (the larger of the recorded and printed counts) and the
-  unresolved must findings from the latest review, plus `follow-up candidates:`.
+  unresolved must findings from the latest review, plus
+  `declined must findings:` and `follow-up candidates:`.
 - The work left in the phase, any blockers, and any user approvals (an
   extra review, merging a head as is).
 
@@ -211,6 +212,11 @@ phases or duplicating dispatches:
     worker asks for the handoff, then rebuilds the state (PR, review count,
     latest review, uncommitted changes) from its branch and PR, as
     `implement-review-merge` says for a resumed phase.
+  - **Diagnosis or reset** ([Review limit reached](review-limit.md)): start
+    a new worker with the same arguments and `--spec-file` as that reference
+    says (within `MAX_IMPL_WORKERS`). Before restarting a reset worker, check
+    the PR's state and the Issue's last line, and add to its handoff what is
+    already done.
   - Never run two workers on one Task or PR.
 - Then continue dispatching ready Tasks, reserve the earliest remaining
   `wake-at:` time again, and wait as in [Waiting](waiting.md).
