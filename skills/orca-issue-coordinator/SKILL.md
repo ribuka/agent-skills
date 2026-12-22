@@ -145,8 +145,10 @@ Codex: `minimal`, `low`, `medium`, `high`, `xhigh` (no `max`).
 Write the files a Run needs this way:
 
 - Write each implementation brief, each merge-preparation or review-retry
-  handoff, and a new Run checkpoint with your file-writing tool under
-  `tmp/<run-id>/`, never with a shell heredoc.
+  handoff, and a new Run checkpoint (`coordinator.md`) with your file-writing
+  tool under `tmp/<run-id>/`, never with a shell heredoc. Write a new quota
+  checkpoint with that tool too, but where
+  [Quota pause](references/quota-pause.md) says, not under `tmp/<run-id>/`.
 - Change part of an existing checkpoint by any means except a Python that
   reads its script from standard input (`python -`): with an empty script it
   hangs in Git Bash on Windows until the tool times out.
