@@ -882,8 +882,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     no longer finds the terminal it recorded, so it cannot prove the
     process is gone), and what the user should do (in the Orca UI, check
     whether an agent terminal is still running in that worktree, and close
-    it if one is). If the checkpoint names any question chat, say in one
-    line that its tab can be closed (**Asking the user**).
+    it if one is). If the checkpoint's `question-chats:` is not `none`,
+    say in one line that those chats' tabs can be closed (**Asking the user**).
     Finally delete this Run's
     files with these commands only, from the Coordinator's working
     repository:
@@ -1097,11 +1097,12 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
      `pending`), add `--reuse <session-id>` with the latest such chat, to keep
      the number of tabs down; the script starts a new chat when that one
      cannot take the question.
-  4. Record the printed session ID in the checkpoint's `question:` line and
-     end the turn as usual. On exit `1` (`error: <reason>`), state the error
-     in one line, record `chat=none reopen=yes`, and continue the Run: the
-     question in the message still stands, and the next resume opens the chat
-     once more ([Waiting](references/waiting.md) **On every resume**).
+  4. Record the printed session ID in the checkpoint's `question:` and
+     `question-chats:` lines and end the turn as usual. On exit `1`
+     (`error: <reason>`), state the error in one line, record
+     `chat=none reopen=yes`, and continue the Run: the question in the message
+     still stands, and the next resume opens the chat once more
+     ([Waiting](references/waiting.md) **On every resume**).
 - **Take the answer** from the question chat's mail (**Receive messages** in
   [Waiting](references/waiting.md)) or from a reply the user writes here,
   whichever comes first; record it in `answer=` at once. When the reply here

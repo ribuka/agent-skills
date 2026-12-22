@@ -94,6 +94,9 @@ ending every turn and right after every
   reply or the merge releases them.
 - Per question to the user (`SKILL.md` **Asking the user**):
   `question: <id> about=<#n>[,<#n>...] chat=<session-id|none> reopen=<yes|no> answer=<pending|summary>`.
+- `question-chats: <session-id>[,<session-id>...] | none`: every question chat
+  this Run opened. Never remove one, also when its `question:` line changes to
+  `chat=none`.
 - `skill-checkout-frozen: <sha|no>` as `local_main.py freeze` printed it
   (needed by `local_main.py finish` at the end of the Run).
 - Per Task: phase, dispatch ID, worktree ID (`<repoId>::<absolute path>`,

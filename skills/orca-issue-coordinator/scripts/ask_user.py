@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import secrets
 import sys
 from pathlib import Path
 
@@ -47,13 +48,13 @@ questions. Do not reword, translate, reorder, add, or drop anything.
 {questions}
 
 2. When the user has answered, run this command exactly once with the Bash \
-tool, replacing only the line between the two ANSWER lines: write one line per \
+tool, replacing only the line between the two {end} lines: write one line per \
 question, `<number>: <answer>`, numbered from 1 in the order above. <answer> is \
 the label the user chose, or the user's own text in full, never reworded.
 
-"{orca}" orchestration send --to run:{run} --type handoff --subject "question-answer {id}" --body-file - --json <<'ANSWER'
+"{orca}" orchestration send --to run:{run} --type handoff --subject "question-answer {id}" --body-file - --json <<'{end}'
 1: <answer>
-ANSWER
+{end}
 
 3. End with one short line saying that the answer was sent.
 
@@ -104,7 +105,10 @@ def read_questions(path: Path) -> list[dict]:
 
 def build_prompt(orca: str, run: str, question_id: str, questions: list[dict]) -> str:
     """Return the whole request to the question chat."""
-    return PROMPT.format(orca=orca.replace("\\", "/"), run=run, id=question_id,
+    # A fixed delimiter could be a line of the user's answer, which would end the
+    # heredoc there and run the rest of the answer as shell commands.
+    end = f"ANSWER_{secrets.token_hex(8)}"
+    return PROMPT.format(orca=orca.replace("\\", "/"), run=run, id=question_id, end=end,
                          questions=json.dumps(questions, ensure_ascii=False, indent=2))
 
 

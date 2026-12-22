@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -99,7 +100,17 @@ def test_prompt_carries_the_questions_unchanged_and_the_reply_command(ask, run) 
     sent = json.loads(prompt[prompt.index("[\n"):prompt.index("\n]") + 2])
     assert sent == [{**QUESTION, "multiSelect": False}, {**second, "multiSelect": False}]
     assert (f'"{ORCA}" orchestration send --to run:{RUN} --type handoff '
-            "--subject \"question-answer q12\" --body-file - --json <<'ANSWER'\n") in prompt
+            "--subject \"question-answer q12\" --body-file - --json <<'") in prompt
+
+
+def test_heredoc_delimiter_cannot_be_a_line_of_the_answer(ask) -> None:
+    ends = set()
+    for _ in range(2):
+        prompt = ask.build_prompt(ORCA, RUN, "q1", [])
+        (end,) = re.findall(r"<<'(\w+)'\n1: <answer>\n\1\n", prompt)
+        assert re.fullmatch(r"ANSWER_[0-9a-f]{16}", end)
+        ends.add(end)
+    assert len(ends) == 2
 
 
 def test_windows_orca_path_works_in_the_chats_bash(ask) -> None:
