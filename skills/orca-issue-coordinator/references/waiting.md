@@ -22,11 +22,6 @@ terminal or chat) when a worker reports. Never wait in a tool call:
   **Timed wake-ups** get one.
 - No `gh pr checks --watch` (foreground or background) and no sleep loop.
 
-The one wait inside a tool call is a Claude Code Coordinator's
-`AskUserQuestion` (`SKILL.md` **Asking the user**): it stops the Coordinator
-until the user answers, and worker reports that arrive meanwhile stay unread
-until the answer resumes the Run (**On every resume**).
-
 ## Receive messages
 
 - A notification that carries the whole message: act on it as it is.
@@ -38,6 +33,12 @@ until the answer resumes the Run (**On every resume**).
   it. A failed `worker_done` settles the Task as failed: never treat it as
   succeeded or mark the Task completed. Apply `SKILL.md` **Unmet or unverified
   acceptance criteria** before any merge decision.
+- `Subject: question-answer <id>`: the user's answer, one `<number>: <answer>`
+  line per question, but only when the checkpoint's `question:` line for `<id>`
+  has `answer=pending` and its `chat=` is the sender
+  (`orca_session_id:<session-id>`). Then record it and follow `SKILL.md`
+  **Asking the user**. Otherwise (e.g. a second answer) change nothing and do
+  not reply.
 - `question`: answer it with `<orca> orchestration reply --id <message-id> --body "<answer>"`
   following `SKILL.md` **Answering worker questions**.
 - `escalation` whose payload has `failureKind=usageLimitReached`: the
@@ -91,9 +92,8 @@ ending every turn and right after every
   what was asked, or a wait for a PR to be merged after the user added
   Issues (`SKILL.md` **Rules**), with that PR. Remove the line once the
   reply or the merge releases them.
-- `question-status: <question-handle> | none` (Codex only): the
-  question-status terminal kept open while a question to the user is
-  unanswered (`SKILL.md` **Asking the user**).
+- Per question to the user (`SKILL.md` **Asking the user**):
+  `question: <id> about=<#n>[,<#n>...] chat=<session-id|none> reopen=<yes|no> answer=<pending|summary>`.
 - `skill-checkout-frozen: <sha|no>` as `local_main.py freeze` printed it
   (needed by `local_main.py finish` at the end of the Run).
 - Per Task: phase, dispatch ID, worktree ID (`<repoId>::<absolute path>`,
@@ -188,9 +188,9 @@ be manual.
 
 ## On every resume
 
-A notification, a user message, a timed wake-up, or the user's answer to a
-Claude Code Coordinator's `AskUserQuestion` all resume the Run the same way;
-after an answer, act on it only after these steps. If one arrives during an active turn, finish the current operation first.
+A notification, a user message, a timed wake-up, or the user's answer all
+resume the Run the same way; after an answer, act on it only after these steps. If
+one arrives during an active turn, finish the current operation first.
 
 1. **Re-bind to this Coordinator.** Run
    `uv run --no-project <skill-dir>/scripts/check_preconditions.py --orca <orca> --identity`.
@@ -248,10 +248,10 @@ after an answer, act on it only after these steps. If one arrives during an acti
    as the Run's Issue set; never list Issues again to expand that set.
    Never repeat a dispatch, phase, or
    merge the checkpoint or live state shows as done or in progress; a second
-   wake for the same event is not a new event. Codex only: match
-   `question-status:` to the pending questions: `stop` it when none remains
-   unanswered, `start` one when a question is pending and it is `none`
-   (`SKILL.md` **Asking the user**).
+   wake for the same event is not a new event. For each `question:` line
+   with `answer=pending`, `chat=none`, and `reopen=yes`, run `ask_user.py`
+   once more (`SKILL.md` **Asking the user**) and set `reopen=no`, whether or
+   not it succeeds.
 7. Handle due `wake-at:` times (pending CI, a reviewer retry per
    **On wake-up** in `review-quota-retry.md`), then start ready work within
    quota (with `QUOTA_CHECK: true`), `MAX_IMPL_WORKERS`, and
