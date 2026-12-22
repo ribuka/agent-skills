@@ -882,9 +882,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     no longer finds the terminal it recorded, so it cannot prove the
     process is gone), and what the user should do (in the Orca UI, check
     whether an agent terminal is still running in that worktree, and close
-    it if one is). Codex only: if the checkpoint's `question-status:` is
-    not `none`, close it with `question_status.py stop --terminal <question-handle>`
-    (**Asking the user**).
+    it if one is). If the checkpoint's `question-chats:` is not `none`,
+    say in one line that those chats' tabs can be closed (**Asking the user**).
     Finally delete this Run's
     files with these commands only, from the Coordinator's working
     repository:
@@ -1063,73 +1062,69 @@ with the Task; no terminal handle is needed.
 These rules apply to every question to the user, in both Codex and Claude
 Code Coordinators (blockers, decisions, model choices, or anything else).
 
-- **Write the full question in a message.** Never rely only on
-  `request_user_input_async`, `AskUserQuestion`, or another input UI:
-  later terminal input (Orca notifications, wake text) and later turns can
-  hide or scroll it away, so the message must stand on its own. Codex
-  writes it in the final message of the turn; Claude Code writes it in
-  the message just before `AskUserQuestion` (below).
+- **Write the full question in the final message of the turn.** The question
+  chat (below) is only a copy: later terminal input (Orca notifications, wake
+  text) and later turns can hide or scroll it away, and the chat may fail to
+  open, so the message must stand on its own.
 - Use this format:
   - **Background:** what happened and why a decision is needed, with the
     Issue/PR numbers.
   - **Options:** each choice and its consequence.
   - **Recommendation:** the option you recommend and why.
   - **Example reply:** a short reply the user can copy (e.g. `#32: A`).
-- **Claude Code: ask with `AskUserQuestion`.** Orca treats a pending
-  `AskUserQuestion` as the Coordinator needing input and sends a push
-  notification for it.
-  - First start the work that does not wait on the answer (dispatches,
-    merges, and reservations already decided) and save the checkpoint:
-    nothing else runs until the user answers.
-  - Write the full question in a message, then call `AskUserQuestion` in
-    the same turn. Its options follow the **Options**, the recommended one
-    first. Put every pending question in that one call (at most 4);
-    ask the rest in the next call after the answer.
-  - While it waits, the Coordinator is stopped: worker reports that arrive
-    meanwhile stay unread. After the answer, resume as
-    [Waiting](references/waiting.md) **On every resume** says (it receives
-    those reports with **Receive messages**) before acting on the answer.
-  - If it returns without the user's answer (dismissed, or input that is
-    not an answer), the question stays unanswered: end the turn with the
-    reminder line below and treat the user's next message as the reply.
-  - Claude Code never uses `question_status.py` and never records
-    `question-status:` in the checkpoint.
-- **Codex: show the pending question in Orca.** Ending a turn marks the
-  Coordinator done in Orca like any other turn, so a question alone shows
-  nowhere on Orca's home screens and sends no notification. While any
-  question is unanswered, keep one question-status terminal open for the
-  Run:
-  `uv run --no-project <skill-dir>/scripts/question_status.py start --orca <orca> --title "返事待ち: <Issue/PR numbers>" --message "<one-line summary and example reply>"`.
-  It opens a separate Orca terminal in this worktree that Orca lists as
-  blocked (ブロック中) under that title and sends a needs-input push
-  notification for. Nothing waits on it: end the turn as usual. Record the
-  printed handle as `question-status: <question-handle>` in the checkpoint.
-  `<question-handle>` is always that checkpoint value, never the
-  Coordinator's own `<coordinator-id>`: `stop` closes the whole tab of the
-  terminal it is given.
-  - When a question is added while one is open, run `stop` (below), then
-    `start` again covering every pending question; this notifies again.
-  - When no question remains unanswered, run
-    `uv run --no-project <skill-dir>/scripts/question_status.py stop --orca <orca> --terminal <question-handle>`
-    and record `question-status: none`.
-  - `start` prints `question-status: started <question-handle>`; `stop` prints
-    `question-status: stopped <question-handle>`, or `question-status: gone <question-handle>`
-    when Orca no longer knows the handle (nothing left to close). On exit
-    `1` (`error: <reason>`), state the error in one line and continue; the
-    question in the final message still stands.
+- **Ask through a question chat, never in this session.** Never call
+  `AskUserQuestion`, `request_user_input_async`, or another input UI yourself:
+  it stops the whole Run until the user answers. A separate Claude chat asks
+  instead, in both Codex and Claude Code; Orca sends a push notification for
+  its question, only that chat waits, and it mails the answer to the Run.
+  Before the Run exists (step 1), only write the message.
+  1. Give the question an ID that is new in the Run (`q1`, `q2`, ...). One ID
+     covers one set of at most 4 related questions; give independent questions
+     (e.g. about different PRs) and any beyond 4 their own IDs, so that one
+     answer never waits for another.
+  2. Write `tmp/<run-id>/question-<id>.json` with your file-writing tool: an
+     array with, per question, `question` (enough to decide on, with the
+     Issue/PR numbers), `header` (at most 12 characters), and 2-4 `options`
+     that follow the **Options**, the recommended one first, each with a
+     `label` and a `description`.
+  3. Run:
+
+     ```bash
+     uv run --no-project <skill-dir>/scripts/ask_user.py --orca <orca> --run <run-id> --id <id> --questions-file <path>
+     ```
+
+     When an earlier question's chat has already answered (`answer=` is not
+     `pending`), add `--reuse <session-id>` with the latest such chat, to keep
+     the number of tabs down; the script starts a new chat when that one
+     cannot take the question.
+  4. Record the printed session ID in the checkpoint's `question:` and
+     `question-chats:` lines and end the turn as usual. On exit `1`
+     (`error: <reason>`), state the error in one line, record
+     `chat=none reopen=yes`, and continue the Run: the question in the message
+     still stands, and the next resume opens the chat once more
+     ([Waiting](references/waiting.md) **On every resume**).
+- **Take the answer** from the question chat's mail (**Receive messages** in
+  [Waiting](references/waiting.md)) or from a reply the user writes here,
+  whichever comes first; record it in `answer=` at once. When the reply here
+  comes first and the chat still shows the question, tell the user in one line
+  that they can skip it there; Orca cannot withdraw it.
+- When the user answers with a question or an opinion instead of a choice,
+  reply here in prose and end the turn. Do not open a question chat for it
+  again: record `chat=none reopen=no`, keep `answer=pending`, and take the
+  user's next message as the answer.
 - Explain terms the user may not know (e.g. Git submodules) inside the
   question.
 - Ask related pending questions together in one message, numbered, instead
   of one at a time.
 - **Keep other work going while waiting.** While any question is
-  unanswered and no `AskUserQuestion` is waiting, keep dispatching and processing other Tasks that do not
-  functionally depend on the affected PR (step 3), within `MAX_IMPL_WORKERS` /
-  `MAX_MERGE_WORKERS` and
-  the quota (not while the Run is paused for quota, **Quota control**). Only the affected
-  PR and its functionally dependent Tasks wait; an ordered Task may start
-  (step 5). The exception is a question before the first dispatch about a
-  failed pre-dispatch check (step 3): it holds every dispatch until the
-  user replies. A **Dependency outside the Run** or a **User decision in
+  unanswered, keep receiving reports, merging, dispatching, and processing
+  the other Tasks that do not functionally depend on the affected PR (step 3),
+  within `MAX_IMPL_WORKERS` / `MAX_MERGE_WORKERS` and the quota (not while the
+  Run is paused for quota, **Quota control**). Only the affected PR and its
+  functionally dependent Tasks wait; an ordered Task may start (step 5). The
+  exception is a question before the first dispatch about a failed
+  pre-dispatch check (step 3): it holds every dispatch until the user
+  replies. A **Dependency outside the Run** or a **User decision in
   the Issue** (step 3) holds only the Tasks it names.
 - While a question is unanswered, end every later turn (including
   notification-only and wake-up turns) with a one-line reminder that names the

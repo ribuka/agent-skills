@@ -56,7 +56,7 @@ first as the recommendation:
   usual merge conditions, without another question.
 - When the user replies with a question or an opinion instead of a choice,
   answer in prose and end the turn. Do not show the choices again (no second
-  `AskUserQuestion`); take the user's next message as the answer.
+  question chat); take the user's next message as the answer.
 - Go on with unrelated Tasks while the question waits.
 
 Record the answer in the `review-limit:` line, then follow it.
