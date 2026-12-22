@@ -180,9 +180,10 @@ whenever a step below says so; never merge on a guess.
   - Both exit 0: continue.
   - Either exits non-zero (no `origin`, `gh` missing, expired
     authentication, GitHub unreachable, and so on): stop here and do not go
-    to step 2. Do not change files, create a branch, or commit. Tell the
-    user that this skill needs a GitHub `origin`, with the failed command
-    and its error. Never add a remote or create a GitHub repository on
+    to step 2. Do not change files, create a branch, or commit. Report
+    that this skill needs a GitHub `origin`, with the failed command and
+    its error, to the user (in worker mode, as a blocker to the
+    Coordinator, as **Execution modes** says). Never add a remote or create a GitHub repository on
     your own.
 
 ### 2. Implement

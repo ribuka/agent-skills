@@ -477,6 +477,7 @@ def test_step1_stops_before_changes_without_a_usable_github_origin() -> None:
                    "`gh` missing", "expired authentication", "GitHub unreachable",
                    "stop here and do not go to step 2",
                    "Do not change files, create a branch, or commit.",
-                   "this skill needs a GitHub `origin`, with the failed command and its error",
+                   "this skill needs a GitHub `origin`, with the failed command and its error, "
+                   "to the user (in worker mode, as a blocker to the Coordinator",
                    "Never add a remote or create a GitHub repository on your own."):
         assert phrase in step1
