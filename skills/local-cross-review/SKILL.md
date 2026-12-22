@@ -48,9 +48,10 @@ launches the reviewer and holds the launch defaults.
        you find together, and change nothing else.
      - Prefer a fix that removes code or special cases over one that adds them.
    - **must >= 2 in the second or a later review** (`review-count` is 2 or
-     more, also at the limit): do not fix anything and do not run the script
-     again. If the repository's instructions (e.g. `AGENTS.md`) say how to
-     proceed in this case, follow them instead of the steps below.
+     more, also at the limit): if the repository's instructions (e.g.
+     `AGENTS.md`) say how to proceed in this case, follow them instead of the
+     rest of this item. Otherwise, do not fix anything and do not run the
+     script again:
      1. Write under `## Replies` that you stopped here, and commit the review
         file.
      2. Tell the user the following, and wait for the answer:
