@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
+SKILL_MD = Path(__file__).resolve().parents[1] / "SKILL.md"
 HEAD_COMMIT = "b" * 40
 PREVIOUS_COMMIT = "a" * 40
 BASE_COMMIT = "d" * 40
@@ -53,6 +54,14 @@ def write_local_config(skill_dir: Path, text: str, newline: str = "\n") -> None:
 def run_reviewer_dir(skill_dir: Path) -> Path:
     """Return the isolated run-reviewer copy beside the isolated skill copy."""
     return skill_dir.parent / "run-reviewer"
+
+
+def documented_error(message: str, **values: str) -> str:
+    """Return the `error:` line SKILL.md documents for message, with its <placeholders> filled in."""
+    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    lines = [line for line in re.findall(r"`(error: [^`]+)`", skill) if message in line]
+    assert len(lines) == 1, (message, lines)
+    return re.sub(r"<(\w+)>", lambda match: values[match[1]], lines[0])
 
 
 def find_bash() -> str:
@@ -558,7 +567,8 @@ def test_review_script_fails_without_new_comment(tmp_path: Path, target: str) ->
     result = run_review_script(tmp_path, target, post_comment=False)
 
     assert result.returncode == 1
-    assert "no new review comment was found" in result.stderr
+    expected = documented_error("no new review comment was found", Agent=target.capitalize(), n="123")
+    assert expected in result.stderr.splitlines()
     assert "review-posted:" not in result.stdout
 
 
@@ -597,7 +607,8 @@ def test_review_script_rejects_unchanged_head(tmp_path: Path, target: str) -> No
     )
 
     assert result.returncode == 1
-    assert "has no commits after the previous review" in result.stderr
+    expected = documented_error("has no commits after the previous review", n="123", sha=HEAD_COMMIT)
+    assert expected in result.stderr.splitlines()
     assert "prompt:" not in result.stdout
 
 

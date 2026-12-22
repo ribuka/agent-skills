@@ -254,6 +254,29 @@ Run the `pr-cross-review` skill for the pull request.
   In Standalone mode, ask the user, stating the reset time. In worker mode,
   stop the phase and send `worker_done` with `--outcome failed`, the handoff
   fields, and the three lines exactly as printed.
+- Two failures are not a reason to stop, in Standalone and worker mode alike.
+  The exit code alone does not tell them apart; read the `error:` line too.
+  Neither posted a review or counts toward `MAX_REVIEWS`. When the new run ends
+  in another way, follow the rules for that result.
+  - **Your own mistake, rejected before the reviewer started:** a wrong option
+    or PR number; `no commits after the previous review` while you have
+    commits of your own that you did not push; or `--extra-review` left out
+    for an approved extra review. Correct it (push the commits) and run the
+    script again, without asking or reporting. If the same rejection comes
+    back, handle it as step 7's script error. Raising the limit in the
+    settings, or adding `--extra-review` without an approval, is never a
+    correction.
+  - **Review not posted:** exit 1 with `exited successfully, but no new review
+    comment was found`. Without asking or reporting first, run the script
+    again on the same head with the same arguments, at most once per head.
+    This includes `--extra-review`: a run that posted nothing does not use up
+    the approval.
+    - If the review is not posted again, handle it as step 7's script error.
+    - Never take the unposted body as the review's result: do not change code
+      because of it, and do not post it by hand.
+    - Write one line with the number of runs that posted nothing and the
+      reason, in the final report (Standalone) or with the review status in
+      `worker_done`.
 
 ### 7. Iterate on findings
 
@@ -284,8 +307,10 @@ Use `review-findings` to decide whether to go back to step 2:
   fix, commit, and push the latest review's must findings as above; then
   follow **Review limit reached** in Standalone mode, or report the blocker
   in worker mode.
-- If the script exits with another error, do **not** merge. Report the
-  situation and ask the user how to proceed.
+- If the script exits with any other error, except while step 6 has you run it
+  again (your own mistake, or a review not posted), do **not** merge and do not
+  run it again. Report the situation and ask the user how to proceed (in worker
+  mode, report it as a blocker).
 - Run a review beyond the limit only when the user (in worker mode, the
   Coordinator's handoff) approved one extra review: add `--extra-review` to
   the review script, once per approval. Never edit `pr-cross-review`'s
