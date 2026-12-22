@@ -39,9 +39,28 @@ launches the reviewer and holds the launch defaults.
    30 minutes, so run it in the background if your tooling supports that, and
    wait for it to finish.
 2. Read only the saved file (`review-saved:`).
-   - **must >= 1:** fix every must finding, write what you did under
-     `## Replies` for each finding, commit the fixes together with the review
-     file, and run the script again.
+   - **must >= 1** (except the next case): fix every must finding, write what
+     you did under `## Replies` for each finding, commit the fixes together
+     with the review file, and run the script again; when `review-count` is
+     already at its limit, go to step 3 instead of running it.
+     - For each finding, put the broken rule into words and check every place
+       in this branch's changes where the same rule applies. Fix the places
+       you find together, and change nothing else.
+     - Prefer a fix that removes code or special cases over one that adds them.
+   - **must >= 2 in the second or a later review** (`review-count` is 2 or
+     more, also at the limit): do not fix anything and do not run the script
+     again. If the repository's instructions (e.g. `AGENTS.md`) say how to
+     proceed in this case, follow them instead of the steps below.
+     1. Write under `## Replies` that you stopped here, and commit the review
+        file.
+     2. Tell the user the following, and wait for the answer:
+        - the number of must findings in each review so far;
+        - which of the remaining findings your own earlier fixes caused;
+        - your recommendation: redo a smaller change on a new branch (and what
+          to leave out of it), or keep fixing this one.
+     3. If the user chooses to keep fixing, fix and re-review as in
+        **must >= 1**. If the next review again has 2 or more must findings,
+        stop again.
    - **must = 0:** do not request another review. Write the replies (why each
      optional suggestion was not adopted) and commit the review file.
 3. Tell the user, and do not retry on your own, when the review limit is
