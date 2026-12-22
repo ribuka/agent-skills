@@ -1,6 +1,6 @@
 ---
 name: pr-cross-review
-description: Have another coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted. Handles re-reviews (the commits since the previous review, or the whole PR again when the branch took in base branch changes), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
+description: Have another coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted. Handles re-reviews (the commits since the previous review, or the whole PR again when the branch took in base branch changes or the previously reviewed commit is not available locally), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
 disable-model-invocation: false
 ---
 
