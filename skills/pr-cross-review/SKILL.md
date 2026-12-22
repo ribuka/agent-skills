@@ -44,8 +44,31 @@ the reference).
   is the number after `#issuecomment-` in the URL. Do not read all PR comments
   (`gh pr view --comments`); they include every earlier review.
 - Failure: non-zero exit with an `error:` line on stderr, followed by the tail
-  of the reviewer's log when the reviewer ran. Report it rather than
-  retrying blindly; exit codes are listed in references/options.md.
+  of the reviewer's log when the reviewer ran. The exit code (listed in
+  references/options.md) does not tell these cases apart; the `error:` line
+  does:
+  - **Your own mistake, rejected before the reviewer started:** a wrong option
+    or PR number; `error: PR #<n> has no commits after the previous review
+    (<sha>)` while you have commits of your own that you did not push; or
+    `--extra-review` left out for an extra review the user already approved.
+    Correct it (push the commits) and run the script again, without asking or
+    reporting. If the same rejection comes back, treat it as any other
+    failure. Raising the limit in the settings, or adding `--extra-review`
+    without an approval, is never a correction.
+  - **Review not posted:** exit 1 with `error: <Agent> exited successfully, but
+    no new review comment was found for PR #<n>`. Run the script again on the
+    same head with the same arguments, at most once per head. This includes
+    `--extra-review`: a run that posted nothing does not use up the approval.
+    If the review is not posted again, report it. Never take the unposted body
+    as the review's result, and never post it by hand.
+  - **Any other failure**, such as the review limit, the `no commits after the
+    previous review` rejection with nothing to push, invalid settings, a
+    missing skill or CLI, a failed GitHub lookup, a timeout, or a failure of
+    the reviewer's CLI: report it, and do not run the script again.
+
+  In the first two cases no review was posted, so the attempt does not count
+  toward `MAX_REVIEWS`. When the new run ends in another way, follow what this
+  section says about that result.
 - Reviewer quota exhausted: exit 75 with `reviewer-quota-exhausted: <agent>`,
   `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>`
   on stdout. `<time>` is when the failure was detected (ISO 8601 local time),

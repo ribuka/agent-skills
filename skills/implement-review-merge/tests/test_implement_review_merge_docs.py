@@ -11,6 +11,7 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
 COORDINATOR_MD = SKILL_DIR.parent / "orca-issue-coordinator" / "SKILL.md"
+PR_CROSS_REVIEW_DIR = SKILL_DIR.parent / "pr-cross-review"
 
 
 def test_ci_registration_and_worker_completion_contract() -> None:
@@ -481,3 +482,15 @@ def test_step1_stops_before_changes_without_a_usable_github_origin() -> None:
                    "to the user (in worker mode, as a blocker to the Coordinator",
                    "Never add a remote or create a GitHub repository on your own."):
         assert phrase in step1
+
+
+def test_review_errors_told_apart_by_message_are_printed_by_the_script() -> None:
+    """Agents pick the rerun rule by these messages, so both skills must quote the real ones."""
+    scripts = "\n".join(path.read_text(encoding="utf-8")
+                        for path in sorted((PR_CROSS_REVIEW_DIR / "scripts").glob("*.sh")))
+    for message in ("no commits after the previous review",
+                    "exited successfully, but no new review comment was found"):
+        assert message in scripts, message
+        for doc in (SKILL_MD, PR_CROSS_REVIEW_DIR / "SKILL.md"):
+            assert message in _flat(doc.read_text(encoding="utf-8")), (doc, message)
+    assert "--extra-review)" in scripts
