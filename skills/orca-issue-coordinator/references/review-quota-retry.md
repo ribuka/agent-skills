@@ -48,7 +48,7 @@ always "retry after the reset", so do not ask the user.
    worker for the interrupted phase in the PR's worktree, with the model and
    effort of that phase, through `start_worker.py` (`SKILL.md` **Starting
    workers**) with these arguments:
-   `--spec "<handoff>" --task-title "#<issue> PR #<pr> review retry" --worktree id:<worktree-id> --agent <agent> --model <model> --effort <effort>`,
+   `--spec-file <path> --task-title "#<issue> PR #<pr> review retry" --worktree id:<worktree-id> --agent <agent> --model <model> --effort <effort>`,
    where `<worktree-id>` is the Task's worktree ID, found as `SKILL.md`
    step 13 says.
    The handoff gives the mode and phase, the Issue, PR URL, branch,
