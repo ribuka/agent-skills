@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Post exactly one issue-level comment to a pull request of the current
-# checkout's repository.
+# Post one issue-level comment to a pull request of the current checkout's
+# repository, at most once per review run.
 #
 # This is a deliberately narrow wrapper around `gh pr comment`, handed to the
 # reviewer agent that run_review.sh launches,
@@ -21,7 +21,12 @@
 #     count reviews and narrow re-reviews;
 #   - records the reviewer model and reasoning effort the parent review
 #     wrapper launched the reviewer with (PR_CROSS_REVIEW_REVIEWER_MODEL,
-#     PR_CROSS_REVIEW_REVIEWER_EFFORT).
+#     PR_CROSS_REVIEW_REVIEWER_EFFORT);
+#   - posts at most one review per run: when the PR already has a review
+#     comment of this agent that was not there before the run
+#     (PR_CROSS_REVIEW_COMMENT_IDS_BEFORE), it prints that comment's URL and
+#     posts nothing, so running it again cannot create a duplicate. When it
+#     cannot check this, it does not post.
 #
 # Usage:
 #   post_pr_comment.sh <pr-number> <body-file> <claude|codex|copilot>
@@ -93,6 +98,12 @@ if ! [[ "$reviewer_model" =~ ^[^[:space:]]+$ && "$reviewer_effort" =~ ^[^[:space
     exit 1
 fi
 
+comment_ids_before=${PR_CROSS_REVIEW_COMMENT_IDS_BEFORE:-}
+if ! [[ "$comment_ids_before" =~ ^(none|[0-9]+(\ [0-9]+)*)$ ]]; then
+    echo 'error: PR_CROSS_REVIEW_COMMENT_IDS_BEFORE must be "none" or space-separated comment IDs' >&2
+    exit 1
+fi
+
 comment_file=$(mktemp)
 trap 'rm -f "$comment_file"' EXIT
 
@@ -118,5 +129,20 @@ printf 'Reviewer model: %s\n' "$reviewer_model" >>"$comment_file"
 printf 'Reasoning effort: %s\n' "$reviewer_effort" >>"$comment_file"
 printf 'Reviewed commit: %s\n' "$reviewed_commit" >>"$comment_file"
 printf '%s\n' "$findings_line" >>"$comment_file"
+
+# Checked right before posting, so that a retry after a post that did go
+# through ends here.
+lookup_status=0
+posted=$(find_new_review_comments "$repo" "$pr_number" "$agent" "${comment_ids_before// /$'\n'}") || lookup_status=$?
+case "$lookup_status" in
+    0)
+        latest=${posted##*$'\n'}
+        echo "info: this run's review is already posted; not posting again" >&2
+        printf '%s\n' "${latest%%$'\t'*}"
+        exit 0
+        ;;
+    1) ;;
+    *) exit "$lookup_status" ;;
+esac
 
 GH_APP_PROFILE="$agent" gh pr comment "$pr_number" --repo "$repo" --body-file "$comment_file"

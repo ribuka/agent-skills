@@ -151,3 +151,20 @@ review-findings: must=<n> optional=<n>
 Without these values from the wrapper (or with whitespace in them), posting
 exits 1 with
 `error: PR_CROSS_REVIEW_REVIEWER_MODEL and PR_CROSS_REVIEW_REVIEWER_EFFORT must be set without whitespace`.
+
+The script posts at most one review per run, so the reviewer can safely run it
+again when it cannot tell whether the post went through. The wrapper passes
+the IDs of this reviewer's review comments that were on the PR before the run
+in `PR_CROSS_REVIEW_COMMENT_IDS_BEFORE`: separated by one space, or `none`
+when there were none. When it is unset or has any other form, nothing is
+posted and the script exits 1 with
+`error: PR_CROSS_REVIEW_COMMENT_IDS_BEFORE must be "none" or space-separated comment IDs`.
+
+After the checks of the body and the PR, right before posting, the script
+looks for a review comment of the same reviewer that is not among those IDs:
+
+| Result | Behavior |
+|---|---|
+| None | Posts the comment |
+| Found | Posts nothing (a corrected body is not posted either), prints only the URL of the latest such comment on stdout and `info: this run's review is already posted; not posting again` on stderr, and exits 0 |
+| Lookup failed | Posts nothing and exits 2 with `error: failed to query review comments for PR #<pr>` |
