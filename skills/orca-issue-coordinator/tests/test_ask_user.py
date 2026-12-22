@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
-import re
+import shlex
 from pathlib import Path
 from types import ModuleType
 
@@ -93,29 +93,35 @@ def test_starts_a_claude_chat_in_this_worktree(ask, run, capsys) -> None:
         "claude", "chat", "haiku", "current"]
 
 
-def test_prompt_carries_the_questions_unchanged_and_the_reply_command(ask, run) -> None:
+def sent_command(prompt: str) -> list[str]:
+    (line,) = [line for line in prompt.splitlines() if " orchestration send " in line]
+    return shlex.split(line)
+
+
+def test_prompt_carries_the_questions_unchanged_and_the_reply_command(ask, run, tmp_path) -> None:
     second = {**QUESTION, "question": "2 問目"}
     assert run(content=[QUESTION, second], question_id="q12") == 0
     prompt = option(ask.calls[0], "--prompt")
     sent = json.loads(prompt[prompt.index("[\n"):prompt.index("\n]") + 2])
     assert sent == [{**QUESTION, "multiSelect": False}, {**second, "multiSelect": False}]
-    assert (f'"{ORCA}" orchestration send --to run:{RUN} --type handoff '
-            "--subject \"question-answer q12\" --body-file - --json <<'") in prompt
+    answer_file = (tmp_path.resolve() / "question-answer.txt").as_posix()
+    assert f"\n{answer_file}\n" in prompt
+    assert sent_command(prompt) == [
+        ORCA, "orchestration", "send", "--to", f"run:{RUN}", "--type", "handoff",
+        "--subject", "question-answer q12", "--body-file", answer_file, "--json"]
 
 
-def test_heredoc_delimiter_cannot_be_a_line_of_the_answer(ask) -> None:
-    ends = set()
-    for _ in range(2):
-        prompt = ask.build_prompt(ORCA, RUN, "q1", [])
-        (end,) = re.findall(r"<<'(\w+)'\n1: <answer>\n\1\n", prompt)
-        assert re.fullmatch(r"ANSWER_[0-9a-f]{16}", end)
-        ends.add(end)
-    assert len(ends) == 2
+def test_answer_never_passes_through_the_shell(ask) -> None:
+    prompt = ask.build_prompt(ORCA, RUN, "q1", [], Path("/r/a.txt"))
+    assert "<<" not in prompt
+    assert "<answer>" not in " ".join(sent_command(prompt))
 
 
-def test_windows_orca_path_works_in_the_chats_bash(ask) -> None:
-    prompt = ask.build_prompt("C:\\Orca\\bin\\orca.exe", RUN, "q1", [])
-    assert f'"C:/Orca/bin/orca.exe" orchestration send --to run:{RUN} ' in prompt
+def test_paths_work_in_the_chats_bash(ask) -> None:
+    prompt = ask.build_prompt("C:\\Program Files\\orca.exe", RUN, "q1", [], Path("/r $x/a.txt"))
+    command = sent_command(prompt)
+    assert command[0] == "C:/Program Files/orca.exe"
+    assert command[command.index("--body-file") + 1] == "/r $x/a.txt"
 
 
 def test_reuses_an_idle_chat(ask, run, capsys) -> None:
