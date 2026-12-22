@@ -323,10 +323,14 @@ xml_attribute() {
     printf '%s\n' "$text"
 }
 
-# fetch_review_context <repo> <pr-number> -- sets REVIEW_DIFF_RANGE and
+# fetch_review_context <repo> <pr-number> -- sets REVIEW_DIFF_RANGE,
+# REVIEW_RANGE_NOTE (why a re-review covers the whole PR; empty otherwise) and
 # REVIEW_CONTEXT, the data the reviewer would otherwise fetch itself: the PR's
 # title and body, the linked issues of the same repository, the latest
-# cross-review on a re-review, and the diff range with its stat. Call it after
+# cross-review on a re-review, and the diff range with its stat. The range
+# starts at the merge base; a re-review's starts at the previously reviewed
+# commit while that commit contains the merge base, that is, while the branch
+# took in no changes of the base branch after the previous review. Call it after
 # prepare_review_context. Returns 2 when a GitHub lookup fails or the merge
 # base cannot be found.
 fetch_review_context() {
@@ -335,6 +339,7 @@ fetch_review_context() {
     local context_error="error: failed to fetch the review context for PR #${pr_number}"
     local title body base base_name base_commit merge_base issue_refs issue_repo issue_number
     local issue_title issue_body previous_body diff_stat
+    local ancestor_status=0
 
     title=$(gh pr view "$pr_number" --repo "$repo" --json title --jq .title) || { echo "$context_error" >&2; return 2; }
     body=$(gh pr view "$pr_number" --repo "$repo" --json body --jq .body) || { echo "$context_error" >&2; return 2; }
@@ -355,23 +360,30 @@ fetch_review_context() {
         REVIEW_CONTEXT+=$'\n'"<issue number=\"${issue_number}\" title=\"$(xml_attribute "$issue_title")\">"$'\n'"${issue_body}"$'\n'"</issue>"
     done <<<"$issue_refs"
 
-    if [ "$REVIEW_COUNT" -eq 0 ]; then
-        base=$(gh pr view "$pr_number" --repo "$repo" --json baseRefName,baseRefOid --jq '.baseRefName + " " + .baseRefOid') \
-            || { echo "$context_error" >&2; return 2; }
-        read -r base_name base_commit <<<"$base"
-        if ! merge_base=$(git merge-base "$base_commit" "$REVIEW_HEAD_COMMIT" 2>/dev/null); then
-            git fetch --no-tags --quiet origin "$base_name" >/dev/null 2>&1 || true
-            merge_base=$(git merge-base "$base_commit" "$REVIEW_HEAD_COMMIT" 2>/dev/null) || {
-                echo "error: failed to find the merge base of ${base_commit} and ${REVIEW_HEAD_COMMIT}" >&2
-                return 2
-            }
-        fi
-        REVIEW_DIFF_RANGE="${merge_base}..${REVIEW_HEAD_COMMIT}"
-    else
+    base=$(gh pr view "$pr_number" --repo "$repo" --json baseRefName,baseRefOid --jq '.baseRefName + " " + .baseRefOid') \
+        || { echo "$context_error" >&2; return 2; }
+    read -r base_name base_commit <<<"$base"
+    if ! merge_base=$(git merge-base "$base_commit" "$REVIEW_HEAD_COMMIT" 2>/dev/null); then
+        git fetch --no-tags --quiet origin "$base_name" >/dev/null 2>&1 || true
+        merge_base=$(git merge-base "$base_commit" "$REVIEW_HEAD_COMMIT" 2>/dev/null) || {
+            echo "error: failed to find the merge base of ${base_commit} and ${REVIEW_HEAD_COMMIT}" >&2
+            return 2
+        }
+    fi
+    REVIEW_DIFF_RANGE="${merge_base}..${REVIEW_HEAD_COMMIT}"
+    REVIEW_RANGE_NOTE=""
+
+    if [ "$REVIEW_COUNT" -gt 0 ]; then
         previous_body=$(gh api "repos/${repo}/issues/comments/${PREVIOUS_REVIEW_COMMENT_ID}" --jq .body) \
             || { echo "$context_error" >&2; return 2; }
         REVIEW_CONTEXT+=$'\n'"<previous-review url=\"$(xml_attribute "$PREVIOUS_REVIEW_URL")\">"$'\n'"${previous_body}"$'\n'"</previous-review>"
-        REVIEW_DIFF_RANGE="${PREVIOUS_REVIEW_COMMIT}..${REVIEW_HEAD_COMMIT}"
+        # 0: ancestor, 1: not an ancestor, other: e.g. the commit is not available locally.
+        git merge-base --is-ancestor "$merge_base" "$PREVIOUS_REVIEW_COMMIT" 2>/dev/null || ancestor_status=$?
+        case "$ancestor_status" in
+            0) REVIEW_DIFF_RANGE="${PREVIOUS_REVIEW_COMMIT}..${REVIEW_HEAD_COMMIT}" ;;
+            1) REVIEW_RANGE_NOTE="That diff is the whole PR again, because the branch took in changes of ${base_name} after the previous review." ;;
+            *) REVIEW_RANGE_NOTE="That diff is the whole PR again, because the previously reviewed commit is not available locally." ;;
+        esac
     fi
 
     diff_stat=$(git diff --stat "$REVIEW_DIFF_RANGE" 2>/dev/null) || diff_stat="(diff stat unavailable)"
@@ -468,7 +480,7 @@ build_review_prompt() {
     if [ "$REVIEW_COUNT" -eq 0 ]; then
         REVIEW_PROMPT="Review PR #${pr_number} of the GitHub repository ${repo}, checked out here. Examine the whole diff of the PR: ${REVIEW_DIFF_RANGE}."
     else
-        REVIEW_PROMPT="Re-review PR #${pr_number} of the GitHub repository ${repo}, checked out here. The scope is limited to the diff ${PREVIOUS_REVIEW_COMMIT}..${REVIEW_HEAD_COMMIT} and the must findings of the previous review. Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
+        REVIEW_PROMPT="Re-review PR #${pr_number} of the GitHub repository ${repo}, checked out here. The scope is limited to the diff ${REVIEW_DIFF_RANGE} and the must findings of the previous review.${REVIEW_RANGE_NOTE:+ ${REVIEW_RANGE_NOTE}} Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
     fi
     REVIEW_PROMPT+=" Read the diff with \`git diff ${REVIEW_DIFF_RANGE}\`."
     REVIEW_PROMPT+=" Read code outside the diff only as far as needed to verify a finding (such as callers and dependencies of the changed code); do not explore the rest of the repository."

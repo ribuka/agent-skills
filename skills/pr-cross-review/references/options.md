@@ -74,14 +74,24 @@ Before launching the reviewer, the script fetches the review context and puts
 it in the prompt, so the reviewer does not look it up itself: the PR's title
 and body, its linked issues in the same repository (`closingIssuesReferences`),
 on a re-review the body of the latest cross-review (any agent), and the
-diff range with its `git diff --stat`. The first review's range starts at
-`git merge-base <baseRefOid> <headRefOid>`; when that fails, the script runs
-`git fetch --no-tags --quiet origin <baseRefName>` once and tries again. A
-re-review's range is `<previous reviewed commit>..<head>`. A stat git cannot
-compute is written as `(diff stat unavailable)`. A failed GitHub lookup
-prints `error: failed to fetch the review context for PR #<pr>`, and a merge
-base that is still missing prints `error: failed to find the merge base of
-<base> and <head>`; both exit 2 without launching the reviewer.
+diff range with its `git diff --stat`. Every review, first or not, computes
+the merge base with `git merge-base <baseRefOid> <headRefOid>`; when that
+fails, the script runs `git fetch --no-tags --quiet origin <baseRefName>` once
+and tries again. The range is:
+
+| Review | Range |
+|--------|-------|
+| First review | `<merge base>..<head>` |
+| Re-review, the merge base is an ancestor of the previously reviewed commit (the branch took in no base branch changes since) | `<previously reviewed commit>..<head>` |
+| Re-review, it is not (the branch was rebased onto, or merged, newer base branch commits) | `<merge base>..<head>` |
+| Re-review, git cannot tell (e.g. the previously reviewed commit is not available locally) | `<merge base>..<head>` |
+
+In the last two cases the prompt says that the diff is the whole PR again, and
+why. A stat git cannot compute is written as `(diff stat unavailable)`. A
+failed GitHub lookup prints `error: failed to fetch the review context for PR
+#<pr>`, and a merge base that is still missing prints `error: failed to find
+the merge base of <base> and <head>`; both exit 2 without launching the
+reviewer.
 
 The prompt reaches the reviewer through stdin (a temp file that is always
 removed), not the command line, so a long context cannot exceed the Windows
