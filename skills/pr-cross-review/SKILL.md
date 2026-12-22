@@ -1,6 +1,6 @@
 ---
 name: pr-cross-review
-description: Have another coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted. Handles re-reviews (only commits since the previous review), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
+description: Have another coding agent review a GitHub pull request and post the review as a PR comment. Use after opening or updating a pull request when a cross-review is wanted. Handles re-reviews (the commits since the previous review, or the whole PR again when the branch took in base branch changes), a per-PR review limit, timeouts, and confirms that the comment was actually posted.
 disable-model-invocation: false
 ---
 
@@ -79,8 +79,11 @@ need to read the review comment.
 
 ## Rules the scripts enforce
 
-- The first review covers the whole PR; later reviews cover only commits added
-  since the previous review. Re-running without new commits is rejected.
+- The first review covers the whole PR. A re-review covers the commits added
+  since the previous review, or the whole PR again (from the merge base) when
+  the branch took in base branch changes after that review (rebase or merge) or
+  the previously reviewed commit is not available locally. Re-running without
+  new commits is rejected.
 - At most `MAX_REVIEWS` (the effective setting) cross-reviews per PR, all
   reviewers combined; `review-count: <count>/<max>` prints it.
 - Extra review beyond the limit: only when the user approved one more review

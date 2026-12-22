@@ -142,8 +142,15 @@ gh() {
 }
 
 git() {
+    if [ "$REVIEW_REAL_GIT" = "true" ]; then
+        command git "$@"
+        return
+    fi
     case "$1" in
         merge-base)
+            if [ "$2" = "--is-ancestor" ]; then
+                return "$REVIEW_IS_ANCESTOR"
+            fi
             if [ "$REVIEW_MERGE_BASE" = "missing" ]; then
                 return 1
             fi
@@ -249,6 +256,8 @@ def run_review_script(
     issue_refs: str = "",
     pr_body: str | None = None,
     merge_base: str = "found",
+    is_ancestor: int = 0,
+    real_git_base: str | None = None,
     diff_stat: str = "found",
     pr_title: str = "T",
     reviewer_delay: int = 0,
@@ -257,7 +266,10 @@ def run_review_script(
     """Run a script with deterministic fake CLI and GitHub commands.
 
     target is the reviewer ("claude", "codex", or "copilot") of run_review.sh,
-    reached through the default for an author, or a script name.
+    reached through the default for an author, or a script name. is_ancestor is
+    the exit status of the fake `git merge-base --is-ancestor`. With
+    real_git_base, the base commit of the PR, the script runs the real git on
+    the repository in tmp_path.
     """
     authors = {"claude": "codex", "codex": "claude", "copilot": "copilot"}
     git = shutil.which("git")
@@ -304,7 +316,9 @@ def run_review_script(
         "REVIEW_PR_TITLE": pr_title,
         "REVIEW_PR_BODY_FILE": pr_body_file.as_posix(),
         "REVIEW_ISSUE_REFS": issue_refs,
-        "REVIEW_BASE_COMMIT": BASE_COMMIT,
+        "REVIEW_BASE_COMMIT": real_git_base or BASE_COMMIT,
+        "REVIEW_REAL_GIT": str(real_git_base is not None).lower(),
+        "REVIEW_IS_ANCESTOR": str(is_ancestor),
         "REVIEW_MERGE_BASE": merge_base,
         "REVIEW_MERGE_BASE_COMMIT": MERGE_BASE_COMMIT,
         "REVIEW_GIT_FETCH_FILE": (tmp_path / "git-fetch").as_posix(),
@@ -611,6 +625,7 @@ def test_review_script_limits_rereview_prompt(tmp_path: Path, target: str) -> No
     assert "review-count: 2/3\n" in result.stdout
     assert "Do not raise new findings about existing code outside that diff." in result.stdout
     assert EXPLORATION_SCOPE in result.stdout
+    assert "whole PR again" not in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
@@ -1775,6 +1790,89 @@ def test_rereview_prompt_includes_latest_review(tmp_path: Path, target: str) -> 
     ) in result.stdout
     assert f'<diff range="{PREVIOUS_COMMIT}..{HEAD_COMMIT}">' in result.stdout
     assert "PREVIOUS-REVIEW-901" not in result.stdout
+    assert "whole PR again" not in result.stdout
+
+
+def assert_whole_pr_rereview(stdout: str, diff_range: str, reason: str) -> None:
+    """Check a re-review prompt that covers the whole PR again for reason."""
+    for text in (
+        f"The scope is limited to the diff {diff_range} and the must findings of the previous review. "
+        f"That diff is the whole PR again, because {reason}. Check whether the previous must findings",
+        "Do not raise new findings about existing code outside that diff.",
+        f"`git diff {diff_range}`",
+        f'<diff range="{diff_range}">',
+        "\nPREVIOUS-REVIEW-901\n</previous-review>",
+    ):
+        assert text in stdout
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_rereview_covers_whole_pr_without_previous_commit(tmp_path: Path, target: str) -> None:
+    """When git cannot check the previously reviewed commit, the whole PR is reviewed."""
+    result = run_review_script(
+        tmp_path, target, post_comment=True, existing_review_commits=(PREVIOUS_COMMIT,), is_ancestor=128
+    )
+    assert result.returncode == 0, result.stderr
+    assert_whole_pr_rereview(
+        result.stdout, f"{MERGE_BASE_COMMIT}..{HEAD_COMMIT}",
+        "the previously reviewed commit is not available locally",
+    )
+    assert f"{PREVIOUS_COMMIT}..{HEAD_COMMIT}" not in result.stdout
+
+
+def run_git(repo: Path, *args: str) -> str:
+    """Run the real git in repo and return its output without the final newline."""
+    git = shutil.which("git")
+    assert git is not None
+    identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com")
+    result = subprocess.run(
+        [git, *identity, *args], cwd=repo, check=True, capture_output=True, text=True, encoding="utf-8"
+    )
+    return result.stdout.strip()
+
+
+def commit_file(repo: Path, name: str) -> str:
+    """Commit a new file and return the commit."""
+    (repo / name).write_text(f"{name}\n", encoding="utf-8", newline="\n")
+    run_git(repo, "add", name)
+    run_git(repo, "commit", "-q", "-m", name)
+    return run_git(repo, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("sync", ["rebase", "merge", "none"])
+def test_rereview_range_excludes_base_changes(tmp_path: Path, sync: str) -> None:
+    """With real git, base changes taken in after the previous review stay out of the range."""
+    run_git(tmp_path, "init", "-q", "-b", "main")
+    commit_file(tmp_path, "initial.txt")
+    run_git(tmp_path, "checkout", "-q", "-b", "feature")
+    previous = commit_file(tmp_path, "pr-one.txt")
+    run_git(tmp_path, "checkout", "-q", "main")
+    base = commit_file(tmp_path, "base-only.txt")
+    run_git(tmp_path, "checkout", "-q", "feature")
+    if sync == "rebase":
+        run_git(tmp_path, "rebase", "-q", "main")
+    elif sync == "merge":
+        run_git(tmp_path, "merge", "-q", "--no-edit", "main")
+    head = commit_file(tmp_path, "pr-two.txt")
+
+    result = run_review_script(
+        tmp_path, "codex", post_comment=True, existing_review_commits=(previous,),
+        head_commit=head, real_git_base=base,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "base-only.txt" not in result.stdout
+    assert " pr-two.txt | " in result.stdout
+    if sync == "none":
+        assert f'<diff range="{previous}..{head}">' in result.stdout
+        assert " pr-one.txt | " not in result.stdout
+        assert "whole PR again" not in result.stdout
+    else:
+        assert " pr-one.txt | " in result.stdout
+        assert_whole_pr_rereview(
+            result.stdout, f"{base}..{head}",
+            "the branch took in changes of main after the previous review",
+        )
 
 
 @pytest.mark.parametrize(
@@ -1785,6 +1883,7 @@ def test_rereview_prompt_includes_latest_review(tmp_path: Path, target: str) -> 
         ("issues", (), ""),
         ("issue", (), "owner/repo 45\n"),
         ("base", (), ""),
+        ("base", (PREVIOUS_COMMIT,), ""),
         ("previous-review", (PREVIOUS_COMMIT,), ""),
     ],
 )
@@ -1802,10 +1901,15 @@ def test_context_lookup_failure_stops_before_reviewer(
     assert "prompt:" not in result.stdout
 
 
+@pytest.mark.parametrize("existing", [(), (PREVIOUS_COMMIT,)])
 @pytest.mark.parametrize("target", REVIEWERS)
-def test_missing_merge_base_stops_before_reviewer(tmp_path: Path, target: str) -> None:
+def test_missing_merge_base_stops_before_reviewer(
+    tmp_path: Path, target: str, existing: tuple[str, ...]
+) -> None:
     """Without a merge base, even after fetching the base branch, the run exits 2."""
-    result = run_review_script(tmp_path, target, post_comment=True, merge_base="missing")
+    result = run_review_script(
+        tmp_path, target, post_comment=True, merge_base="missing", existing_review_commits=existing
+    )
     assert result.returncode == 2
     assert f"error: failed to find the merge base of {BASE_COMMIT} and {HEAD_COMMIT}" in result.stderr
     assert "prompt:" not in result.stdout
@@ -1857,6 +1961,8 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     fixture = {
         "title": 'Say "hi" & go',
         "body": "PR body",
+        "baseRefName": "main",
+        "baseRefOid": BASE_COMMIT,
         "closingIssuesReferences": [
             {"number": 45, "repository": {"name": "repo", "owner": {"login": "Owner"}}},
             {"number": 7, "repository": {"name": "elsewhere", "owner": {"login": "owner"}}},
@@ -1867,7 +1973,7 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     script = "\n".join([
         'source "$COMMON_SCRIPT"',
         'gh() { "$JQ_EXECUTABLE" -r "${!#}" "$PR_FILE"; }',
-        "git() { return 1; }",
+        'git() { case "$*" in "merge-base $BASE_COMMIT b") echo c ;; *) return 1 ;; esac; }',
         "REVIEW_COUNT=1 PREVIOUS_REVIEW_COMMENT_ID=1 PREVIOUS_REVIEW_URL=url",
         "PREVIOUS_REVIEW_COMMIT=a REVIEW_HEAD_COMMIT=b",
         "fetch_review_context owner/repo 123",
@@ -1876,6 +1982,7 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     result = subprocess.run(
         [find_bash(), "-c", script],
         env={**os.environ, "COMMON_SCRIPT": (SCRIPTS_DIR / "common.sh").as_posix(),
+             "BASE_COMMIT": BASE_COMMIT,
              "JQ_EXECUTABLE": Path(jq).as_posix(), "PR_FILE": fixtures.as_posix()},
         capture_output=True, text=True, encoding="utf-8", check=False,
     )
@@ -1883,6 +1990,7 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     assert '<pull-request number="123" title="Say &quot;hi&quot; &amp; go">' in result.stdout
     assert '<issue number="45"' in result.stdout
     assert '<issue number="7"' not in result.stdout
+    assert '<diff range="c..b">' in result.stdout
 
 
 @pytest.mark.parametrize(
