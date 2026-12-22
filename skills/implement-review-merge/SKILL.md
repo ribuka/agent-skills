@@ -169,6 +169,22 @@ whenever a step below says so; never merge on a guess.
 
 - If the task is not stated explicitly, infer it from the branch name.
 - If you are not confident what the task is, ask before making changes.
+- Before making any change, confirm that the GitHub `origin` steps 4–10
+  need is usable by running both in the working repository:
+
+  ```bash
+  git remote get-url origin
+  gh repo view --json nameWithOwner --jq .nameWithOwner
+  ```
+
+  - Both exit 0: continue.
+  - Either exits non-zero (no `origin`, `gh` missing, expired
+    authentication, GitHub unreachable, and so on): stop here and do not go
+    to step 2. Do not change files, create a branch, or commit. Report
+    that this skill needs a GitHub `origin`, with the failed command and
+    its error, to the user (in worker mode, as a blocker to the
+    Coordinator, as **Execution modes** says). Never add a remote or create a GitHub repository on
+    your own.
 
 ### 2. Implement
 
