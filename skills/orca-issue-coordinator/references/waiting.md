@@ -283,10 +283,12 @@ fresh review, test, and sync verification.
 
 **Inspection time:** estimate the first one from how long CI usually takes:
 
-1. List the head's runs and take those whose `status` is not `completed`:
+1. List the head's unfinished runs: run this once for each `<status>` of
+   `queued`, `in_progress`, `waiting`, `pending`, and `requested`, in one
+   tool call:
 
    ```bash
-   gh run list --commit <head> --limit 1000 --json workflowName,status,startedAt
+   gh run list --commit <head> --status <status> --limit 1000 --json workflowName,startedAt
    ```
 
 2. For the workflow of each such run, get the longest duration in seconds of
@@ -301,11 +303,11 @@ fresh review, test, and sync verification.
 4. Move a time earlier than 2 minutes from now to 2 minutes from now, and one
    later than 15 minutes from now to 15 minutes from now.
 
-Use 5 minutes from now instead when step 1 lists no unfinished run (e.g. an
-empty check set) or 1000 runs (the list may be cut off), a workflow in step 2
-has no successful run, or a command fails. When an inspection finds CI still pending, the next one is also 5
-minutes from now, without a new estimate. In every case, a time later than
-the deadline becomes the deadline.
+Use 5 minutes from now instead when step 1 lists no run (e.g. an empty check
+set), a workflow in step 2 has no successful run, or a command fails. When an
+inspection finds CI still pending, the next one is also 5 minutes from now,
+without a new estimate. In every case, a time later than the deadline becomes
+the deadline.
 
 ## Run completion
 
