@@ -286,7 +286,7 @@ fresh review, test, and sync verification.
 1. List the head's runs and take those whose `status` is not `completed`:
 
    ```bash
-   gh run list --commit <head> --json workflowName,status,startedAt
+   gh run list --commit <head> --limit 1000 --json workflowName,status,startedAt
    ```
 
 2. For the workflow of each such run, get the longest duration in seconds of
