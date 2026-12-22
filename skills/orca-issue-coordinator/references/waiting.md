@@ -269,17 +269,43 @@ is never a reason to stop, retry, abandon, or release a worker.
 Run `gh pr checks <pr>` once. Exit `8` or an empty check set on the current
 head means pending; do not ask the user. In either case record the PR, its head
 SHA, and an absolute deadline 30 minutes after the first pending observation,
-add `wake-at:` for the earlier of 15 minutes from now and the deadline, update
-the reservation, and end the turn. On that wake-up inspect the PR once more
-the same way; never reset the deadline on a later wake or after a context
-restart. Empty and pending observations share this deadline; a transition
-between them never resets it. If the deadline passes with an empty check
-set, report `monitor-error: no checks reported` and block the PR.
+add `wake-at:` for the inspection time below, update the reservation, and end
+the turn. On that wake-up inspect the PR once more the same way; never reset
+the deadline on a later wake or after a context restart. Empty and pending
+observations share this deadline; a transition between them never resets it.
+If the deadline passes with an empty check set, report
+`monitor-error: no checks reported` and block the PR.
 If the deadline passes while CI is still pending, report
 `monitor-error: CI deadline exceeded` and block the PR. Other errors and failed
 or cancelled checks also block it; an empty check set is not success. Recheck
 the current head and all checks immediately before merging; a new head needs
 fresh review, test, and sync verification.
+
+**Inspection time:** estimate the first one from how long CI usually takes:
+
+1. List the head's runs and take those whose `status` is not `completed`:
+
+   ```bash
+   gh run list --commit <head> --json workflowName,status,startedAt
+   ```
+
+2. For the workflow of each such run, get the longest duration in seconds of
+   its last 3 successful runs (empty output: no successful run):
+
+   ```bash
+   gh run list --workflow "<workflowName>" --status success --limit 3 --json startedAt,updatedAt --jq '[.[] | (.updatedAt | fromdate) - (.startedAt | fromdate)] | max'
+   ```
+
+3. Take the latest of the runs' `startedAt` + those seconds + 1 minute, and
+   round it up to the minute.
+4. Move a time earlier than 2 minutes from now to 2 minutes from now, and one
+   later than 15 minutes from now to 15 minutes from now.
+
+Use 5 minutes from now instead when step 1 lists no unfinished run (e.g. an
+empty check set), a workflow in step 2 has no successful run, or a command
+fails. When an inspection finds CI still pending, the next one is also 5
+minutes from now, without a new estimate. In every case, a time later than
+the deadline becomes the deadline.
 
 ## Run completion
 

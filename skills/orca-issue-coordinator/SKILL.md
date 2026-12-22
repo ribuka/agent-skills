@@ -757,7 +757,7 @@ Use these checks in steps 12 and 14, against the current PR head:
       treat both as exit `8` without asking the user and follow **Pending CI** in
       [Waiting](references/waiting.md) in both Claude Code and Codex: record
       the PR, head, and 30-minute deadline, reserve one wake-up at the
-      earlier of 15 minutes from now and the deadline, end the turn, and
+      inspection time **Pending CI** gives, end the turn, and
       inspect once on that wake-up. Never run `gh pr checks --watch` or merge
       while pending. Past the deadline, report `monitor-error: <reason>` and
       block this PR. Recheck the current head and all CI checks before
