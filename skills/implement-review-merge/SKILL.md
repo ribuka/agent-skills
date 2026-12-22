@@ -109,6 +109,8 @@ whenever a step below says so; never merge on a guess.
     scale, threshold, and user-visible behavior; never change an `[auto]`
     decision yourself, ask the Coordinator. See
     [Verification](references/verification.md).
+  - In both phases, also include `declined must findings:` in `worker_done`,
+    as **Declined must findings** defines it.
   - Judge criteria and how to verify them as
     [Verification](references/verification.md) says:
     - Verify with the method the repository's docs (`AGENTS.md`,
@@ -257,9 +259,14 @@ Run the `pr-cross-review` skill for the pull request.
 
 Use `review-findings` to decide whether to go back to step 2:
 
-- **must >= 1:** return to step 2 and fix every must finding. Adopt only
+- **must >= 1:** return to step 2 and fix every must finding, except those
+  you decline as **Declined must findings** says. Adopt only
   worthwhile optional suggestions alongside those fixes; fixing all
-  optional suggestions is not required.
+  optional suggestions is not required. When you declined all of them and
+  changed no code, reply as step 5 requires and go on as for must = 0.
+  - **Third review:** when it has must findings and the review count is
+    below `<max>`, first do **Midway diagnosis** below, once per pull
+    request.
 - **must = 0:** do not change code and do not request a re-review. Reply
   as step 5 requires, explaining why each optional suggestion is not
   adopted, then proceed to the next step (in Implementation, sync with
@@ -272,12 +279,35 @@ Use `review-findings` to decide whether to go back to step 2:
 
 - `pr-cross-review` allows at most `MAX_REVIEWS` reviews per pull request;
   the script rejects further runs.
-- If the limit is reached, or the script exits with an error, do **not**
-  merge. Report the situation and ask the user how to proceed.
+- If the limit is reached and must findings remain unresolved, or commits
+  follow the latest review that no review has seen, do **not** merge. Still
+  fix, commit, and push the latest review's must findings as above; then
+  follow **Review limit reached** in Standalone mode, or report the blocker
+  in worker mode.
+- If the script exits with another error, do **not** merge. Report the
+  situation and ask the user how to proceed.
 - Run a review beyond the limit only when the user (in worker mode, the
   Coordinator's handoff) approved one extra review: add `--extra-review` to
   the review script, once per approval. Never edit `pr-cross-review`'s
   config file to raise the limit.
+
+#### Midway diagnosis
+
+Before fixing anything, run the `review-reset` skill in its `midway <pr>`
+mode, in Standalone and worker mode alike. Do not ask the user or the
+Coordinator. Act on its `recommend=`:
+
+- `continue`: fix the findings as usual.
+- `simplify`: do not stack another fix on the same mechanism. Do one of:
+  - Replace it with a smaller design that still meets the Issue's
+    specification and acceptance criteria.
+  - Only when the finding is classified `added-mechanism` or `unlikely-case`
+    and nothing in the Issue's specification or acceptance criteria asks for
+    the behavior: remove the mechanism, add one line to the Issue's
+    `## Out of scope` and one `- [auto] ` line to its `## Decisions`
+    (`gh issue edit <n> --body-file <file>`, changing nothing else), and
+    decline the finding by quoting the added line. Never do this for a finding
+    about security or data loss.
 
 ### 8. Sync with the latest `main`
 
@@ -343,7 +373,8 @@ Keep test and CI output small (see **Token budget**); never read full logs:
 Merge only when all of the following hold:
 
 - The latest review has no unresolved must findings; optional suggestions
-  do not block merging.
+  do not block merging. A must finding declined with a quoted line
+  (**Declined must findings**) counts as resolved; no other unfixed one does.
 - The branch is in sync with the latest `main`.
 - CI passes on that synced head, and so do the local tests when step 9
   required them.
@@ -351,9 +382,12 @@ Merge only when all of the following hold:
   nothing except step 8's sync was pushed after the latest review (the one
   that confirmed no must findings remain).
 
+The user's **Merge as is** (**Review limit reached**) stands in for the
+review conditions, only for the head it approved and step 8's sync of it.
+
 Otherwise, do not merge; report what is blocking and ask the user. In
 Standalone mode, that report also includes **起票候補**
-(**Follow-up candidates**).
+(**Follow-up candidates**) and `declined must findings:`.
 
 Merge only with this one command, where `<sha>` is the full SHA of the head
 whose CI step 9 confirmed:
@@ -396,8 +430,73 @@ error. Report the merge result and local synchronization result separately,
 including the reason for a skip or the failed operation for an error.
 Never retry the merge because synchronization failed.
 
-The final report always includes **起票候補** (**Follow-up candidates**), even
-when there are none.
+The final report always includes **起票候補** (**Follow-up candidates**) and
+`declined must findings:` (**Declined must findings**), even when there are
+none.
+
+## Declined must findings
+
+The only definition of when a must finding may be left unfixed, in every mode.
+
+- Decline a must finding only when a line of the Issue's `## Out of scope`
+  excludes what it asks for. Never decline one about a security or data loss
+  problem that this pull request newly introduces, whatever that section says.
+- In the reply (step 5), quote that line, and do not change code for the
+  finding, apart from the removal that **Midway diagnosis** makes.
+- A must finding declined this way counts as resolved for merging.
+- Report every decline on the pull request so far, also those in the handoff
+  of an earlier phase, in the final report (Standalone) or `worker_done`
+  (worker, both phases), or write `declined must findings: none`:
+
+  ```text
+  declined must findings:
+  - <summary> — <URL of the review comment with the finding>
+    Out of scope: <the quoted line, unchanged>
+  ```
+
+  When **Midway diagnosis** added that line, append `（途中で足した）` to the
+  summary.
+
+## Review limit reached
+
+Standalone mode only; a worker reports the blocker and the Coordinator
+decides. This applies when the review count is at the limit (`<max>` plus any
+approved extra reviews) and must findings remain unresolved, or commits other
+than step 8's sync follow the latest review. Ask one question each time the
+limit is reached:
+
+1. Run the `review-reset` skill in its `limit <pr>` mode.
+2. Write its whole diagnosis in a message, then ask the user to choose, with
+   the option for its `recommend=` first:
+
+   | Option | `recommend=` | What it does |
+   |---|---|---|
+   | 仕切り直す | `restart` | **Start over** below. Choosing it approves rewriting the Issue, closing the pull request, implementing it again, and merging that under the usual merge conditions. |
+   | そのままマージ (**Merge as is**) | `merge` | Continue with steps 8–10. The approval covers only the current head and step 8's sync of it. |
+   | 1 回だけ追加レビュー | `extra-review` | Step 6 with `--extra-review`, once, then step 7. |
+   | 止める | `stop` | Leave the pull request open and end with the report of step 10. |
+
+3. When the user answers with a question or an opinion instead of a choice,
+   reply in prose and end the turn. Do not show the choices again; take the
+   user's next message as the answer.
+
+**Start over:**
+
+1. In this session, run the `review-reset` skill in its `prepare <pr>` mode.
+   On `review-reset: failed <reason>`, report it and stop.
+2. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`, start a new
+   session of the same kind of agent as yourself. Give it no part of the
+   diagnosis: it must work from the rewritten Issue alone.
+   - Inside Orca, as the `orca-cli` skill says:
+     `worktree create --name issue-<n>-v2 --no-parent --agent <claude|codex> --prompt "<request>" --json`,
+     where `<request>` is
+     `implement-review-merge を Standalone で使い、Issue #<n> をマージまで進める`.
+     If the name is taken, use `-v3`, `-v4`, and so on. With several Issues,
+     name the worktree after the first and list all of them in the request.
+   - Outside Orca:
+     `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py --agent <claude|codex> --base <default-branch> --branch-prefix restart-<closed-pr> --detach --issues <n> [<n> ...]`.
+3. Report where the new session runs (the worktree name, or the `summary:`
+   path) with the final report, and end. Do not wait for that session.
 
 ## Follow-up candidates
 
@@ -457,6 +556,11 @@ and comments the reason on that issue; the rest stay not started.
 - Exit 1 in both: nothing was started (e.g. invalid settings, a missing
   `git`, `gh`, or agent executable, not a git repository), with `error:` on
   stderr.
+
+A session this script started never asks the question of **Review limit
+reached**: it runs only the `limit <pr>` diagnosis, writes it whole in the
+final message, and stops with
+`implement-result: stopped review limit reached, recommend=<value>`.
 
 `UNATTENDED_TIMEOUT_SECONDS`, `UNATTENDED_CLAUDE_PERMISSION_MODE`, and
 `UNATTENDED_CODEX_SANDBOX` (see **Settings**) set each session's time limit,

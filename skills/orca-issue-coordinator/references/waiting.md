@@ -103,11 +103,16 @@ ending every turn and right after every
   (or the merge-preparation heads before and after the rebase, with the
   resolution), any draft comment for remaining criteria (comment URL, criteria, reasons,
   and merge-target head as a full SHA), any head approved with **Merge as is**,
-  `follow-up candidates:` from each handoff, unchanged, `ci-reruns: <test ID> x<count> ...`
+  `declined must findings:` and `follow-up candidates:` from each handoff,
+  unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
   for each unfound-terminal release (`SKILL.md` step 11), and the IDs
   of the messages already processed.
+- Per PR that reached the review limit ([Review limit reached](review-limit.md)):
+  `review-limit: #<pr> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
+  and for **Merge as is** its `outside-diff` must findings with their
+  review comment URLs.
 - Pending CI: PR, head SHA, and absolute deadline.
 - Every pending time as its own line
   `wake-at: <ISO-8601 time with offset> <reason>` (e.g.

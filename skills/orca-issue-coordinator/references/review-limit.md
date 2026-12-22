@@ -1,0 +1,110 @@
+# Review limit reached
+
+Read this when a PR reached the review limit (`MAX_REVIEWS` plus any extra
+reviews the user approved) and still has unresolved must findings, or commits
+were pushed after its latest cross-review that the **Sync exception** does not
+accept. `<quota-check>`, `<agent>`, `<run-id>`, `<impl-model>`, and
+`<impl-effort>` mean the same as in `SKILL.md`.
+
+The PR stays blocked until this ends. Never read the review bodies yourself:
+a new worker diagnoses the PR, so that neither this context nor the view of
+the worker that implemented it decides. Ask the user one question each time
+the limit is reached.
+
+Start the workers below with `start_worker.py` (`SKILL.md` **Starting
+workers**), after a READY `<quota-check>` with `QUOTA_CHECK: true`, within
+`MAX_IMPL_WORKERS`, with these arguments:
+`--spec-file <path> --task-title "#<issue> PR #<pr> <review diagnosis|review reset>" --worktree id:<worktree-id> --agent <agent> --model <impl-model> --effort <impl-effort>`.
+`<worktree-id>` is the Task's worktree ID, found as `SKILL.md` step 13 says.
+`<path>` is a handoff file (`handoff-<issue>-<n>.md`) with the full
+instructions. Their `worker_done` is not an Implementation or Merge
+preparation handoff: do not ask it for the handoff fields.
+
+## 1. Diagnosis
+
+The handoff names the repository and the PR, and tells the worker to:
+
+- run the `review-reset` skill in its `limit <pr>` mode, and change nothing
+  (no Issue, PR, or code);
+- write the body of its `worker_done` to a file outside the worktree and send
+  it with `--body-file`: the whole diagnosis, unshortened, starting with the
+  `review-diagnosis:` line.
+
+Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
+your file-writing tool, and record the `review-limit:` line in the
+checkpoint. If the worker fails or its report does not start with a
+`review-diagnosis: mode=limit pr=<pr>` line, start one new diagnosis worker.
+If that fails too, ask the question below without a diagnosis or a
+recommendation, and say why.
+
+## 2. Question
+
+Ask as `SKILL.md` **Asking the user** says, with the whole diagnosis in the
+message. Give these four options, the one for the diagnosis's `recommend=`
+first as the recommendation:
+
+| Option | `recommend=` |
+|---|---|
+| 仕切り直す | `restart` |
+| そのままマージ | `merge` |
+| 1 回だけ追加レビュー | `extra-review` |
+| 止める | `stop` |
+
+- State in the option that choosing 仕切り直す approves rewriting the Issue,
+  closing the PR, implementing it again, and merging the new PR under the
+  usual merge conditions, without another question.
+- When the user replies with a question or an opinion instead of a choice,
+  answer in prose and end the turn. Do not show the choices again (no second
+  `AskUserQuestion`); take the user's next message as the answer.
+- Go on with unrelated Tasks while the question waits.
+
+Record the answer in the `review-limit:` line, then follow it.
+
+## 3. Answers
+
+### 仕切り直す
+
+1. Start a reset worker. Its handoff names the repository and the PR, says
+   that the user chose to start over, gives the absolute path of the saved
+   diagnosis to read in full, and tells the worker to run the `review-reset`
+   skill in its `prepare <pr>` mode and to put that skill's last
+   `review-reset:` line in `worker_done`.
+2. On `review-reset: failed <reason>`, keep the PR blocked and report it to
+   the user. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`,
+   confirm with `gh pr view <pr> --json state --jq .state` that the PR is
+   `CLOSED`.
+3. Start a new Implementation Task in the same Run, as `SKILL.md` steps 4, 6,
+   and 7 say, with `--worktree new-top-level --name issue-<n>-v2` (`-v3` and
+   so on if the name is taken). With several Issues, one Task implements them
+   all, named after the first.
+   - Write a new brief file (`brief-<issue>-v2.md`). Keep the earlier brief's
+     user decisions, `brief-note` changes, and **Last** criteria; add nothing
+     from the diagnosis, because the worker works from the rewritten Issue.
+   - Record the closed PR and the new Task in the checkpoint. The new PR has
+     its own review count.
+4. Every Task that waits for the earlier Task's PR (its functional
+   dependents, ordered Tasks, and **Last** Tasks) now waits for the new PR to
+   be merged. Orca already shows the earlier Task as completed; do not
+   dispatch on that.
+
+### そのままマージ
+
+This is **Merge as is** in `SKILL.md`. Record the approved head (full SHA) in
+the checkpoint and continue merging; the latest commits stay unreviewed. The
+approval covers only that head (steps 12 and 14). If merge preparation is
+needed, its handoff states that the user approved merging that head without a
+further review. Record the diagnosis's `outside-diff` must findings in the
+checkpoint; step 17 lists them under **起票候補**.
+
+### 1 回だけ追加レビュー
+
+Record the approval in the checkpoint and start a fresh worker in the PR's
+worktree for the phase that hit the limit. Its handoff states that the user
+approved exactly one extra review and tells it to run the review script with
+`--extra-review` (e.g.
+`bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex> --extra-review`).
+Each further extra review needs a new approval.
+
+### 止める
+
+Leave the PR open and unmerged, and report it.

@@ -410,7 +410,10 @@ def assert_classification(prompt: str) -> None:
     for text in ("State both, the situation and the harm, in the finding",
                  "These are [must] even when they are rare or need crafted input",
                  "a security or permission check lets through what it must stop", "data is lost or leaked",
-                 "if nothing shows it, the finding is [optional]"):
+                 "if nothing shows it, the finding is [optional]",
+                 "Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes",
+                 "as resolved when the current `Out of scope` section excludes it",
+                 "newly introduces a security or data loss problem, raise it even if `Out of scope` excludes it"):
         assert text in prompt
     assert "bugs or incorrect behavior" not in prompt
 

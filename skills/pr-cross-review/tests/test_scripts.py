@@ -360,6 +360,9 @@ def test_review_prompt_classifies_findings(
         "These are [must] even when they are rare or need crafted input",
         "a security or permission check lets through what it must stop", "data is lost or leaked",
         "if nothing shows it, the finding is [optional]",
+        "Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes",
+        "as resolved when the current `Out of scope` section excludes it",
+        "newly introduces a security or data loss problem, raise it even if `Out of scope` excludes it",
     ):
         assert text in result.stdout
     assert "bugs or incorrect behavior" not in result.stdout

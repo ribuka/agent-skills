@@ -38,7 +38,13 @@ launches the reviewer and holds the launch defaults.
    run with uncommitted changes. Then run the script. It can take up to about
    30 minutes, so run it in the background if your tooling supports that, and
    wait for it to finish.
-2. Read only the saved file (`review-saved:`).
+2. Read only the saved file (`review-saved:`). First settle which must findings
+   you decline: only those that a line of the `## Out of scope` section of the
+   specification (`--issue`) excludes, and never one about a security or data
+   loss problem that this branch newly introduces. Quote that line under
+   `## Replies`, change no code for the finding, and tell the user at the end
+   which findings you declined, each with its line. A finding declined this
+   way counts as resolved: leave it out of the must counts below.
    - **must >= 1** (except the next case): fix every must finding, write what
      you did under `## Replies` for each finding, commit the fixes together
      with the review file, and run the script again; when `review-count` is
@@ -48,7 +54,8 @@ launches the reviewer and holds the launch defaults.
        you find together, and change nothing else.
      - Prefer a fix that removes code or special cases over one that adds them.
    - **must >= 2 in the second or a later review** (`review-count` is 2 or
-     more, also at the limit): if the repository's instructions (e.g.
+     more, also at the limit; the must findings declined with a quoted line do
+     not count): if the repository's instructions (e.g.
      `AGENTS.md`) say how to proceed in this case, follow them instead of the
      rest of this item. Otherwise, do not fix anything and do not run the
      script again:
@@ -62,8 +69,9 @@ launches the reviewer and holds the launch defaults.
      3. If the user chooses to keep fixing, fix and re-review as in
         **must >= 1**. If the next review again has 2 or more must findings,
         stop again.
-   - **must = 0:** do not request another review. Write the replies (why each
-     optional suggestion was not adopted) and commit the review file.
+   - **must = 0** (also when you declined every must finding): do not request
+     another review. Write the replies (why each optional suggestion was not
+     adopted) and commit the review file.
 3. Tell the user, and do not retry on your own, when the review limit is
    reached, the script fails, or the reviewer's usage limit is exhausted
    (state the reset time).
