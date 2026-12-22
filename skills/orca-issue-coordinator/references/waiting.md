@@ -302,8 +302,8 @@ fresh review, test, and sync verification.
    later than 15 minutes from now to 15 minutes from now.
 
 Use 5 minutes from now instead when step 1 lists no unfinished run (e.g. an
-empty check set), a workflow in step 2 has no successful run, or a command
-fails. When an inspection finds CI still pending, the next one is also 5
+empty check set) or 1000 runs (the list may be cut off), a workflow in step 2
+has no successful run, or a command fails. When an inspection finds CI still pending, the next one is also 5
 minutes from now, without a new estimate. In every case, a time later than
 the deadline becomes the deadline.
 
