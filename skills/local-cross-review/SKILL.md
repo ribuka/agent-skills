@@ -72,9 +72,20 @@ launches the reviewer and holds the launch defaults.
    - **must = 0** (also when you declined every must finding): do not request
      another review. Write the replies (why each optional suggestion was not
      adopted) and commit the review file.
-3. Tell the user, and do not retry on your own, when the review limit is
-   reached, the script fails, or the reviewer's usage limit is exhausted
-   (state the reset time).
+3. When the script fails or the review limit is reached, judge by the `error:`
+   line; the exit code alone does not tell these cases apart.
+   - **Refused before the launch because of a slip of yours** (your own changes
+     or the previous review file left uncommitted, a wrong option or path,
+     `--extra-review` left out although the user already approved it): no
+     review has started and none is counted. Correct it and run the script
+     again yourself; do not ask the user. If the same refusal comes back, treat
+     it as the next case.
+   - **Anything else:** tell the user, and do not retry on your own. This
+     covers the review limit without an approved extra review (also when step 2
+     sent you here without running the script), the reviewer's exhausted usage
+     limit (state the reset time), any other failure, and a refusal you could
+     only get past by changing the settings or by committing or discarding
+     changes that are not yours.
 
 Change nothing above `## Replies` in a review file: the scripts read its
 frontmatter. Never name another file `review-<n>.md` in that directory: the
