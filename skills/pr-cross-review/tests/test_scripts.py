@@ -819,7 +819,12 @@ gh() {
     case "$1 $2" in
         "repo view") printf '%s\n' 'owner/repo' ;;
         "pr view") return 0 ;;
+        "api --paginate")
+            [ "$POST_HISTORY_FAIL" != "true" ] || return 22
+            cat "$POST_HISTORY_FILE"
+            ;;
         "pr comment")
+            printf 'call\n' >>"$POST_CALLS_FILE"
             while [ "$#" -gt 0 ]; do
                 if [ "$1" = "--body-file" ]; then
                     echo "gh-app-profile: $GH_APP_PROFILE" >&2
@@ -839,6 +844,17 @@ bash "$POST_SCRIPT" 123 "$REVIEW_BODY_FILE" "$POST_AGENT" <<<"stdin body"
 """
 
 
+def comment_url(comment_id: int) -> str:
+    """Return the URL of a review comment in the fake history."""
+    return f"https://github.com/owner/repo/pull/123#issuecomment-{comment_id}"
+
+
+def post_calls(tmp_path: Path) -> int:
+    """Return how many times post_pr_comment.sh ran `gh pr comment`."""
+    calls = tmp_path / "post-calls"
+    return len(calls.read_text(encoding="utf-8").splitlines()) if calls.exists() else 0
+
+
 def run_post_comment_script(
     tmp_path: Path,
     reviewed_commit: str | None,
@@ -848,16 +864,32 @@ def run_post_comment_script(
     reviewer_model: str | None = "opus",
     reviewer_effort: str | None = "medium",
     agent: str = "claude",
+    ids_before: str | None = "none",
+    history: tuple[tuple[int, str], ...] = (),
+    history_fail: bool = False,
 ) -> subprocess.CompletedProcess[str]:
     """Run post_pr_comment.sh with a fake GitHub CLI.
 
     The assigned body file is tmp_path/body.md; body_arg overrides the path
-    passed to the script. None for a reviewer value leaves it unset.
+    passed to the script. None for a reviewer value or ids_before leaves it
+    unset. history is the (comment ID, agent label) of each review on the PR.
     """
     body_file = tmp_path / "body.md"
     body_file.write_text(body, encoding="utf-8", newline="\n")
+    history_file = tmp_path / "history"
+    history_file.write_text(
+        "".join(
+            f"{comment_id}\t{comment_url(comment_id)}\t{HEAD_COMMIT}\t{label}\tmust=1 optional=2\n"
+            for comment_id, label in history
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
     environment = {
         **os.environ,
+        "POST_HISTORY_FILE": history_file.as_posix(),
+        "POST_HISTORY_FAIL": str(history_fail).lower(),
+        "POST_CALLS_FILE": (tmp_path / "post-calls").as_posix(),
         "POST_SCRIPT": (SCRIPTS_DIR / "post_pr_comment.sh").as_posix(),
         "POST_AGENT": agent,
         "REVIEW_BODY_FILE": body_arg if body_arg is not None else body_file.as_posix(),
@@ -868,7 +900,8 @@ def run_post_comment_script(
     else:
         environment["PR_CROSS_REVIEW_REVIEWED_COMMIT"] = reviewed_commit
     for name, value in (("PR_CROSS_REVIEW_REVIEWER_MODEL", reviewer_model),
-                        ("PR_CROSS_REVIEW_REVIEWER_EFFORT", reviewer_effort)):
+                        ("PR_CROSS_REVIEW_REVIEWER_EFFORT", reviewer_effort),
+                        ("PR_CROSS_REVIEW_COMMENT_IDS_BEFORE", ids_before)):
         if value is None:
             environment.pop(name, None)
         else:
@@ -883,6 +916,70 @@ def run_post_comment_script(
         text=True,
         encoding="utf-8",
     )
+
+
+@pytest.mark.parametrize(
+    ("ids_before", "history", "latest"),
+    [
+        ("none", ((901, "Claude"),), 901),
+        ("901 902", ((901, "Claude"), (902, "Claude"), (903, "Claude"), (904, "Codex")), 903),
+        ("901", ((901, "Claude"), (902, "Claude"), (903, "Claude")), 903),
+    ],
+)
+def test_post_comment_does_not_post_twice(
+    tmp_path: Path, ids_before: str, history: tuple[tuple[int, str], ...], latest: int
+) -> None:
+    """When this run's review is already on the PR, its URL is printed and nothing is posted."""
+    result = run_post_comment_script(tmp_path, HEAD_COMMIT, ids_before=ids_before, history=history)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == f"{comment_url(latest)}\n"
+    assert "info: this run's review is already posted; not posting again\n" in result.stderr
+    assert post_calls(tmp_path) == 0
+
+
+@pytest.mark.parametrize(
+    ("ids_before", "history"),
+    [
+        ("none", ()),
+        ("901", ((901, "Claude"),)),
+        ("901 902", ((901, "Claude"), (902, "Claude"))),
+        ("none", ((901, "Codex"),)),
+    ],
+)
+def test_post_comment_ignores_other_reviews(
+    tmp_path: Path, ids_before: str, history: tuple[tuple[int, str], ...]
+) -> None:
+    """Earlier reviews and new reviews of another reviewer do not stop the post."""
+    result = run_post_comment_script(tmp_path, HEAD_COMMIT, ids_before=ids_before, history=history)
+
+    assert result.returncode == 0, result.stderr
+    assert "review body" in result.stdout
+    assert post_calls(tmp_path) == 1
+
+
+def test_post_comment_stops_when_history_lookup_fails(tmp_path: Path) -> None:
+    """Nothing is posted when the script cannot tell whether the review is already there."""
+    result = run_post_comment_script(tmp_path, HEAD_COMMIT, history_fail=True)
+
+    assert result.returncode == 2
+    assert "error: failed to query review comments for PR #123\n" in result.stderr
+    assert result.stdout == ""
+    assert post_calls(tmp_path) == 0
+
+
+@pytest.mark.parametrize("ids_before", [None, "", "abc", "901,902", "901  902", " 901", "none 901", "901\n902"])
+def test_post_comment_requires_comment_ids_before(tmp_path: Path, ids_before: str | None) -> None:
+    """Posting is rejected without the wrapper's valid list of earlier comments."""
+    result = run_post_comment_script(tmp_path, HEAD_COMMIT, ids_before=ids_before)
+
+    assert result.returncode == 1
+    assert (
+        'error: PR_CROSS_REVIEW_COMMENT_IDS_BEFORE must be "none" or space-separated comment IDs\n'
+        in result.stderr
+    )
+    assert result.stdout == ""
+    assert post_calls(tmp_path) == 0
 
 
 def test_post_comment_by_copilot(tmp_path: Path) -> None:
@@ -1488,6 +1585,22 @@ def test_post_command_can_be_run_in_both_forms(
     assert "posted-body: review body\n" in result.stdout
 
 
+@pytest.mark.parametrize(
+    "existing_review_commits", [(), (PREVIOUS_COMMIT,), ("1" * 40, PREVIOUS_COMMIT)]
+)
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_post_command_posts_first_review_and_rereview(
+    tmp_path: Path, target: str, existing_review_commits: tuple[str, ...]
+) -> None:
+    """The reviewer's earlier reviews are passed on, so they do not stop the post."""
+    result = run_review_script(
+        tmp_path, target, post_comment=True, run_post=True, existing_review_commits=existing_review_commits
+    )
+
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "posted-body: review body\n" in result.stdout
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Requires Git for Windows")
 def test_post_command_prepares_git_path_in_powershell(tmp_path: Path) -> None:
     """Run the generated wrapper from PowerShell without Git tools on PATH."""
@@ -1568,16 +1681,20 @@ def test_post_command_requests_escalation_for_sandboxed_windows_codex(
 
 @pytest.mark.parametrize("target", REVIEWERS)
 def test_prompt_limits_reviewer_steps(tmp_path: Path, target: str) -> None:
-    """The prompt rules out posting retries, re-fetching the context, and re-running the suite."""
+    """The prompt makes posting retries safe and rules out re-fetching the context and re-running the suite."""
     result = run_review_script(tmp_path, target, post_comment=True)
     assert result.returncode == 0, result.stderr
     for text in (
         "Run the post command right after writing the file, in the same tool call when your tools allow it",
         "do not read the post script first",
+        "Do not make the post command depend on the output of the tool that wrote the file, "
+        "which can be empty on success: the post script itself rejects a missing or incomplete body. "
         "When the post succeeds, reply with only the comment URL.",
-        "Post exactly once.",
-        "do not run it again, even to correct the body",
-        "If the post command fails, fix the cause and run it again.",
+        "The post script posts at most one review per run: when this run's review is already on the PR, "
+        "it prints that comment's URL and posts nothing. So when the post command failed, or you cannot tell "
+        "whether it ran, fix the cause if there is one and run it again; this cannot create a duplicate. "
+        "After it printed a comment URL, do not run it again, even to correct the body: "
+        "the correction would not be posted.",
         "do not fetch the PR, its comments, or its linked issues from GitHub",
         "do not read the pr-cross-review skill's files (SKILL.md, scripts, or config)",
         "do not list or search for tools",
@@ -1587,6 +1704,8 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, target: str) -> None:
         "instead of polling it repeatedly",
     ):
         assert text in result.stdout
+    # Automatic approval once took this wording as grounds to reject the retry of an unposted review.
+    assert "exactly once" not in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)

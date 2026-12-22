@@ -210,7 +210,8 @@ list_review_comments() {
 }
 
 # find_new_review_comments <repo> <pr-number> <agent> <previous-ids> -- prints
-# one line per review comment of <agent> not in <previous-ids>, oldest first:
+# one line per review comment of <agent> not in <previous-ids> (one ID per
+# line; any other line matches nothing), oldest first:
 # <url> TAB <findings>. Returns 1 when there is none, 2 when the lookup failed.
 find_new_review_comments() {
     local repo=$1
@@ -486,8 +487,8 @@ build_review_prompt() {
     if [ "$agent" = "codex" ] && [[ "$REVIEW_POST_RUNNER" == '& '* ]] && [ "$codex_sandbox" != "danger-full-access" ]; then
         REVIEW_PROMPT+=$'\n'"Run the post command outside the sandbox from the first attempt (request escalated permissions): it needs network access and the GitHub credentials, and it fails inside the sandbox."
     fi
-    REVIEW_PROMPT+=$'\n'"Run the post command right after writing the file, in the same tool call when your tools allow it, and do not read the post script first. When the post succeeds, reply with only the comment URL."
-    REVIEW_PROMPT+=$'\n'"Post exactly once. After the post command succeeds, do not run it again, even to correct the body: every post counts as another review. If the post command fails, fix the cause and run it again."
+    REVIEW_PROMPT+=$'\n'"Run the post command right after writing the file, in the same tool call when your tools allow it, and do not read the post script first. Do not make the post command depend on the output of the tool that wrote the file, which can be empty on success: the post script itself rejects a missing or incomplete body. When the post succeeds, reply with only the comment URL."
+    REVIEW_PROMPT+=$'\n'"The post script posts at most one review per run: when this run's review is already on the PR, it prints that comment's URL and posts nothing. So when the post command failed, or you cannot tell whether it ran, fix the cause if there is one and run it again; this cannot create a duplicate. After it printed a comment URL, do not run it again, even to correct the body: the correction would not be posted."
     REVIEW_PROMPT+=$'\n\n'"${REVIEW_CONTEXT}"
 
     if [ -n "$extra_instructions" ]; then
@@ -496,14 +497,19 @@ build_review_prompt() {
 }
 
 # Tells post_pr_comment.sh, through the environment the reviewer inherits,
-# which commit was reviewed, where the body file must be, and which model and
-# reasoning effort the reviewer runs with.
+# which commit was reviewed, where the body file must be, which model and
+# reasoning effort the reviewer runs with, and which review comments of this
+# reviewer were on the PR before the run (space-separated IDs, or `none`,
+# because Windows may drop an empty variable).
+# Call it after prepare_review_context and prepare_body_file.
 # Usage: export_review_environment <model> <effort>
 export_review_environment() {
     export PR_CROSS_REVIEW_REVIEWED_COMMIT="$REVIEW_HEAD_COMMIT"
     export PR_CROSS_REVIEW_BODY_FILE="$REVIEW_BODY_FILE"
     export PR_CROSS_REVIEW_REVIEWER_MODEL="$1"
     export PR_CROSS_REVIEW_REVIEWER_EFFORT="$2"
+    local ids_before=${REVIEW_COMMENT_IDS_BEFORE//$'\n'/ }
+    export PR_CROSS_REVIEW_COMMENT_IDS_BEFORE="${ids_before:-none}"
 }
 
 # report_posted_review <repo> <pr-number> <agent> -- prints `review-posted: <url>`
