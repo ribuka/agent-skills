@@ -99,8 +99,8 @@ review-diagnosis: mode=<midway|limit> pr=<n> issue=<n>[,<n>...]|none reviews=<co
 
 Then:
 
-- (a) For each review: the number of must findings, and for each of them its
-  summary, class (with its source), and whether it was valid.
+- (a) For each review: the URL of its comment, the number of must findings,
+  and for each of them its summary, class (with its source), and whether it was valid.
 - (b) Whether the issue decided what it had to, and why the reviews did not
   settle. Name every source that came up in two or more reviews, with those
   reviews.

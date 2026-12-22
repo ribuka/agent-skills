@@ -730,7 +730,10 @@ Use these checks in steps 12 and 14, against the current PR head:
       ran after it with no unresolved must findings.
       If that review is missing or has unresolved must findings, block the PR
       and ask the user; once the limit is reached, follow
-      **Review limit reached** (**Rules**) instead.
+      **Review limit reached** (**Rules**) instead. This check is met without
+      that review when the user approved the head with that resolution with
+      **Merge as is** (Run checkpoint); a resolution `newly written` after
+      the approval still needs one.
     - A head difference the **Sync exception** does not accept is an
       **Unreviewed head**: under the limit, start merge preparation
       (step 13) with the reviewed commit and the head in the handoff; once

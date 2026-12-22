@@ -383,7 +383,11 @@ Merge only when all of the following hold:
   that confirmed no must findings remain).
 
 The user's **Merge as is** (**Review limit reached**) stands in for the
-review conditions, only for the head it approved and step 8's sync of it.
+review conditions, only for the head it approved and a sync of it by step 8
+without conflicts or with a **mechanical** resolution (it only keeps both
+sides' changes as they are, or only moves lines). When the sync wrote new text
+or logic, the approval no longer holds: that head needs a review, or
+**Review limit reached** again.
 
 Otherwise, do not merge; report what is blocking and ask the user. In
 Standalone mode, that report also includes **起票候補**
@@ -461,9 +465,10 @@ The only definition of when a must finding may be left unfixed, in every mode.
 
 Standalone mode only; a worker reports the blocker and the Coordinator
 decides. This applies when the review count is at the limit (`<max>` plus any
-approved extra reviews) and must findings remain unresolved, or commits other
-than step 8's sync follow the latest review. Ask one question each time the
-limit is reached:
+approved extra reviews) and must findings remain unresolved, or the head has
+changes that no review has seen, other than a step 8 sync without conflicts or
+with a **mechanical** resolution. Ask one question each time the limit is
+reached:
 
 1. Run the `review-reset` skill in its `limit <pr>` mode.
 2. Write its whole diagnosis in a message, then ask the user to choose, with
@@ -472,7 +477,7 @@ limit is reached:
    | Option | `recommend=` | What it does |
    |---|---|---|
    | 仕切り直す | `restart` | **Start over** below. Choosing it approves rewriting the Issue, closing the pull request, implementing it again, and merging that under the usual merge conditions. |
-   | そのままマージ (**Merge as is**) | `merge` | Continue with steps 8–10. The approval covers only the current head and step 8's sync of it. |
+   | そのままマージ (**Merge as is**) | `merge` | Continue with steps 8–10. The approval covers only the current head, and a sync of it as step 10 says. |
    | 1 回だけ追加レビュー | `extra-review` | Step 6 with `--extra-review`, once, then step 7. |
    | 止める | `stop` | Leave the pull request open and end with the report of step 10. |
 

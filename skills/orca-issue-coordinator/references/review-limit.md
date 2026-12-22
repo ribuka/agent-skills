@@ -34,8 +34,9 @@ Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
 your file-writing tool, and record the `review-limit:` line in the
 checkpoint. If the worker fails or its report does not start with a
 `review-diagnosis: mode=limit pr=<pr>` line, start one new diagnosis worker.
-If that fails too, ask the question below without a diagnosis or a
-recommendation, and say why.
+If that fails too, do not ask the question below: keep the PR blocked, report
+the failure to the user, and start another diagnosis worker only when the user
+says so. Ask only once a diagnosis is saved.
 
 ## 2. Question
 
