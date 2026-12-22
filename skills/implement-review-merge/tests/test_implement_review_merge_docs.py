@@ -464,3 +464,19 @@ def test_waits_refer_to_background_waits_without_repeating_its_condition() -> No
                  _section(waiting, "Own the watcher until it exits")):
         assert "**Background waits**" in text
     assert _flat(skill + waiting).count("at least once per minute") == 1
+
+
+def test_step1_stops_before_changes_without_a_usable_github_origin() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    step1 = _flat(skill.split("\n### 1. Confirm the task\n", 1)[1].split("\n### 2. ", 1)[0])
+    for phrase in ("Before making any change",
+                   "git remote get-url origin",
+                   "gh repo view --json nameWithOwner --jq .nameWithOwner",
+                   "Both exit 0: continue.",
+                   "Either exits non-zero",
+                   "`gh` missing", "expired authentication", "GitHub unreachable",
+                   "stop here and do not go to step 2",
+                   "Do not change files, create a branch, or commit.",
+                   "this skill needs a GitHub `origin`, with the failed command and its error",
+                   "Never add a remote or create a GitHub repository on your own."):
+        assert phrase in step1
