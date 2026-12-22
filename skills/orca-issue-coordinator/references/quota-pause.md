@@ -199,14 +199,14 @@ phases or duplicating dispatches:
   retried worker** says.
   - **Merge preparation:** start a new merge-preparation worker as
     `SKILL.md` step 13 says (within `MAX_MERGE_WORKERS`), with that handoff
-    as its `--spec`. No Task
+    as its `--spec-file`. No Task
     depends on a merge-preparation Task, so its failed Task blocks nothing.
   - **Implementation:** retry the same failed Task with one fresh worker in
     the existing worktree (within `MAX_IMPL_WORKERS`), with `start_worker.py` and
     `--task <task_id> --retry-of <dispatch_id> --worktree id:<worktree-id> --agent <agent> --model <model> --effort <effort>`
     (the phase's model and effort from `SKILL.md` step 0; `<worktree-id>` as
     `SKILL.md` step 13 says). Do not create a
-    new Task with `--spec`: the failed Task would stay failed and block the
+    new Task with `--spec-file`: the failed Task would stay failed and block the
     Tasks that depend on it. The retried Task keeps its brief; the new
     worker asks for the handoff, then rebuilds the state (PR, review count,
     latest review, uncommitted changes) from its branch and PR, as

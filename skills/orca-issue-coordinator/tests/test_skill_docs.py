@@ -113,3 +113,13 @@ def test_followup_candidates_are_rated_by_the_worker_only() -> None:
     # The only value the Coordinator writes itself is the result of its check.
     assert re.findall(r"起票の価値: ?([^`（]+)", step17) == ["不要"]
     assert not re.search(r"[Cc]hoose `高`", step17)
+
+
+def test_only_the_pre_dispatch_check_gets_an_inline_spec() -> None:
+    # Briefs and handoffs go through `--spec-file`; only one short brief is inline.
+    inline = [(doc.name, line.strip()) for doc in docs()
+              for line in doc.read_text(encoding="utf-8").splitlines()
+              for _ in re.findall(r'--spec "', line)]
+    assert len(inline) == 1, inline
+    name, line = inline[0]
+    assert name == "SKILL.md" and '--task-title "pre-dispatch check"' in line, inline

@@ -142,6 +142,23 @@ Codex: `minimal`, `low`, `medium`, `high`, `xhigh` (no `max`).
 
 ### Starting workers
 
+Write the files a Run needs this way:
+
+- Write each implementation brief, each merge-preparation or review-retry
+  handoff, and a new Run checkpoint (`coordinator.md`) with your file-writing
+  tool under `tmp/<run-id>/`, never with a shell heredoc. Write a new quota
+  checkpoint with that tool too, but where
+  [Quota pause](references/quota-pause.md) says, not under `tmp/<run-id>/`.
+- Change part of an existing checkpoint by any means except a Python that
+  reads its script from standard input (`python -`): with an empty script it
+  hangs in Git Bash on Windows until the tool times out.
+- Name a brief `brief-<issue>.md` and a handoff `handoff-<issue>-<n>.md`
+  (`<n>` counts up from 1 for each Issue).
+
+Pass a brief or handoff as `--spec-file <path>`, where `<path>` is the file's
+absolute path. Only the pre-dispatch check worker (step 3) takes its short
+brief as `--spec`.
+
 Start every worker through the bundled script, never with a bare
 `worker-start`:
 
@@ -358,22 +375,22 @@ only after the user confirms.
    Plan one Task per Issue by default,
    and create each Task in exactly one way:
    - **Independent Task** (no dependencies): do not create it in advance.
-     `worker-start --spec "<brief>" --task-title "#<issue> <title>" --agent <agent>`
+     `worker-start --spec-file <path> --task-title "#<issue> <title>" --agent <agent>`
      creates the Task and starts its worker in one call (step 6).
    - **Dependent Task** (has functional dependencies, or other Tasks
      functionally depend on it):
      create it up front with
-     `task-create --spec "<brief>" --task-title "#<issue> <title>" --deps '<json_array>'`
+     `task-create --spec-file <path> --task-title "#<issue> <title>" --deps '<json_array>'`
      so the DAG is recorded, then start it with
      `worker-start --task <task_id> --agent <agent>` (step 6).
    - Never create a Task you will not start. Never start a worker with
-     `--spec` for an Issue that already has a Task; that leaves an unused
+     `--spec-file` for an Issue that already has a Task; that leaves an unused
      Task in the Run, and cancelling it leaves a `failed` one.
    - Every implementation dispatch starts a new top-level worktree named
      after the Issue. Pass exactly these `start_worker.py` arguments (only
      the first part differs):
      `<start> --worktree new-top-level --name issue-<n> --setup run --agent <agent> --model <impl-model> --effort <impl-effort>`,
-     where `<start>` is `--spec "<brief>" --task-title "#<n> <title>"`
+     where `<start>` is `--spec-file <path> --task-title "#<n> <title>"`
      or `--task <task_id>`. Orca keeps a new-worktree worker open after it
      reports (step 11). `--worktree new` does not exist
      (`selector_not_found`), and omitting `--name` gives a random name; do
@@ -387,7 +404,7 @@ only after the user confirms.
    worker to start from the
    latest `origin/main`, which includes those merges.
    An ordered Task (step 3's **Ordering**) is an Independent Task (step 4,
-   `--spec`); the Coordinator only keeps its dispatch order. Dispatch it
+   `--spec-file`); the Coordinator only keeps its dispatch order. Dispatch it
    from the latest `origin/main` as soon as the earlier PR is merged, or the
    earlier PR is waiting for the user's decision or held by the user's
    choice. Merge preparation (step 13) resolves the resulting conflicts.
@@ -434,7 +451,7 @@ only after the user confirms.
    own limit, `MAX_MERGE_WORKERS` (step 13). With `serial: true`, run fully
    serially: implement one Issue, prepare and merge its PR, and only then
    dispatch the next Issue. Start each worker with `start_worker.py` (**Starting
-   workers**) as step 4 decided for its Task: `--spec` for an independent
+   workers**) as step 4 decided for its Task: `--spec-file` for an independent
    Task, `--task <task_id>` for a Task created with `task-create`.
    With `QUOTA_CHECK: true`, run the quota `check` before each
    dispatch and dispatch only on READY (**Quota control**). Always pass `--agent <agent>` and the implementation
@@ -646,7 +663,7 @@ Use these checks in steps 12 and 14, against the current PR head:
     **Orchestration worker / Merge preparation** mode in the PR's existing
     worktree, with `start_worker.py` (**Starting workers**) and these
     arguments, using the merge-preparation model and effort from step 0:
-    `--spec "<handoff>" --task-title "#<issue> PR #<pr> merge prep" --worktree id:<worktree-id> --agent <agent> --model <merge-model> --effort <merge-effort>`.
+    `--spec-file <path> --task-title "#<issue> PR #<pr> merge prep" --worktree id:<worktree-id> --agent <agent> --model <merge-model> --effort <merge-effort>`.
     `<worktree-id>` is the Task's worktree ID in the checkpoint (the
     `worktree:` line of its implementation start). When the checkpoint has
     none, take it from the `workspace` field of
@@ -656,7 +673,7 @@ Use these checks in steps 12 and 14, against the current PR head:
     `selector_ambiguous`.
     The Implementation Task is already completed and cannot be started again,
     so do not pass `--task <task_id>`. Do not reuse the implementation
-    worker's conversation. The `<handoff>` is short:
+    worker's conversation. The handoff in `<path>` is short:
     - Issue number, PR URL, branch, and worktree.
     - Cross-reviews used so far (the latest `review-count: <count>/<max>`)
       and any unresolved must findings or blockers, plus

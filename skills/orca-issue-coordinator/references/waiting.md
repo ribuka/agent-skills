@@ -63,7 +63,8 @@ until the answer resumes the Run (**On every resume**).
 
 Save `tmp/<run-id>/coordinator.md` under the Coordinator's working repository
 root (git-ignored, not the installed skill checkout) and use its absolute path
-everywhere. Update it before ending every turn and right after every
+everywhere. Write it as `SKILL.md` **Starting workers** says. Update it before
+ending every turn and right after every
 `worker-start`, merge, or reservation change. It holds:
 
 - Run ID, agent, absolute `<orca>` path, and the resolved worker settings,
