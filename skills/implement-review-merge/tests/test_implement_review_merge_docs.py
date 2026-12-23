@@ -529,6 +529,7 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
         "review limit": (skill, "1. Run the `review-reset` skill in its `limit <pr>` mode", "| Option |"),
         "start over failed": (skill, "On `review-reset: failed <reason>`", "2. On `review-reset: ready"),
         "weaker check": (verification, "- Never restate a criterion", "- For a criterion without"),
+        "ambiguous intent": (verification, "- For a criterion without `Intent:`", "- Record every restatement"),
         "[auto] decision": (verification, "- Decisions marked `[auto]`", "## Bug fixes"),
         "cannot run on main": (verification, "| cannot run on `main`", "\n"),
         "CI registration (reference)": (waiting, "means report `monitor-error: <reason>`", "Apply the same procedure"),
@@ -541,7 +542,9 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
 
 def test_replying_in_prose_is_defined_only_in_asking_the_user() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
-    rule = "Do not show the choices again; take the user's next message as the answer."
+    rule = ("When the user replies with a question or an opinion instead of a choice, "
+            "reply in prose and end the turn. Do not show the choices again; "
+            "take the user's next message as the answer.")
     assert rule in _flat(_section(skill, "Asking the user"))
     assert _flat(skill).count("Do not show the choices again") == 1
 

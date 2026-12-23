@@ -41,8 +41,8 @@ and a `Check:` / `Passing:` (one way to check it).
   Standalone mode (**Asking the user** in `SKILL.md`).
 - For a criterion without `Intent:` (an issue written by hand or before
   this format), read the intent from the criterion's wording and the Goal.
-  Restate it only when the intent has a single reading; otherwise ask in the
-  same way.
+  Restate it only when the intent has a single reading; otherwise ask as
+  above (in Standalone mode, **Asking the user** in `SKILL.md`).
 - Record every restatement in a `Restated acceptance criteria` section of
   the PR body: for each criterion, the original check, the new check, and
   why the intent is preserved.
