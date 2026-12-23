@@ -38,10 +38,11 @@ and a `Check:` / `Passing:` (one way to check it).
   relaxes the scale, conditions, or threshold the Issue requires, or
   changes user-visible behavior into a form the Issue does not state. For
   those, ask as before: the Coordinator in worker mode, the user in
-  Standalone mode.
+  Standalone mode (**Asking the user** in `SKILL.md`).
 - For a criterion without `Intent:` (an issue written by hand or before
   this format), read the intent from the criterion's wording and the Goal.
-  Restate it only when the intent has a single reading; otherwise ask.
+  Restate it only when the intent has a single reading; otherwise ask as
+  above (in Standalone mode, **Asking the user** in `SKILL.md`).
 - Record every restatement in a `Restated acceptance criteria` section of
   the PR body: for each criterion, the original check, the new check, and
   why the intent is preserved.
@@ -53,7 +54,8 @@ and a `Check:` / `Passing:` (one way to check it).
   its own. Write `none` only when the PR has none. Keep it separate from
   `unmet/unverified acceptance criteria:`.
 - Decisions marked `[auto]` were not chosen by the user. Do not change one
-  yourself: ask the Coordinator in worker mode, the user in Standalone mode.
+  yourself: ask the Coordinator in worker mode, the user in Standalone mode
+  (**Asking the user** in `SKILL.md`).
 
 ## Bug fixes: reproduction conditions
 
@@ -118,7 +120,7 @@ as usual.
 | passes | passes | Order-dependent or flaky. Do not fix; add it as a follow-up candidate. |
 | fails | passes | Caused by the diff. Fix it (steps 2–4; also steps 6–7 if already reviewed). |
 | passes | fails | Existing failure on `main`. Do not fix; add it as a follow-up candidate. |
-| cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated. In worker mode, report it as a blocker with the reason; in Standalone mode, report it to the user and wait for instructions. |
+| cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated. In worker mode, report it as a blocker with the reason; in Standalone mode, report it to the user and ask how to proceed, as **Asking the user** in `SKILL.md` says. |
 
 Report each follow-up candidate as **Follow-up candidates** in `SKILL.md`
 says, with this as its first line:

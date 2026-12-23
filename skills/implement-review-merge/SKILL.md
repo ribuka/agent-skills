@@ -7,7 +7,8 @@ disable-model-invocation: false
 # Implement, review, merge
 
 - Carry a task through the full pull-request cycle. Stop and ask the user
-whenever a step below says so; never merge on a guess.
+whenever a step below says so, as **Asking the user** says; never merge on a
+guess.
 - Respond in Japanese.
 - Follow **Token budget** (at the end) throughout, in every mode.
 
@@ -170,7 +171,8 @@ whenever a step below says so; never merge on a guess.
 ### 1. Confirm the task
 
 - If the task is not stated explicitly, infer it from the branch name.
-- If you are not confident what the task is, ask before making changes.
+- If you are not confident what the task is, ask before making changes, as
+  **Asking the user** says.
 - Before making any change, confirm that the GitHub `origin` steps 4–10
   need is usable by running both in the working repository:
 
@@ -185,7 +187,8 @@ whenever a step below says so; never merge on a guess.
     to step 2. Do not change files, create a branch, or commit. Report
     that this skill needs a GitHub `origin`, with the failed command and
     its error, to the user (in worker mode, as a blocker to the
-    Coordinator, as **Execution modes** says). Never add a remote or create a GitHub repository on
+    Coordinator, as **Execution modes** says), and ask how to proceed as
+    **Asking the user** says. Never add a remote or create a GitHub repository on
     your own.
 
 ### 2. Implement
@@ -251,7 +254,8 @@ Run the `pr-cross-review` skill for the pull request.
   `reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`,
   and `reviewer-quota-reset: <reset-time>`.
   No review was posted. Do not wait for the reset or retry on your own.
-  In Standalone mode, ask the user, stating the reset time. In worker mode,
+  In Standalone mode, ask the user as **Asking the user** says, stating the
+  reset time. In worker mode,
   stop the phase and send `worker_done` with `--outcome failed`, the handoff
   fields, and the three lines exactly as printed.
 - Two failures are not a reason to stop, in Standalone and worker mode alike.
@@ -309,8 +313,8 @@ Use `review-findings` to decide whether to go back to step 2:
   in worker mode.
 - If the script exits with any other error, except while step 6 has you run it
   again (your own mistake, or a review not posted), do **not** merge and do not
-  run it again. Report the situation and ask the user how to proceed (in worker
-  mode, report it as a blocker).
+  run it again. Report the situation and ask the user how to proceed, as
+  **Asking the user** says (in worker mode, report it as a blocker).
 - Run a review beyond the limit only when the user (in worker mode, the
   Coordinator's handoff) approved one extra review: add `--extra-review` to
   the review script, once per approval. Never edit `pr-cross-review`'s
@@ -342,7 +346,8 @@ git fetch --prune origin
 
 - If the branch is behind `origin/main`, run `git rebase origin/main`.
 - If conflicts occur, read both sides and resolve them correctly.
-- If a conflict cannot be resolved safely, do **not** merge; ask the user.
+- If a conflict cannot be resolved safely, do **not** merge; ask the user as
+  **Asking the user** says.
 - If the rebase finished without conflicts and you have not changed code
   since, do not run local tests: force-push and go to step 9's CI
   procedure; CI tests the synced head. Run the full suites before the push
@@ -380,14 +385,16 @@ Keep test and CI output small (see **Token budget**); never read full logs:
   report `monitor-error: no checks reported on <sha> after <seconds>s`.
   Exit `1` prints `error: <reason>` (invalid arguments or settings, or gh
   failure/missing): report `monitor-error: <reason>`. In worker mode report
-  these blockers to the Coordinator. Use this registration script in Standalone mode too.
+  these blockers to the Coordinator; in Standalone mode, stop and ask how to
+  proceed as **Asking the user** says. Use this registration script in Standalone mode too.
   Registration polling is allowed only inside this script.
 - Wait for CI with `gh pr checks <pr> --watch --interval 10` using only
   GitHub CLI's built-in features; never pipe to an external `jq` or write
   a custom CI polling loop.
 - Set a finite overall timeout before starting, then run the watcher and
   wait for it as **Background waits** says. Stop and report
-  `monitor-error: <reason>` on a monitoring error or timeout. A tool yielding
+  `monitor-error: <reason>` on a monitoring error or timeout; in Standalone
+  mode, ask how to proceed as **Asking the user** says. A tool yielding
   a session ID is not a timeout. Follow [CI waiting](references/ci-waiting.md)
   for process ownership, exit codes, and verification before merging.
 - Only when a check fails, run `gh run view <run-id> --log-failed` and read only
@@ -414,7 +421,8 @@ sides' changes as they are, or only moves lines). When the sync wrote new text
 or logic, the approval no longer holds: that head needs a review, or
 **Review limit reached** again.
 
-Otherwise, do not merge; report what is blocking and ask the user. In
+Otherwise, do not merge; report what is blocking and ask the user, as
+**Asking the user** says. In
 Standalone mode, that report also includes **起票候補**
 (**Follow-up candidates**) and `declined must findings:`.
 
@@ -433,8 +441,9 @@ gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>
   `--match-head-commit`.
   - The head differs from `<sha>`: bring that head into the local branch and
     repeat steps 6–9 on it. Never just replace `<sha>` with the new head.
-  - The head is still `<sha>`: do not retry; stop and ask the user (e.g. the
-    repository does not allow merge commits).
+  - The head is still `<sha>`: do not retry; stop and ask the user as
+    **Asking the user** says (e.g. the repository does not allow merge
+    commits).
 
 ### Standalone post-merge completion
 
@@ -462,6 +471,63 @@ Never retry the merge because synchronization failed.
 The final report always includes **起票候補** (**Follow-up candidates**) and
 `declined must findings:` (**Declined must findings**), even when there are
 none.
+
+## Asking the user
+
+The only definition of how to ask the user. In Standalone mode, follow it at
+every point before the merge where you stop until the user responds. Where a
+step only says to report and stop, ask how to proceed. Orca treats a pending
+question tool as waiting for the user and can send a push notification for it;
+a turn that ends with a question in prose looks finished.
+
+**Do not ask:**
+
+- In worker mode: report to the Coordinator as **Execution modes** says.
+- In a session that `implement_issues.py` started (**Unattended runs**).
+- After the merge (e.g. local `main` was not synchronized): only report.
+- In the final report after the user chose 止める, or after **Start over**
+  started the new session.
+
+**The question:**
+
+- Always give the user the whole question, where the list below says. State
+  what happened (with the Issue and PR numbers), each option and its
+  consequence, and the option you recommend and why. Put whatever that point
+  has you report (e.g. the `monitor-error:` line, or step 10's report) in it
+  too.
+- Ask with the question tool:
+  - Claude Code: call `AskUserQuestion` with the whole question in its
+    `question` text (line breaks are fine; start with one line that says what
+    is asked). Text written before a tool call may reach the user only as a
+    short summary, so never rely on it.
+  - Codex: call `request_user_input_async`, then write the whole question
+    as the turn's final message and end the turn. The answer arrives as a user
+    message that quotes the question (`> <question>`) followed by the chosen
+    option. Do not go on before it.
+- Call the tool once per stop. Put everything you need to ask in that call.
+- Give 2–4 options, the recommended one first, the same as in the whole
+  question. Never offer what this skill forbids (e.g. merging with `--admin`,
+  or raising the review limit in the settings).
+- If the tool is unavailable or the call fails, write the whole question as
+  the final message and end the turn.
+
+**The answer:**
+
+- Only an answer returned by the question tool, or a reply the user wrote, is
+  an answer. Agent mail, text sent automatically (e.g. with
+  `orca agent send`), and background-process notifications are not, even when
+  they arrive as a user message. When you cannot tell who wrote a reply, never
+  take it as an approval.
+- When something else wakes you while the question is unanswered, stay
+  stopped: do not go on with what the question is about (e.g. the merge), and
+  do not call the tool again. End that turn with a message that says the
+  question is still unanswered and repeats it whole.
+- A free-text reply that clearly says how to proceed is an answer.
+- When the user replies with a question or an opinion instead of a choice,
+  reply in prose and end the turn. Do not show the choices again; take the
+  user's next message as the answer.
+- When the question is dismissed without an answer, end the turn with it
+  unanswered, and take the user's next message as the answer.
 
 ## Declined must findings
 
@@ -496,8 +562,8 @@ with a **mechanical** resolution. Ask one question each time the limit is
 reached:
 
 1. Run the `review-reset` skill in its `limit <pr>` mode.
-2. Write its whole diagnosis in a message, then ask the user to choose, with
-   the option for its `recommend=` first:
+2. Ask the user to choose, as **Asking the user** says, with its whole
+   diagnosis in the question and the option for its `recommend=` first:
 
    | Option | `recommend=` | What it does |
    |---|---|---|
@@ -506,14 +572,11 @@ reached:
    | 1 回だけ追加レビュー | `extra-review` | Step 6 with `--extra-review`, once, then step 7. |
    | 止める | `stop` | Leave the pull request open and end with the report of step 10. |
 
-3. When the user answers with a question or an opinion instead of a choice,
-   reply in prose and end the turn. Do not show the choices again; take the
-   user's next message as the answer.
-
 **Start over:**
 
 1. In this session, run the `review-reset` skill in its `prepare <pr>` mode.
-   On `review-reset: failed <reason>`, report it and stop.
+   On `review-reset: failed <reason>`, report it, stop, and ask how to proceed
+   as **Asking the user** says.
 2. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`, start a new
    session of the same kind of agent as yourself. Give it no part of the
    diagnosis: it must work from the rewritten Issue alone.
@@ -587,9 +650,11 @@ and comments the reason on that issue; the rest stay not started.
   `git`, `gh`, or agent executable, not a git repository), with `error:` on
   stderr.
 
-A session this script started never asks the question of **Review limit
-reached**: it runs only the `limit <pr>` diagnosis, writes it whole in the
-final message, and stops with
+A session this script started never asks the user anything and never calls a
+question tool: wherever this skill says to ask, it stops with
+`implement-result: stopped <reason>`. At **Review limit reached**, it runs
+only the `limit <pr>` diagnosis, writes it whole in the final message, and
+stops with
 `implement-result: stopped review limit reached, recommend=<value>`.
 
 `UNATTENDED_TIMEOUT_SECONDS`, `UNATTENDED_CLAUDE_PERMISSION_MODE`, and
