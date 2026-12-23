@@ -13,8 +13,9 @@ Exit `2` (`ci-registration: timeout after <seconds>s (head <sha>)`) means
 report `monitor-error: no checks reported on <sha> after <seconds>s`.
 Exit `1` (`error: <reason>`: invalid arguments or settings, or a `gh`
 failure) means report `monitor-error: <reason>`.
-In worker mode report the blocker to the Coordinator. Only this script may
-poll registration; never build an agent-side polling loop.
+In worker mode report the blocker to the Coordinator; in Standalone mode stop
+and ask how to proceed as `SKILL.md`'s **Asking the user** says. Only this
+script may poll registration; never build an agent-side polling loop.
 Apply the same procedure in Standalone mode. In Orchestration worker /
 Merge preparation, confirm CI completion (success or failure) on the synced
 head before `worker_done`; never hand off with `CI pending`. In
@@ -54,7 +55,8 @@ inspection is needed, use `gh ... --json ... --jq ...`; `--jq` is built into
    authentication, missing executable, or other monitoring error, stop and
    report `monitor-error: <reason>` with the exit status and short stderr.
    Do not silently restart or interpret these failures as pending CI.
-   In worker mode, report the blocker to the Coordinator.
+   In worker mode, report the blocker to the Coordinator; in Standalone mode,
+   ask how to proceed as `SKILL.md`'s **Asking the user** says.
 
 ## Interpret the result and verify the current head
 
