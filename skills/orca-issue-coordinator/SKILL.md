@@ -1073,11 +1073,15 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   - **Recommendation:** the option you recommend and why.
   - **Example reply:** a short reply the user can copy (e.g. `#32: A`).
 - **Ask through a question chat, never in this session.** Never call
-  `AskUserQuestion`, `request_user_input_async`, or another input UI yourself:
-  it stops the whole Run until the user answers. A separate Claude chat asks
-  instead, in both Codex and Claude Code; Orca sends a push notification for
-  its question, only that chat waits, and it mails the answer to the Run.
-  Before the Run exists (step 1), only write the message.
+  `AskUserQuestion`, `request_user_input_async`, or another input UI yourself.
+  `AskUserQuestion` stops the whole Run until the user answers.
+  `request_user_input_async` does not, but no answer arrives until every open
+  question is answered, so independent questions wait for each other, and a
+  timed wake-up of a chat can remove the choices of an unanswered question.
+  A separate Claude chat asks instead, in both Codex and Claude Code; Orca
+  sends a push notification for its question, only that chat waits, and it
+  mails the answer to the Run. Before the Run exists (step 1), only write the
+  message.
   1. Give the question an ID that is new in the Run (`q1`, `q2`, ...). One ID
      covers one set of at most 4 related questions; give independent questions
      (e.g. about different PRs) and any beyond 4 their own IDs, so that one
