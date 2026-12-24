@@ -351,8 +351,8 @@ not ask the user or the Coordinator, except where `decide` says so. Act on its
   Never put a point about security or data loss in `## Out of scope`. Edit with
   `gh issue edit <n> --body-file <file>`, in the Issue the point belongs to,
   adding a section that is missing. When the pull request closes no Issue,
-  write the decisions in its description instead. If one mechanism also came up
-  in two or more reviews, treat it as `simplify` says.
+  write the decisions in the same sections of its description instead. If one
+  mechanism also came up in two or more reviews, treat it as `simplify` says.
 - `simplify`: do not stack another fix on the same mechanism. Do one of:
   - Replace it with a smaller design that still meets the Issue's
     specification and acceptance criteria.
@@ -569,8 +569,10 @@ a turn that ends with a question in prose looks finished.
 The only definition of when a must finding may be left unfixed, in every mode.
 
 - Decline a must finding only when a line of the Issue's `## Out of scope`
-  excludes what it asks for. Never decline one about a security or data loss
-  problem that this pull request newly introduces, whatever that section says.
+  excludes what it asks for. When the pull request closes no Issue, only a line
+  that **Midway diagnosis** wrote to `## Out of scope` of its description
+  counts instead. Never decline one about a security or data loss problem that
+  this pull request newly introduces, whatever that section says.
 - In the reply (step 5), quote that line, and do not change code for the
   finding, apart from the removal that **Midway diagnosis** makes.
 - A must finding declined this way counts as resolved for merging.

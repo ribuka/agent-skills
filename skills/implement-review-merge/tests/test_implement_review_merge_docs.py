@@ -554,6 +554,14 @@ def test_midway_decision_asks_only_before_changing_what_the_issue_decided() -> N
         assert phrase in record, phrase
 
 
+def test_decisions_without_an_issue_can_decline_only_what_midway_diagnosis_wrote() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert "When the pull request closes no Issue, write the decisions in the same sections of its description" in _flat(skill)
+    declined = _flat(_section(skill, "Declined must findings"))
+    assert ("When the pull request closes no Issue, only a line that **Midway diagnosis** wrote to "
+            "`## Out of scope` of its description counts instead") in declined
+
+
 def test_review_limit_question_always_has_every_option_and_one_recommendation() -> None:
     limit = _section(SKILL_MD.read_text(encoding="utf-8"), "Review limit reached")
     values = re.findall(r"^ +\| [^|]+ \| `([\w-]+)` \|", limit, re.M)
