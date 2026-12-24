@@ -323,10 +323,36 @@ Use `review-findings` to decide whether to go back to step 2:
 #### Midway diagnosis
 
 Before fixing anything, run the `review-reset` skill in its `midway <pr>`
-mode, in Standalone and worker mode alike. Do not ask the user or the
-Coordinator. Act on its `recommend=`:
+mode, in Standalone and worker mode alike, and write its report out. Never
+diagnose on your own without running it, however well you know the reviews. Do
+not ask the user or the Coordinator, except where `decide` says so. Act on its
+`recommend=`:
 
 - `continue`: fix the findings as usual.
+- `decide`: settle every undecided point the report lists in the Issue before
+  you change any code.
+  1. Choose the method and the boundary that need the fewest mechanisms the
+     Issue does not ask for, even when that means changing something the Issue
+     already decided.
+  2. If the choice changes nothing the Issue already decided (its
+     specification, scope, acceptance criteria, or a line of `## Decisions`,
+     `[auto]` or not), do not ask. Add one line with the decision to
+     `## Specification`, or to `## Out of scope` when the point is not to be
+     supported, and one `- [auto] ` line to `## Decisions`, changing nothing
+     else.
+  3. If it changes something already decided, ask before editing the Issue, all
+     such points in one question: the user, as **Asking the user** says; in
+     worker mode, the Coordinator with the ORCA Orchestration `ask` command.
+     Write the answer into the lines it changes and into `## Decisions`,
+     without `[auto]`.
+  4. Then fix the findings to match the decisions, and remove every added
+     mechanism that they do not need.
+
+  Never put a point about security or data loss in `## Out of scope`. Edit with
+  `gh issue edit <n> --body-file <file>`, in the Issue the point belongs to,
+  adding a section that is missing. When the pull request closes no Issue,
+  write the decisions in the same sections of its description instead. If one
+  mechanism also came up in two or more reviews, treat it as `simplify` says.
 - `simplify`: do not stack another fix on the same mechanism. Do one of:
   - Replace it with a smaller design that still meets the Issue's
     specification and acceptance criteria.
@@ -337,6 +363,15 @@ Coordinator. Act on its `recommend=`:
     (`gh issue edit <n> --body-file <file>`, changing nothing else), and
     decline the finding by quoting the added line. Never do this for a finding
     about security or data loss.
+
+Record the diagnosis, whatever it recommends:
+
+- Start the reply to that review (step 5) with the report's
+  `review-diagnosis:` line, unchanged, then one line for each source that came
+  up in two or more reviews. For `decide`, also quote the lines you added to or
+  changed in the Issue.
+- List those lines in the final report (Standalone) or with the review status
+  in `worker_done`.
 
 ### 8. Sync with the latest `main`
 
@@ -534,8 +569,10 @@ a turn that ends with a question in prose looks finished.
 The only definition of when a must finding may be left unfixed, in every mode.
 
 - Decline a must finding only when a line of the Issue's `## Out of scope`
-  excludes what it asks for. Never decline one about a security or data loss
-  problem that this pull request newly introduces, whatever that section says.
+  excludes what it asks for. When the pull request closes no Issue, only a line
+  that **Midway diagnosis** wrote to `## Out of scope` of its description
+  counts instead. Never decline one about a security or data loss problem that
+  this pull request newly introduces, whatever that section says.
 - In the reply (step 5), quote that line, and do not change code for the
   finding, apart from the removal that **Midway diagnosis** makes.
 - A must finding declined this way counts as resolved for merging.
@@ -563,7 +600,11 @@ reached:
 
 1. Run the `review-reset` skill in its `limit <pr>` mode.
 2. Ask the user to choose, as **Asking the user** says, with its whole
-   diagnosis in the question and the option for its `recommend=` first:
+   diagnosis in the question, starting with the `review-diagnosis:` line.
+   Always offer all four options, the one for its `recommend=` first. When the
+   diagnosis rules one out, keep it and say why in its description. Recommend
+   only the option for `recommend=`: if you see it differently, state the facts
+   in the descriptions, never a second recommendation.
 
    | Option | `recommend=` | What it does |
    |---|---|---|

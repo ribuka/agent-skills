@@ -526,6 +526,7 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
         "CI watcher": (skill, "- Set a finite overall timeout", "- Only when a check fails"),
         "merge conditions": (skill, "Otherwise, do not merge; report", "Merge only with this one command"),
         "merge failed": (skill, "- The head is still `<sha>`", "### Standalone post-merge"),
+        "midway decision": (skill, "3. If it changes something already decided", "4. Then fix the findings"),
         "review limit": (skill, "1. Run the `review-reset` skill in its `limit <pr>` mode", "| Option |"),
         "start over failed": (skill, "On `review-reset: failed <reason>`", "2. On `review-reset: ready"),
         "weaker check": (verification, "- Never restate a criterion", "- For a criterion without"),
@@ -538,6 +539,36 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
     for name, (text, start, end) in stops.items():
         text = text if end == "\n" else _flat(text)
         assert "**Asking the user**" in _between(text, start, end), name
+
+
+def test_midway_decision_asks_only_before_changing_what_the_issue_decided() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    midway = skill.split("\n#### Midway diagnosis\n", 1)[1].split("\n### ", 1)[0]
+    unchanged = _between(midway, "2. If the choice changes nothing", "3. If it changes")
+    assert "do not ask" in unchanged and "`- [auto] ` line" in unchanged
+    changed = _between(midway, "3. If it changes something already decided", "4. Then fix")
+    for phrase in ("ask before editing the Issue", "ORCA Orchestration `ask` command", "without `[auto]`"):
+        assert phrase in changed, phrase
+    record = _flat(midway.split("Record the diagnosis", 1)[1])
+    for phrase in ("`review-diagnosis:` line, unchanged", "final report (Standalone)", "`worker_done`"):
+        assert phrase in record, phrase
+
+
+def test_decisions_without_an_issue_can_decline_only_what_midway_diagnosis_wrote() -> None:
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    assert "When the pull request closes no Issue, write the decisions in the same sections of its description" in _flat(skill)
+    declined = _flat(_section(skill, "Declined must findings"))
+    assert ("When the pull request closes no Issue, only a line that **Midway diagnosis** wrote to "
+            "`## Out of scope` of its description counts instead") in declined
+
+
+def test_review_limit_question_always_has_every_option_and_one_recommendation() -> None:
+    limit = _section(SKILL_MD.read_text(encoding="utf-8"), "Review limit reached")
+    values = re.findall(r"^ +\| [^|]+ \| `([\w-]+)` \|", limit, re.M)
+    assert values == ["restart", "merge", "extra-review", "stop"]
+    for phrase in ("starting with the `review-diagnosis:` line", "Always offer all four options",
+                   "never a second recommendation"):
+        assert phrase in _flat(limit), phrase
 
 
 def test_replying_in_prose_is_defined_only_in_asking_the_user() -> None:

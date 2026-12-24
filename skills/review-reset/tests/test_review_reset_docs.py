@@ -50,3 +50,12 @@ def test_callers_use_only_defined_modes_and_recommendations() -> None:
         assert used and used <= modes, (caller, used)
         for value in ("restart", "merge", "extra-review", "stop"):
             assert f"`{value}`" in text and f"`{value}`" in skill, (caller, value)
+
+
+def test_every_midway_recommendation_is_handled_by_the_implementer() -> None:
+    skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
+    offered = re.findall(r"^\d\. `([\w-]+)`:", skill.split("\n`midway`:", 1)[1].split("\n### ", 1)[0], re.M)
+    assert offered == ["decide", "simplify", "continue"]
+    caller = (SKILLS_ROOT / "implement-review-merge" / "SKILL.md").read_text(encoding="utf-8")
+    midway = caller.split("\n#### Midway diagnosis\n", 1)[1].split("\n### ", 1)[0]
+    assert set(re.findall(r"^- `([\w-]+)`:", midway, re.M)) == set(offered)
