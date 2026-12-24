@@ -58,10 +58,14 @@ class of this table, from the top, whose condition holds:
 | `unlikely-case` | The reasoning is right, but no path that occurs in the actual use of this repository can be shown. |
 | `implementation-mistake` | None of the above: a mistake in the implementation or its tests. |
 
-- The **source** of a finding is the mechanism for `added-mechanism` and the
-  undecided point for `issue-gap`. The other classes have no source. Findings
-  about different symptoms of one mechanism or one undecided point share one
-  source.
+- The **source** of a finding is the undecided point for `issue-gap`, and the
+  mechanism for `added-mechanism`. When the earlier finding that the mechanism
+  answered leads back, directly or through other added mechanisms, to an
+  `issue-gap`, the source is that undecided point instead: the mechanism only
+  fills the gap. The other classes have no source. Findings about different
+  symptoms of one mechanism or one undecided point share one source.
+- A point that the issue's body decides now is not undecided, even if it was
+  when the finding was posted.
 - Never classify a finding about security or data loss as `unlikely-case`.
 - Judge also whether each finding was valid.
 
@@ -83,10 +87,14 @@ findings are those of the latest review.
    the commits after the latest review add a new mechanism.
 4. `stop`: none of the above.
 
-`midway`:
+`midway`: the first of these, from the top, that holds.
 
-- `simplify`: must findings from one source came up in two or more reviews.
-- `continue`: otherwise.
+1. `decide`: must findings whose source is one undecided point came up in two
+   or more reviews. Fixing the code cannot settle them: the issue has to decide
+   the point first.
+2. `simplify`: must findings whose source is one mechanism came up in two or
+   more reviews.
+3. `continue`: neither.
 
 ### 4. Report
 
@@ -104,7 +112,9 @@ Then:
 - (b) Whether the issue decided what it had to, and why the reviews did not
   settle. Name every source that came up in two or more reviews, with those
   reviews.
-- (c) The recommendation and the reason.
+- (c) The recommendation and the reason. For `decide`, list every undecided
+  point that came up in two or more reviews, as the question the issue has to
+  answer.
 - (d) Only when recommending `restart`: what to change in the issue.
 
 ## `prepare`: rewrite the issue and close the pull request
