@@ -1,13 +1,14 @@
 ---
 name: lookback
-description: Look back on how a skill actually ran - read the sessions that used it since it took its current form (or the current session), find where the run went wrong or wasted effort, separate one-off agent mistakes from problems in the skill itself, and file the skill problems worth fixing as implementation-ready GitHub issues (refined with the refine-issue skill), skipping ones already filed or rejected. Never edits the skill itself; optionally implements the filed issues through to merge when configured. Use when asked to review or reflect on a skill's runs, e.g. "lookback orca-issue-coordinator", "/lookback", "このスキルの実行を振り返って", "今回の作業を振り返って改善点を起票して".
+description: Look back on how a skill actually ran - read the sessions that used it since it took its current form (or the current session, or with --all the sessions of every skill in the current repository), find where the run went wrong or wasted effort, separate one-off agent mistakes from problems in the skill itself, and file the skill problems worth fixing as implementation-ready GitHub issues (refined with the refine-issue skill), skipping ones already filed or rejected. Never edits the skill itself; optionally implements the filed issues through to merge when configured. Use when asked to review or reflect on a skill's runs, e.g. "lookback orca-issue-coordinator", "/lookback", "/lookback --all", "このスキルの実行を振り返って", "今回の作業を振り返って改善点を起票して".
 disable-model-invocation: true
 ---
 
 # Lookback
 
 Turn evidence from real runs of a skill into a few fixes to that skill. One
-invocation reviews one skill (or the skills used in the current session).
+invocation reviews one skill, the skills used in the current session, or with
+`--all` every skill of the current repository.
 
 ## Rules
 
@@ -24,8 +25,9 @@ invocation reviews one skill (or the skills used in the current session).
   exact step, tool call, or message. State facts and inferences separately;
   never invent a step the session does not show. Unreadable or missing logs
   are reported as unchecked, not guessed.
-- File at most `MAX_ISSUES_PER_RUN` findings per run, and only findings
-  whose fix belongs in the skill. Filing nothing is a valid outcome.
+- File at most `MAX_ISSUES_PER_RUN` findings per run (with `--all`, for all
+  skills together), and only findings whose fix belongs in the skill. Filing
+  nothing is a valid outcome.
 - Never re-file a finding that matches an open issue, or a closed one
   closed as not planned.
 - Issues hold no personal or session-private data: no user names, home
@@ -38,7 +40,8 @@ invocation reviews one skill (or the skills used in the current session).
 |----------|---------|
 | (none) | Review the current session: every skill invoked in it, with this conversation as the evidence. |
 | `<skill>` | Review the past sessions that used `<skill>` since it took its current form. |
-| `--since <ref\|date>` | Start the window at that commit or date instead (e.g. to include runs before a typo fix). |
+| `--all` | Review the past sessions of every installed skill that belongs to the current directory's repository (a worktree counts as that repository), as [all-skills.md](references/all-skills.md) says. Not together with `<skill>`: report the error and stop. |
+| `--since <ref\|date>` | Start the window at that commit or date instead (e.g. to include runs before a typo fix); with `--all`, for every skill. |
 | `--dry-run` | Skip filing and implementing (steps 6 and 8); report every finding as unfiled. |
 
 ## Configuration
@@ -54,7 +57,8 @@ report its `error:` line and stop.
 
 | Key | Meaning |
 |-----|---------|
-| `MAX_SESSIONS` | Upper bound on past sessions read, newest first. |
+| `MAX_SESSIONS` | Upper bound on past sessions read per skill, newest first. |
+| `MAX_PARALLEL_READERS` | With `--all`: upper bound on subagents reading sessions at the same time. |
 | `MAX_ISSUES_PER_RUN` | Upper bound on findings filed in one run. |
 | `ISSUE_LABEL` | Label put on every filed issue; also used to find past ones. |
 | `CONFIRM_BEFORE_PUBLISH` | `true`: ask for approval of each finding before it is filed. |
@@ -62,6 +66,9 @@ report its `error:` line and stop.
 | `IMPLEMENT_WITH` | How step 8 implements: `new-session` or `orca`. |
 
 ## Workflow
+
+With `--all`, read [all-skills.md](references/all-skills.md) first: it
+replaces steps 1, 3, and 4, and adds to steps 5-7.
 
 ### 1. Fix the target and the window
 
@@ -133,8 +140,9 @@ the skill; such a finding is not filed this run.
 
 Skip this step with `--dry-run`, when `repo` has no GitHub remote, or when
 the current directory is not inside `repo`
-(refine-issue files in the current repository): every finding goes to the
-report's unfiled findings.
+(refine-issue files in the current repository; `--all` selects only skills
+of that repository, so this last condition never applies to it): every
+finding goes to the report's unfiled findings.
 
 Take the top `MAX_ISSUES_PER_RUN` `skill` findings by score. For each,
 write the request and the record from [finding.md](references/finding.md),

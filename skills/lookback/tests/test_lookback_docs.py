@@ -6,6 +6,8 @@ Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
@@ -14,6 +16,7 @@ CONFIG = SKILL_DIR / "config.conf"
 
 CONFIG_KEYS = (
     "MAX_SESSIONS",
+    "MAX_PARALLEL_READERS",
     "MAX_ISSUES_PER_RUN",
     "ISSUE_LABEL",
     "CONFIRM_BEFORE_PUBLISH",
@@ -111,3 +114,24 @@ def test_skill_does_not_name_other_skills_internals() -> None:
     text = SKILL_MD.read_text(encoding="utf-8")
     assert "implement-review-merge/config" not in text
     assert "UNATTENDED_" not in text
+
+
+def test_linked_references_exist() -> None:
+    for doc in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md")):
+        for target in re.findall(r"\]\(([\w./-]+\.md)\)", doc.read_text(encoding="utf-8")):
+            assert (doc.parent / target).is_file(), f"{doc.name}: {target}"
+
+
+def test_documented_script_options_exist() -> None:
+    script = "sessions.py"
+    calls = [match for doc in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md"))
+             for match in re.findall(r"uv run --no-project ~/\.agents/skills/lookback/scripts/"
+                                     + re.escape(script) + r"\s+\\\s+(find|digest)([^\n]*)",
+                                     doc.read_text(encoding="utf-8"))]
+    assert {command for command, _ in calls} == {"find", "digest"}
+    for command, arguments in calls:
+        usage = subprocess.run([sys.executable,
+                                str(SKILL_DIR / "scripts" / script), command, "--help"],
+                               capture_output=True, text=True, encoding="utf-8", check=True).stdout
+        for option in re.findall(r"--[a-z-]+", arguments):
+            assert option in usage, f"{command}: {option}"

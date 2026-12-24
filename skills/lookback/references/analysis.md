@@ -24,7 +24,7 @@ Classify every finding; only `skill` findings are filed.
 |-------|---------|----------|
 | `skill` | A change to the skill's `SKILL.md`, references, or scripts would prevent it. | `gap`, `ambiguity`, `contradiction`, `script`, `bloat`; a `rule-break` seen in two or more sessions (the rule is not placed where the decision is made) |
 | `agent` | A one-off mistake the current instructions already prevent. | a single `rule-break`, a typo in a command |
-| `environment` | Outside the skill: tool, network, quota, another skill's bug, the user's setup. | API outage, a bug in a skill this one calls (name it in the report so it can be looked back on separately) |
+| `environment` | Outside the skill: tool, network, quota, another skill's bug, the user's setup. | API outage, a bug in a skill this one calls (name it in the report so it can be looked back on separately; with `--all`, when that skill is under review too, it is a `skill` finding of that skill) |
 
 Before calling a finding `skill`, check that the current files still allow
 it. A rule added after the run means the finding is already handled.

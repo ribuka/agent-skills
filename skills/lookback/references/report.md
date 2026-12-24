@@ -20,6 +20,17 @@ language you answer the user in, with the sections below in this order.
 | Past issues | issues with `ISSUE_LABEL`: open / closed |
 | Mode | filing, `--dry-run`, or not filed (why) |
 
+With `--all`, replace the Skill, Window, and Sessions rows with this table,
+one row per skill, also for a skill with no session or with a `skill_error:`
+(write its message in Window):
+
+| Skill | Window | Read / found |
+|-------|--------|--------------|
+| `<skill>` | since `<since>` (`<basis>`) | <read> / <found> |
+
+Also with `--all`, add a Skill column after the first column of every table
+below. In Sessions, write one row per skill and session.
+
 ## Filed issues
 
 | # | Issue | Title | Score | I / R / C |
@@ -35,7 +46,7 @@ Every `skill` finding not filed, highest score first:
 
 Why not filed is one of: beyond `MAX_ISSUES_PER_RUN`, below the filing
 bar, rejected at confirmation, waiting for open pull request #<number>,
-refine-issue did not file it, `--dry-run`, no GitHub remote, or the current
+refine-issue did not file it, evidence not confirmed, `--dry-run`, no GitHub remote, or the current
 directory is not the skill's repository.
 
 Then one subsection per finding: the problem, the evidence (session and
@@ -58,5 +69,6 @@ Problems whose fix does not belong in the skill:
 | Agent | Date | Invocations | Outcome | Notes |
 |-------|------|-------------|---------|-------|
 
-Outcome is one of: done, partly done, failed, unclear. List sessions found
+Outcome is one of: done, partly done, failed, unclear, unchecked (its reader
+failed twice; `--all` only). List sessions found
 but not read (beyond `MAX_SESSIONS`) as one row.
