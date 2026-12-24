@@ -5,10 +5,10 @@
 ## find
 
 ```text
-find <skill> [--since <ref|date>] [--agent claude|codex|all] [--limit N]
+find (<skill> | --all) [--since <ref|date>] [--agent claude|codex|all] [--limit N]
 ```
 
-Output, one `key: value` line each, then up to `N` sessions, newest first:
+Output for `<skill>`, one `key: value` line each, then up to `N` sessions, newest first:
 
 ```text
 skill_dir: <real path of the installed skill>
@@ -18,6 +18,26 @@ basis: <why the window starts there>
 sessions: <found> (<listed>)
 session: <agent>\t<file>\t<first invocation>\t<invocations>\t<cwd>
 ```
+
+Output for `--all`, tab-separated where `\t` stands:
+
+```text
+repo: <git top level of the skills' checkout>
+skills: <number of skills>
+skill: <name>\t<skill_dir>\t<since>\t<basis>\t<found>\t<listed>
+session: <name>\t<agent>\t<file>\t<first invocation>\t<invocations>\t<cwd>
+skill_error: <name>\t<why its window cannot be fixed>
+```
+
+- The skills are those installed under `~/.agents/skills` or
+  `~/.claude/skills` (the first wins for the same name) whose checkout shares
+  its git common directory with the current directory, so any worktree of the
+  repository gives the same skills. `lookback` itself is one of them.
+- Skills are in name order, also those without a session. Each has its own
+  window, and up to `N` sessions, newest first, follow its line. A session
+  that used several skills appears under each of them.
+- A skill whose window cannot be fixed gets a `skill_error:` line; the others
+  go on.
 
 ### The window
 
@@ -45,7 +65,7 @@ behavior.
 Only invocations at or after `since` count. Invocations after the
 session's first lookback invocation are ignored: from there on the session
 reviews skills rather than uses them. Subagent transcripts are not
-searched.
+searched. Each log file is scanned once per run, in up to four processes.
 
 ## digest
 
@@ -64,5 +84,7 @@ with a later `--from` to read on.
 
 Exit 1 with `error: ...` on stderr: the skill is not installed under
 `~/.agents/skills` or `~/.claude/skills`, no commit touches the skill
-directory, `--since` is neither a date nor a commit, or the session file
-does not exist.
+directory (with `--all`, a `skill_error:` line instead), `--since` is neither
+a date nor a commit, both or neither of `<skill>` and `--all` are given,
+`--all` runs outside a git checkout or finds no skill of the repository, or
+the session file does not exist.

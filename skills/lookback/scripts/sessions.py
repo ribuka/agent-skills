@@ -22,6 +22,19 @@ Commands:
         sessions: <count found> (<count listed>)
         session: <agent>\t<path>\t<first invocation>\t<invocations>\t<cwd>
 
+  find --all [--since <ref|date>] [--agent claude|codex|all] [--limit N]
+      The same for every installed skill whose checkout is the repository of
+      the current directory (worktrees of one repository are the same
+      repository). Each skill keeps its own window and its own limit N; every
+      log file is scanned once.
+
+      Output (exit 0); each skill's sessions follow its line, newest first:
+        repo: <git top level of the skills' checkout>
+        skills: <count>
+        skill: <name>\t<skill_dir>\t<since>\t<basis>\t<found>\t<listed>
+        session: <name>\t<agent>\t<path>\t<first invocation>\t<invocations>\t<cwd>
+        skill_error: <name>\t<why its window cannot be fixed>
+
   digest <path> [--from <ISO 8601>] [--max-chars N]
       Print a condensed transcript of one session file: user and assistant
       text, tool calls with shortened input, and failed tool results.
@@ -32,8 +45,8 @@ call that reads the skill's SKILL.md. Invocations after the session's first
 lookback invocation are ignored: that part of the session reviews the skill
 rather than uses it.
 
-Exit 1 with `error: ...` on stderr when the skill is not installed or an
-argument is invalid.
+Exit 1 with `error: ...` on stderr when the skill is not installed, an
+argument is invalid, or --all finds no repository or no skill of it.
 """
 
 from __future__ import annotations
@@ -44,6 +57,7 @@ import re
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -54,6 +68,7 @@ INSTALL_ROOTS = (Path.home() / ".agents" / "skills", Path.home() / ".claude" / "
 CLAUDE_ROOT = Path.home() / ".claude" / "projects"
 CODEX_ROOT = Path.home() / ".codex" / "sessions"
 EXCLUDED_DIRS = ("tests", "__pycache__")
+SCAN_WORKERS = 4
 TEXT_LIMIT = 600
 TOOL_INPUT_LIMIT = 300
 
@@ -111,6 +126,28 @@ def resolve_skill_dir(skill: str, roots: tuple[Path, ...] = INSTALL_ROOTS) -> Pa
         if (candidate / "SKILL.md").is_file():
             return candidate.resolve()
     raise LookbackError(f"skill not installed: {skill} (looked in {', '.join(map(str, roots))})")
+
+
+def _common_dir(path: Path) -> Path | None:
+    """Return the git directory all worktrees of path's repository share, or None."""
+    common = _git(path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).resolve() if common else None
+
+
+def repo_skills(cwd: Path, roots: tuple[Path, ...] = INSTALL_ROOTS) -> dict[str, Path]:
+    """Return {name: real directory} of the installed skills in cwd's repository, by name."""
+    common = _common_dir(cwd)
+    if common is None:
+        raise LookbackError(f"--all needs a git checkout as the current directory: {cwd}")
+    installed: dict[str, Path] = {}
+    for root in roots:
+        for entry in root.iterdir() if root.is_dir() else ():
+            if (entry / "SKILL.md").is_file():
+                installed.setdefault(entry.name, entry.resolve())
+    skills = {name: path for name, path in sorted(installed.items()) if _common_dir(path) == common}
+    if not skills:
+        raise LookbackError(f"no installed skill belongs to the repository of {cwd}")
+    return skills
 
 
 def _skill_files(skill_dir: Path) -> Iterator[Path]:
@@ -233,53 +270,77 @@ def _records(path: Path) -> Iterator[dict]:
                 yield record
 
 
-def scan_session(path: Path, agent: str, skill: str, since: datetime) -> Session | None:
-    """Return the session's invocations of skill inside the window, or None."""
+def scan_file(path: Path, agent: str, windows: dict[str, datetime]) -> dict[str, Session]:
+    """Return {skill: its invocations in the file} for each skill invoked since its window start."""
+    try:
+        modified, data = _mtime(path), path.read_bytes()
+    except OSError:
+        return {}
+    wanted = {skill for skill, since in windows.items() if modified >= since and skill.encode() in data}
+    if not wanted:
+        return {}
     invoked = _claude_invoked if agent == "claude" else _codex_invoked
-    first: datetime | None = None
-    count, cwd = 0, ""
-    for record in _records(path):
-        cwd = cwd or record.get("cwd") or (record.get("payload") or {}).get("cwd") or ""
-        names = invoked(record)
-        if SELF_NAME in names and skill != SELF_NAME:
-            break
-        if skill not in names:
-            continue
-        stamp = _parse_time(str(record.get("timestamp", "")))
-        if stamp is None or stamp < since:
-            continue
-        first = first or stamp
-        count += 1
-    return Session(agent, path, first, count, cwd) if first else None
-
-
-def _candidates(root: Path, pattern: str, since: datetime, skill: str) -> Iterator[Path]:
-    if not root.is_dir():
-        return
-    needle = skill.encode()
-    for path in root.glob(pattern):
-        if _mtime(path) < since:
+    needles = [name.encode() for name in wanted | {SELF_NAME}]
+    found: dict[str, Session] = {}
+    cwd = ""
+    for line in data.splitlines():
+        if cwd and not any(needle in line for needle in needles):
             continue
         try:
-            if needle in path.read_bytes():
-                yield path
-        except OSError:
+            record = json.loads(line.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
             continue
+        if not isinstance(record, dict):
+            continue
+        cwd = cwd or record.get("cwd") or (record.get("payload") or {}).get("cwd") or ""
+        names = invoked(record)
+        if SELF_NAME in names:
+            wanted &= {SELF_NAME}
+            if not wanted:
+                break
+        stamp = _parse_time(str(record.get("timestamp", "")))
+        for skill in wanted.intersection(names):
+            if stamp is None or stamp < windows[skill]:
+                continue
+            session = found.setdefault(skill, Session(agent, path, stamp, 0, ""))
+            session.count += 1
+    for session in found.values():
+        session.cwd = cwd
+    return found
 
 
-def find_sessions(skill: str, since: datetime, agent: str,
-                  claude_root: Path = CLAUDE_ROOT, codex_root: Path = CODEX_ROOT) -> list[Session]:
-    """Return the sessions that invoked skill since the window start, newest first."""
+def _scan_job(job: tuple[Path, str, dict[str, datetime]]) -> dict[str, Session]:
+    return scan_file(*job)
+
+
+def find_sessions(windows: dict[str, datetime], agent: str, claude_root: Path = CLAUDE_ROOT,
+                  codex_root: Path = CODEX_ROOT, workers: int = SCAN_WORKERS) -> dict[str, list[Session]]:
+    """Return {skill: sessions that invoked it since its window start, newest first}.
+
+    Every file is scanned once for all skills, in up to `workers` processes
+    (1: in this process).
+    """
+    found: dict[str, list[Session]] = {skill: [] for skill in windows}
+    if not windows:
+        return found
     sources = []
     if agent in ("claude", "all"):
         sources.append(("claude", claude_root, "*/*.jsonl"))
     if agent in ("codex", "all"):
         sources.append(("codex", codex_root, "**/rollout-*.jsonl"))
-    found = [session
-             for name, root, pattern in sources
-             for path in _candidates(root, pattern, since, skill)
-             if (session := scan_session(path, name, skill, since))]
-    return sorted(found, key=lambda s: s.first, reverse=True)
+    jobs = [(path, name, windows) for name, root, pattern in sources if root.is_dir()
+            for path in root.glob(pattern)]
+    if workers == 1 or len(jobs) < 2:
+        results = [_scan_job(job) for job in jobs]
+    else:
+        with ProcessPoolExecutor(min(workers, len(jobs))) as pool:
+            results = list(pool.map(_scan_job, jobs, chunksize=8))
+    for result in results:
+        for skill, session in result.items():
+            found[skill].append(session)
+    for sessions in found.values():
+        sessions.sort(key=lambda s: s.first, reverse=True)
+    return found
 
 
 def _short(text: str, limit: int) -> str:
@@ -346,12 +407,54 @@ def digest(path: Path, start: datetime | None, max_chars: int) -> str:
     return "\n".join(lines)
 
 
+def _print_skill(skill: str, since: str | None, agent: str, limit: int) -> None:
+    """Print the window and the sessions of one skill."""
+    window = fix_window(resolve_skill_dir(skill, INSTALL_ROOTS), since)
+    sessions = find_sessions({skill: window.since}, agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)[skill]
+    print(f"skill_dir: {window.skill_dir}")
+    print(f"repo: {window.repo}")
+    print(f"since: {_iso(window.since)}")
+    print(f"basis: {window.basis}")
+    print(f"sessions: {len(sessions)} ({min(len(sessions), limit)})")
+    for s in sessions[:limit]:
+        print(f"session: {s.agent}\t{s.path}\t{_iso(s.first)}\t{s.count}\t{s.cwd}")
+
+
+def _print_all_skills(since: str | None, agent: str, limit: int) -> None:
+    """Print the windows and the sessions of every skill of the current repository."""
+    skills = repo_skills(Path.cwd(), INSTALL_ROOTS)
+    windows: dict[str, Window] = {}
+    errors: dict[str, str] = {}
+    for name, skill_dir in skills.items():
+        try:
+            windows[name] = fix_window(skill_dir, since)
+        except LookbackError as error:
+            if since:  # an invalid --since is the caller's mistake, not this skill's
+                raise
+            errors[name] = str(error)
+    found = find_sessions({name: window.since for name, window in windows.items()},
+                          agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)
+    print(f"repo: {Path(_git(next(iter(skills.values())), 'rev-parse', '--show-toplevel') or '').resolve()}")
+    print(f"skills: {len(skills)}")
+    for name in skills:
+        if name in errors:
+            print(f"skill_error: {name}\t{errors[name]}")
+            continue
+        window, sessions = windows[name], found[name]
+        basis = " ".join(window.basis.split())
+        print(f"skill: {name}\t{window.skill_dir}\t{_iso(window.since)}\t{basis}"
+              f"\t{len(sessions)}\t{min(len(sessions), limit)}")
+        for s in sessions[:limit]:
+            print(f"session: {name}\t{s.agent}\t{s.path}\t{_iso(s.first)}\t{s.count}\t{s.cwd}")
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
     find = sub.add_parser("find", help="fix the window and list sessions that used the skill")
-    find.add_argument("skill")
+    find.add_argument("skill", nargs="?")
+    find.add_argument("--all", action="store_true", help="every installed skill of the current repository")
     find.add_argument("--since")
     find.add_argument("--agent", choices=("claude", "codex", "all"), default="all")
     find.add_argument("--limit", type=int, default=10)
@@ -362,15 +465,12 @@ def main() -> int:
     opts = parser.parse_args()
     try:
         if opts.command == "find":
-            window = fix_window(resolve_skill_dir(opts.skill), opts.since)
-            sessions = find_sessions(opts.skill, window.since, opts.agent)
-            print(f"skill_dir: {window.skill_dir}")
-            print(f"repo: {window.repo}")
-            print(f"since: {_iso(window.since)}")
-            print(f"basis: {window.basis}")
-            print(f"sessions: {len(sessions)} ({min(len(sessions), opts.limit)})")
-            for s in sessions[:opts.limit]:
-                print(f"session: {s.agent}\t{s.path}\t{_iso(s.first)}\t{s.count}\t{s.cwd}")
+            if opts.all == bool(opts.skill):
+                raise LookbackError("find takes either a skill or --all")
+            if opts.all:
+                _print_all_skills(opts.since, opts.agent, opts.limit)
+            else:
+                _print_skill(opts.skill, opts.since, opts.agent, opts.limit)
         else:
             if not opts.path.is_file():
                 raise LookbackError(f"no such session file: {opts.path}")

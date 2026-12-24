@@ -39,6 +39,7 @@ def _values(skill_dir: Path) -> dict[str, str]:
 def test_tracked_defaults(skill_dir: Path) -> None:
     assert _values(skill_dir) == {
         "MAX_SESSIONS": "10",
+        "MAX_PARALLEL_READERS": "4",
         "MAX_ISSUES_PER_RUN": "3",
         "ISSUE_LABEL": "lookback",
         "CONFIRM_BEFORE_PUBLISH": "true",
@@ -48,10 +49,11 @@ def test_tracked_defaults(skill_dir: Path) -> None:
 
 
 def test_local_overrides_single_keys(skill_dir: Path) -> None:
-    _write_local(skill_dir, "# mine\n\n IMPLEMENT_FILED_ISSUES = true \nIMPLEMENT_WITH=orca\n")
+    _write_local(skill_dir, "# mine\n\n IMPLEMENT_FILED_ISSUES = true \nIMPLEMENT_WITH=orca\nMAX_PARALLEL_READERS=8\n")
     resolved = resolve_config.load_config(skill_dir)
     assert resolved["IMPLEMENT_FILED_ISSUES"] == ("true", str(skill_dir / "config.local.conf"))
     assert resolved["IMPLEMENT_WITH"] == ("orca", str(skill_dir / "config.local.conf"))
+    assert resolved["MAX_PARALLEL_READERS"] == ("8", str(skill_dir / "config.local.conf"))
     assert resolved["CONFIRM_BEFORE_PUBLISH"] == ("true", str(skill_dir / "config.conf"))
 
 
@@ -63,6 +65,7 @@ def test_local_overrides_single_keys(skill_dir: Path) -> None:
     ("IMPLEMENT_FILED_ISSUES=yes\n", "is not true or false"),
     ("IMPLEMENT_WITH=foo\n", "IMPLEMENT_WITH=foo is not one of new-session | orca"),
     ("MAX_SESSIONS=0\n", "is not an integer >= 1"),
+    ("MAX_PARALLEL_READERS=0\n", "is not an integer >= 1"),
 ])
 def test_invalid_local_file_is_an_error_naming_file_and_line(
         skill_dir: Path, text: str, message: str) -> None:
@@ -84,6 +87,7 @@ def test_main_prints_key_value_lines(skill_dir: Path, monkeypatch: pytest.Monkey
     assert _run_main(monkeypatch, skill_dir) == 0
     assert capsys.readouterr().out.splitlines() == [
         "MAX_SESSIONS=10",
+        "MAX_PARALLEL_READERS=4",
         "MAX_ISSUES_PER_RUN=3",
         "ISSUE_LABEL=lookback",
         "CONFIRM_BEFORE_PUBLISH=true",
