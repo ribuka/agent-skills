@@ -105,8 +105,9 @@ def test_window_since_accepts_date_and_commit(repo: Path) -> None:
     skill_dir = repo / "skills" / "demo"
     assert sessions._iso(sessions.fix_window(skill_dir, "2026-10-01").since) == "2026-10-01T00:00:00Z"
     assert sessions._iso(sessions.fix_window(skill_dir, "HEAD~2").since) == "2026-11-01T00:00:00Z"
-    with pytest.raises(sessions.LookbackError):
-        sessions.fix_window(skill_dir, "no-such-ref")
+    for value in ("no-such-ref", "HEAD~1..HEAD", "HEAD~1...HEAD", "^HEAD", "HEAD:skills"):
+        with pytest.raises(sessions.LookbackError):
+            sessions.fix_window(skill_dir, value)
 
 
 def test_claude_invocations_in_window_until_lookback(tmp_path: Path) -> None:
@@ -250,9 +251,30 @@ def test_find_all_keeps_window_and_limit_per_skill(
     assert skills["second"][3] == "2026-11-10T00:00:00Z" and skills["second"][5:] == ["1", "1"]
     used = [row for row in rows if row[0] == "session"]
     assert [Path(row[3]).name for row in used if row[1] == "demo"] == demo_files
+    if "both.jsonl" in demo_files:
+        demo = next(row for row in used if row[1] == "demo" and Path(row[3]).name == "both.jsonl")
+        assert demo[4:] == ["2026-11-06T00:00:00Z", "2", "/w"]
     second = next(row for row in used if row[1] == "second")
     assert (second[2], Path(second[3]).name, second[4:]) == (
         "claude", "both.jsonl", ["2026-11-11T00:00:00Z", "1", "/w"])
+
+
+def test_find_all_resolves_since_in_the_current_checkout(
+        installed: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]) -> None:
+    worktree = tmp_path / "worktree"
+    _git(repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD~2")
+    assert _run(monkeypatch, worktree, "find", "--all", "--since", "HEAD") == 0
+    skills = [line.split("\t") for line in capsys.readouterr().out.splitlines() if line.startswith("skill: ")]
+    assert [row[2:4] for row in skills] == [["2026-11-05T00:00:00Z", "--since HEAD"]] * 2
+
+
+def test_scan_does_not_read_a_file_older_than_every_window(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    path = _jsonl(tmp_path / "old.jsonl", [_skill_use("2026-11-02T00:00:00Z", "demo")])
+    os.utime(path, (T0.timestamp() - 1, T0.timestamp() - 1))
+    monkeypatch.setattr(Path, "read_bytes", lambda self: pytest.fail(f"read {self}"))
+    assert sessions.scan_file(path, "claude", {"demo": T0}) == {}
 
 
 def test_find_all_scans_each_file_once(installed: Path, repo: Path, tmp_path: Path,
@@ -285,6 +307,7 @@ def test_find_all_goes_on_after_a_skill_without_a_window(
     ("installed", ("--all",), "needs a git checkout"),
     ("empty", ("--all",), "no installed skill belongs"),
     ("repo", ("--all", "--since", "no-such-ref"), "neither a date nor a commit"),
+    ("repo", ("--all", "--since", "HEAD~1..HEAD"), "neither a date nor a commit"),
 ])
 def test_find_errors_exit_1(installed: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                             capsys: pytest.CaptureFixture[str], where: str, args: tuple[str, ...],

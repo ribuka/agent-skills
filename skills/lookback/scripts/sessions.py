@@ -161,17 +161,24 @@ def _mtime(path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
 
 
+def resolve_since(value: str, checkout: Path | None) -> datetime:
+    """Return the time --since names: a date, or the commit time of one commit in checkout."""
+    start = _parse_time(value)
+    if start is None and checkout:
+        sha = _git(checkout, "rev-parse", "--verify", "--quiet", f"{value}^{{commit}}") or ""
+        if re.fullmatch(r"[0-9a-f]{40,64}", sha):  # not a range or an exclusion
+            start = _parse_time(_git(checkout, "log", "-1", "--format=%cI", sha, "--") or "")
+    if start is None:
+        raise LookbackError(f"--since is neither a date nor a commit: {value}")
+    return start
+
+
 def fix_window(skill_dir: Path, since: str | None = None) -> Window:
     """Return the review window of the skill (see the module docstring)."""
     top = _git(skill_dir, "rev-parse", "--show-toplevel")
     repo = str(Path(top).resolve()) if top else ""
     if since:
-        start = _parse_time(since)
-        if start is None and repo:
-            committed = _git(Path(repo), "log", "-1", "--format=%cI", since, "--")
-            start = _parse_time(committed) if committed else None
-        if start is None:
-            raise LookbackError(f"--since is neither a date nor a commit: {since}")
+        start = resolve_since(since, Path(repo) if repo else None)
         return Window(skill_dir, repo, start, f"--since {since}")
     if not repo:
         newest = max(_skill_files(skill_dir), key=lambda p: p.stat().st_mtime)
@@ -273,10 +280,12 @@ def _records(path: Path) -> Iterator[dict]:
 def scan_file(path: Path, agent: str, windows: dict[str, datetime]) -> dict[str, Session]:
     """Return {skill: its invocations in the file} for each skill invoked since its window start."""
     try:
-        modified, data = _mtime(path), path.read_bytes()
+        modified = _mtime(path)
+        current = [skill for skill, since in windows.items() if modified >= since]
+        data = path.read_bytes() if current else b""
     except OSError:
         return {}
-    wanted = {skill for skill, since in windows.items() if modified >= since and skill.encode() in data}
+    wanted = {skill for skill in current if skill.encode() in data}
     if not wanted:
         return {}
     invoked = _claude_invoked if agent == "claude" else _codex_invoked
@@ -423,18 +432,20 @@ def _print_skill(skill: str, since: str | None, agent: str, limit: int) -> None:
 def _print_all_skills(since: str | None, agent: str, limit: int) -> None:
     """Print the windows and the sessions of every skill of the current repository."""
     skills = repo_skills(Path.cwd(), INSTALL_ROOTS)
+    repo = str(Path(_git(next(iter(skills.values())), "rev-parse", "--show-toplevel") or "").resolve())
+    # A commit is resolved once, here: the skills' checkout can be at another HEAD.
+    start = resolve_since(since, Path.cwd()) if since else None
     windows: dict[str, Window] = {}
     errors: dict[str, str] = {}
     for name, skill_dir in skills.items():
         try:
-            windows[name] = fix_window(skill_dir, since)
+            windows[name] = (Window(skill_dir, repo, start, f"--since {since}") if start
+                             else fix_window(skill_dir))
         except LookbackError as error:
-            if since:  # an invalid --since is the caller's mistake, not this skill's
-                raise
             errors[name] = str(error)
     found = find_sessions({name: window.since for name, window in windows.items()},
                           agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)
-    print(f"repo: {Path(_git(next(iter(skills.values())), 'rev-parse', '--show-toplevel') or '').resolve()}")
+    print(f"repo: {repo}")
     print(f"skills: {len(skills)}")
     for name in skills:
         if name in errors:
