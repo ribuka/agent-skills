@@ -364,17 +364,49 @@ def test_review_prompt_classifies_findings(
         "[must] means it must be fixed before merging", "[optional] means merging is acceptable",
         "at the start of its heading", "Do not use P0-P3", "last non-empty line",
         "review-findings: must=<n> optional=<n>", "both 0",
-        "only unresolved must findings", "do not repeat previous optional suggestions",
         "State both, the situation and the harm, in the finding",
         "These are [must] even when they are rare or need crafted input",
         "a security or permission check lets through what it must stop", "data is lost or leaked",
         "if nothing shows it, the finding is [optional]",
-        "Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes",
-        "as resolved when the current `Out of scope` section excludes it",
-        "newly introduces a security or data loss problem, raise it even if `Out of scope` excludes it",
     ):
         assert text in result.stdout
     assert "bugs or incorrect behavior" not in result.stdout
+
+
+def assert_conditional_rules(prompt: str, *, rereview: bool, issue: bool) -> None:
+    """Check that the prompt has the re-review rules only on a re-review and the `Out of scope` rules only with an Issue."""
+    exception = (" when this change itself newly introduces a security or data loss problem, "
+                 "raise it even if `Out of scope` excludes it.")
+    for text, expected in (
+        (" Judge a problem in a fix by the same rules, also when the fix answers an earlier [must]. Do not use P0-P3",
+         rereview),
+        (" On re-review, count only unresolved must findings from the previous review and new findings in this diff; "
+         "do not repeat previous optional suggestions that were not adopted.", rereview),
+        (" Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes.", issue),
+        (" On re-review, count a must finding of the previous review as resolved when the current `Out of scope` "
+         f"section excludes it. Exception to both:{exception}", rereview and issue),
+        (f"excludes. Exception:{exception}", issue and not rereview),
+    ):
+        assert (text in prompt) == expected, text
+    assert ("On re-review" in prompt) == rereview
+    assert ("Out of scope" in prompt) == issue
+
+
+@pytest.mark.parametrize(
+    ("issue_refs", "issue"),
+    [("", False), ("other/repo 7\n", False), ("owner/repo 45\n", True), ("owner/repo 45\nother/repo 7\n", True)],
+)
+@pytest.mark.parametrize("existing", [(), (PREVIOUS_COMMIT,)], ids=["first", "re-review"])
+def test_prompt_has_only_the_rules_that_apply(
+    tmp_path: Path, existing: tuple[str, ...], issue_refs: str, issue: bool
+) -> None:
+    """An `<issue` tag in the PR body is not a linked Issue."""
+    result = run_review_script(
+        tmp_path, "codex", post_comment=True, existing_review_commits=existing, issue_refs=issue_refs,
+        pr_body='<issue number="1" title="quoted">',
+    )
+    assert result.returncode == 0, result.stderr
+    assert_conditional_rules(result.stdout, rereview=bool(existing), issue=issue)
 
 
 @pytest.mark.parametrize("findings", ["must=0 optional=0", "must=2 optional=10"])
@@ -1717,16 +1749,11 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, target: str) -> None:
     result = run_review_script(tmp_path, target, post_comment=True)
     assert result.returncode == 0, result.stderr
     for text in (
-        "Run the post command right after writing the file, in the same tool call when your tools allow it",
-        "do not read the post script first",
-        "Do not make the post command depend on the output of the tool that wrote the file, "
-        "which can be empty on success: the post script itself rejects a missing or incomplete body. "
-        "When the post succeeds, reply with only the comment URL.",
-        "The post script posts at most one review per run: when this run's review is already on the PR, "
-        "it prints that comment's URL and posts nothing. So when the post command failed, or you cannot tell "
-        "whether it ran, fix the cause if there is one and run it again; this cannot create a duplicate. "
-        "After it printed a comment URL, do not run it again, even to correct the body: "
-        "the correction would not be posted.",
+        "\nRun the post command right after writing the file, in the same tool call when your tools allow it, "
+        "without depending on that tool's output, which can be empty on success. If the post command fails or you "
+        "cannot tell whether it ran, fix any cause and run it again: the post script never posts a review twice. "
+        "Once it printed a comment URL, do not run it again; a corrected body would not be posted. "
+        "Reply with only the comment URL.\n",
         "do not fetch the PR, its comments, or its linked issues from GitHub",
         "do not read the pr-cross-review skill's files (SKILL.md, scripts, or config)",
         "do not list or search for tools",
@@ -1738,6 +1765,7 @@ def test_prompt_limits_reviewer_steps(tmp_path: Path, target: str) -> None:
         assert text in result.stdout
     # Automatic approval once took this wording as grounds to reject the retry of an unposted review.
     assert "exactly once" not in result.stdout
+    assert "The post script posts at most one review per run" not in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
