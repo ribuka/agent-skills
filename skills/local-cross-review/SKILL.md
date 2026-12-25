@@ -72,20 +72,11 @@ launches the reviewer and holds the launch defaults.
    - **must = 0** (also when you declined every must finding): do not request
      another review. Write the replies (why each optional suggestion was not
      adopted) and commit the review file.
-3. When the script fails or the review limit is reached, judge by the `error:`
-   line; the exit code alone does not tell these cases apart.
-   - **Refused before the launch because of a slip of yours** (your own changes
-     or the previous review file left uncommitted, a wrong option or path,
-     `--extra-review` left out although the user already approved it): no
-     review has started and none is counted. Correct it and run the script
-     again yourself; do not ask the user. If the same refusal comes back, treat
-     it as the next case.
-   - **Anything else:** tell the user, and do not retry on your own. This
-     covers the review limit without an approved extra review (also when step 2
-     sent you here without running the script), the reviewer's exhausted usage
-     limit (state the reset time), any other failure, and a refusal you could
-     only get past by changing the settings or by committing or discarding
-     changes that are not yours.
+3. When the script fails, do what its `review-next:` line says. In two cases
+   there is no such line: tell the user, and do not retry on your own.
+   - The review limit is reached without an approved extra review, and step 2
+     sent you here without running the script.
+   - The reviewer's usage limit is exhausted (exit 75): state the reset time.
 
 Change nothing above `## Replies` in a review file: the scripts read its
 frontmatter. Never name another file `review-<n>.md` in that directory: the
@@ -105,9 +96,12 @@ files or commit while a review is running.
   `review-count` is the number of reviews of this branch including this one,
   and the limit. A `warning:` on stderr means the reviewer changed the
   repository; check those paths, nothing was reverted.
-- Failure: a non-zero exit with an `error:` line on stderr. No review file is
-  written, and the attempt does not count. When the reviewer created a file at
-  the path of the review, that file is kept and the review text is on stderr.
+- Failure: a non-zero exit, with an `error:` line on stderr in most cases. The
+  last two lines on stdout are `review-failure: <kind>` (`not-started`: before
+  the reviewer was launched; `other`: after it) and
+  `review-next: <instruction>`. No review file is written, and the attempt does
+  not count. When the reviewer created a file at the path of the review, that
+  file is kept and the review text is on stderr.
 - Reviewer's usage limit: exit 75 with `reviewer-quota-exhausted: <agent>`,
   `reviewer-quota-detected-at: <time>`, and
   `reviewer-quota-reset: <reset-time>` on stdout.

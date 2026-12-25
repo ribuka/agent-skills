@@ -71,10 +71,10 @@ Settings:
 The body file is removed after a successful post and kept on failure.
 
 Before launching the reviewer, the script fetches the review context and puts
-it in the prompt, so the reviewer does not look it up itself: the PR's title
-and body, its linked issues in the same repository (`closingIssuesReferences`),
-on a re-review the body of the latest cross-review (any agent), and the
-diff range with its `git diff --stat`. Every review, first or not, computes
+it in the prompt, which tells the reviewer not to look it up again nor to
+re-run the test suite or linters: the PR's title and body, its linked issues in
+the same repository (`closingIssuesReferences`), on a re-review the body of the
+latest cross-review (any agent), and the diff range with its `git diff --stat`. Every review, first or not, computes
 the merge base with `git merge-base <baseRefOid> <headRefOid>`; when that
 fails, the script runs `git fetch --no-tags --quiet origin <baseRefName>` once
 and tries again. The range is:
@@ -87,8 +87,8 @@ and tries again. The range is:
 | Re-review, git cannot tell (e.g. the previously reviewed commit is not available locally) | `<merge base>..<head>` |
 
 In the last two cases the prompt says that the diff is the whole PR again, and
-why. A stat git cannot compute is written as `(diff stat unavailable)`. A
-failed GitHub lookup prints `error: failed to fetch the review context for PR
+why. A re-review without new commits is rejected. A stat git cannot compute is
+written as `(diff stat unavailable)`. A failed GitHub lookup prints `error: failed to fetch the review context for PR
 #<pr>`, and a merge base that is still missing prints `error: failed to find
 the merge base of <base> and <head>`; both exit 2 without launching the
 reviewer.
@@ -138,12 +138,25 @@ It reports `review-latest-findings: none` without a review, or
 | 75 | The reviewer, other than copilot, stopped on its usage limit (`reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>` on stdout) |
 | other | Exit status of `codex exec` / `claude -p` / `copilot` |
 
+Except for 0, 75, and a run stopped by INT or TERM (130 or 143), the last two
+lines on stdout are `review-failure: <kind>` and `review-next: <instruction>`.
+The kind depends only on how far the run got, not on the cause:
+
+| `review-failure:` | Exit codes |
+|---|---|
+| `not-started` | 1 and 2 before the reviewer was launched. A failed `gh` or `git` command can also end the run with its own exit code and without an `error:` line |
+| `not-posted` | 1 when the reviewer ended normally and the lookup found no new review comment |
+| `other` | Every other failure after the launch: 1 for a posted review without valid counts, 2 for a failed lookup after the review, 124, 125, and the reviewer's own exit status, even when it is 130 or 143 |
+
 ## post_pr_comment.sh
 
+The reviewer must post through this script: the scripts count reviews by the
+footer it adds.
+
 The last non-empty line of the body must be
-`review-findings: must=<n> optional=<n>` (non-negative integers). The counts
-are recorded in the provenance footer after `Reviewed commit:`. Missing or
-malformed counts prevent posting and exit 1 with this stderr message:
+`review-findings: must=<n> optional=<n>` (non-negative integers; both 0
+without findings). The counts are recorded in the provenance footer after
+`Reviewed commit:`. Missing or malformed counts prevent posting and exit 1 with this stderr message:
 `error: review body must end with "review-findings: must=<n> optional=<n>"`.
 
 The footer also records the model and reasoning effort the review wrapper

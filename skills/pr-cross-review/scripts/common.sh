@@ -545,9 +545,10 @@ export_review_environment() {
 # report_posted_review <repo> <pr-number> <agent> -- prints `review-posted: <url>`
 # and `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>`
 # (including the new reviews) and returns 0
-# when the reviewer posted a new comment; otherwise returns 1 (no new comment)
-# or 2 (lookup failed). When the reviewer posted several, it reports the latest,
-# counts all of them, and warns on stderr with the URLs of the earlier ones.
+# when the reviewer posted a new comment; otherwise returns 1 (no new comment),
+# 2 (lookup failed), or 3 (a new comment without valid counts). When the reviewer
+# posted several, it reports the latest, counts all of them, and warns on stderr
+# with the URLs of the earlier ones.
 report_posted_review() {
     local repo=$1
     local pr_number=$2
@@ -572,7 +573,7 @@ report_posted_review() {
         done <<<"$comments"
         if ! [[ "$findings" =~ ^must=[0-9]+\ optional=[0-9]+$ ]]; then
             echo "error: posted review comment has no valid review-findings footer" >&2
-            return 1
+            return 3
         fi
         if [ "$comment_count" -gt 1 ]; then
             echo "warning: the reviewer posted ${comment_count} review comments for PR #${pr_number}; reporting the latest. Earlier ones: ${earlier_urls}" >&2

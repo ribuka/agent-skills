@@ -43,32 +43,18 @@ the reference).
   `gh api repos/{owner}/{repo}/issues/comments/<id> --jq .body`, where `<id>`
   is the number after `#issuecomment-` in the URL. Do not read all PR comments
   (`gh pr view --comments`); they include every earlier review.
-- Failure: non-zero exit with an `error:` line on stderr, followed by the tail
-  of the reviewer's log when the reviewer ran. The exit code (listed in
-  references/options.md) alone does not tell these cases apart; read the
-  `error:` line too:
-  - **Your own mistake, rejected before the reviewer started:** a wrong option
-    or PR number; `error: PR #<n> has no commits after the previous review
-    (<sha>)` while you have commits of your own that you did not push; or
-    `--extra-review` left out for an extra review the user already approved.
-    Correct it (push the commits) and run the script again, without asking or
-    reporting. If the same rejection comes back, treat it as any other
-    failure. Raising the limit in the settings, or adding `--extra-review`
-    without an approval, is never a correction.
-  - **Review not posted:** exit 1 with `error: <Agent> exited successfully, but
-    no new review comment was found for PR #<n>`. Run the script again on the
-    same head with the same arguments, at most once per head. This includes
-    `--extra-review`: a run that posted nothing does not use up the approval.
-    If the review is not posted again, report it. Never take the unposted body
-    as the review's result, and never post it by hand.
-  - **Any other failure**, such as the review limit, the `no commits after the
-    previous review` rejection with nothing to push, invalid settings, a
-    missing skill or CLI, a failed GitHub lookup, a timeout, or a failure of
-    the reviewer's CLI: report it, and do not run the script again.
+- Failure: non-zero exit with an `error:` line on stderr in most cases, followed
+  by the tail of the reviewer's log when the reviewer ran. The last two lines on
+  stdout are `review-failure: <kind>` and `review-next: <instruction>`. Do what
+  `review-next:` says; when the new run ends in another way, follow the result
+  of that run.
 
-  In the first two cases no review was posted, so the attempt does not count
-  toward `MAX_REVIEWS`. When the new run ends in another way, follow what this
-  section says about that result.
+  | `<kind>` | Meaning |
+  |---|---|
+  | `not-started` | The run ended before the reviewer was launched |
+  | `not-posted` | The reviewer ended normally, but posted no review |
+  | `other` | Any other failure after the launch |
+
 - Reviewer quota exhausted: exit 75 with `reviewer-quota-exhausted: <agent>`,
   `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>`
   on stdout. `<time>` is when the failure was detected (ISO 8601 local time),
@@ -102,11 +88,6 @@ need to read the review comment.
 
 ## Rules the scripts enforce
 
-- The first review covers the whole PR. A re-review covers the commits added
-  since the previous review, or the whole PR again (from the merge base) when
-  the branch took in base branch changes after that review (rebase or merge) or
-  the previously reviewed commit is not available locally. Re-running without
-  new commits is rejected.
 - At most `MAX_REVIEWS` (the effective setting) cross-reviews per PR, all
   reviewers combined; `review-count: <count>/<max>` prints it.
 - Extra review beyond the limit: only when the user approved one more review
@@ -116,29 +97,15 @@ need to read the review comment.
   `config.local.conf` to get past the limit on a pull request; those files
   are the user's standing settings.
 - A reviewer cannot launch another review (nested runs are rejected).
-- The script fetches the PR, its linked issues, the previous review, and the
-  diff range for the reviewer, and tells it not to look them up again nor to
-  re-run the test suite or linters. A failed lookup exits 2 before the
-  reviewer starts (details in references/options.md).
-- The reviewer must post through `scripts/post_pr_comment.sh`, which adds the
-  footer the scripts use to count reviews. The footer also records the
-  reviewer's model and reasoning effort (`Reviewer model:` and
-  `Reasoning effort:` lines). Do not post review comments by hand with that
-  footer.
-- Each finding heading must start with `[must]` (must fix before merging) or
-  `[optional]` (safe to leave unadopted), without P0-P3 severity labels.
-  The body's last non-empty line must be exactly
-  `review-findings: must=<n> optional=<n>` with non-negative integer counts
-  (both zero without findings). Re-reviews count unresolved previous must
-  findings and new findings in the diff, never repeat unadopted optional
-  suggestions. The posting script records these counts beside `Reviewed commit:`
-  in the footer. Missing or malformed counts prevent posting, exit 1, and print
-  `error: review body must end with "review-findings: must=<n> optional=<n>"`
-  to stderr.
-- The reviewer writes the comment body to `<REVIEW_BODY_DIR>/pr-<number>-review-<agent>.md`
-  (default `tmp/`, from the repository root). The run stops if git would not
-  ignore that file, and `post_pr_comment.sh` rejects any other body file
-  (both configurable).
+- Never post a review comment by hand with the footer of the reviewer's
+  comments: the scripts count reviews by it.
+- Each finding heading starts with `[must]` (must fix before merging) or
+  `[optional]` (safe to leave unadopted). On a re-review, the must count
+  includes the previous must findings that are still unresolved.
+
+What a review covers, the context the script collects, the checks of the
+footer and the count line, and the body file are in
+[references/options.md](references/options.md).
 
 The run can take up to about 30 minutes, so run it in the background if your
 tooling supports that.

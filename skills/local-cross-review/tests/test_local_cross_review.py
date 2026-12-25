@@ -165,6 +165,23 @@ def repo(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Repo:
     return Repo(tmp_path, home)
 
 
+NEXT_STEPS = {
+    "not-started": (
+        "No review was saved, and none is counted. If the error shows your own slip (your own changes or the previous "
+        "review file left uncommitted, a wrong option or path, or --extra-review left out for an extra review the user "
+        "already approved), correct it and run the script again without asking. Otherwise, or when the same failure "
+        "comes back, tell the user and do not run the script again. Changing the settings, or committing or discarding "
+        "changes that are not yours, is never a correction."
+    ),
+    "other": "Tell the user, and do not run the script again.",
+}
+
+
+def failure(kind: str) -> str:
+    """Return the whole stdout of a run_review.sh run that failed with that kind."""
+    return f"review-failure: {kind}\nreview-next: {NEXT_STEPS[kind]}\n"
+
+
 FIRST = "docs/reviews/feature/a/review-1.md"
 SECOND = "docs/reviews/feature/a/review-2.md"
 
@@ -274,7 +291,7 @@ def test_commit_list_holds_commits_of_merged_side_branches(repo: Repo) -> None:
 def test_failure_to_list_commits_stops_the_review(repo: Repo) -> None:
     """A git failure is not taken for an empty list."""
     result = repo.review(setup='git() { [ "$1" != log ] || return 128; command git "$@"; }; export -f git')
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert "error: git log failed for " in result.stderr
     assert repo.prompt() == ""
 
@@ -296,7 +313,7 @@ def test_committing_the_record_needs_no_rereview(repo: Repo) -> None:
     assert repo.status() == expected
 
     result = repo.review()
-    assert result.returncode == 1
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert f"no changes after the previous review ({head})" in result.stderr
     assert repo.prompt() == ""
 
@@ -392,7 +409,7 @@ def test_limit_and_extra_review(repo: Repo) -> None:
     assert repo.review().returncode == 0
     repo.commit("app.txt", "two\n", "Fix two")
     result = repo.review()
-    assert result.returncode == 1
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert "already has 1 reviews; the maximum is 1" in result.stderr
     assert repo.prompt() == ""
     result = repo.review("--extra-review")
@@ -618,7 +635,7 @@ def test_checks_before_the_launch(repo: Repo, prepare: Callable[[Repo], None], e
     prepare(repo)
     result = repo.review()
 
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert f"error: {error}" in result.stderr
     assert repo.prompt() == ""
 
@@ -638,7 +655,8 @@ def test_checks_before_the_launch(repo: Repo, prepare: Callable[[Repo], None], e
 def test_invalid_arguments(repo: Repo, arguments: tuple[str, ...], error: str) -> None:
     """Invalid arguments exit 1 without launching the reviewer."""
     result = repo.review(*arguments)
-    assert (result.returncode, result.stdout, result.stderr) == (1, "", f"error: {error}\n")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        1, failure("not-started"), f"error: {error}\n")
     assert repo.prompt() == ""
 
 
@@ -657,7 +675,7 @@ def test_author_is_required(repo: Repo) -> None:
 def test_invalid_last_line_saves_nothing(repo: Repo, review: str) -> None:
     """Without a valid count line at the end, no file is written."""
     result = repo.review(review=review)
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("other"))
     assert 'error: review must end with "review-findings: must=<n> optional=<n>"' in result.stderr
     assert repo.status()["review-count"] == "0/3"
 
@@ -680,15 +698,53 @@ def test_usage_limit(repo: Repo, review: str, exit_code: int) -> None:
     assert result.returncode == 75
     assert result.stdout.startswith("reviewer-quota-exhausted: codex\nreviewer-quota-detected-at: ")
     assert result.stdout.endswith("reviewer-quota-reset: try again at 10:10 AM\n")
+    assert "review-failure:" not in result.stdout
     assert repo.status()["review-count"] == "0/3"
 
 
-def test_failed_reviewer_keeps_its_status(repo: Repo) -> None:
-    """The reviewer's exit status is returned and nothing is saved."""
-    result = repo.review(exit_code=3)
-    assert (result.returncode, result.stdout) == (3, "")
-    assert "exited with status 3" in result.stderr
+@pytest.mark.parametrize("exit_code", [3, 124, 130, 143])
+def test_failed_reviewer_keeps_its_status(repo: Repo, exit_code: int) -> None:
+    """The reviewer's exit status is returned, even one that looks like a timeout or a signal, and nothing is saved."""
+    result = repo.review(exit_code=exit_code)
+    assert (result.returncode, result.stdout) == (exit_code, failure("other"))
+    assert f"exited with status {exit_code}" in result.stderr
     assert not (repo.root / "docs").exists()
+
+
+TERMINATE_HARNESS = HARNESS.rsplit('bash "$@"', 1)[0] + r"""
+long_reviewer() {
+    # A child process of the reviewer, as its tool calls are.
+    (while :; do date +%s%N >"$FAKE_CAPTURE_FILE"; sleep 0.2; done) &
+    wait
+}
+codex() { long_reviewer; }
+export -f long_reviewer codex
+
+bash "$@" >"$TMPDIR/../script-stdout" 2>"$TMPDIR/../script-stderr" &
+script_pid=$!
+for _ in $(seq 150); do
+    [ -s "$FAKE_CAPTURE_FILE" ] && break
+    sleep 0.2
+done
+[ -s "$FAKE_CAPTURE_FILE" ] || { cat "$TMPDIR/../script-stderr"; echo "reviewer not started"; exit 99; }
+kill -TERM "$script_pid"
+wait "$script_pid"
+echo "status: $?"
+before=$(cat "$FAKE_CAPTURE_FILE")
+sleep 1.5
+[ "$before" = "$(cat "$FAKE_CAPTURE_FILE")" ] && echo "reviewer stopped"
+exit 0
+"""
+
+
+def test_terminating_the_script_stops_the_reviewer(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """TERM ends the reviewer and its child processes, removes the temp files, and reports no failure kind."""
+    monkeypatch.setitem(globals(), "HARNESS", TERMINATE_HARNESS)
+    result = repo.review()
+
+    assert result.stdout == "status: 143\nreviewer stopped\n", result.stdout + result.stderr
+    assert (repo.files / "script-stdout").read_text(encoding="utf-8") == ""
+    assert list((repo.files / "temp").iterdir()) == []
 
 
 def test_changes_by_the_reviewer_are_warned_about(repo: Repo) -> None:
@@ -707,7 +763,7 @@ def test_changes_by_the_reviewer_are_warned_about(repo: Repo) -> None:
 def test_file_created_by_the_reviewer_is_not_overwritten(repo: Repo) -> None:
     """A file already at the path of the review stays as it is, and the review text goes to stderr."""
     result = repo.review(action=f"mkdir -p docs/reviews/feature/a; echo mine >{FIRST}")
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("other"))
     assert f"error: the review file already exists: {FIRST}" in result.stderr
     assert "`app.txt:1` is wrong." in result.stderr and FINDINGS in result.stderr
     assert (repo.root / FIRST).read_text(encoding="utf-8") == "mine\n"
@@ -726,7 +782,7 @@ def test_review_is_saved_when_git_stops_working(repo: Repo) -> None:
 def test_unwritable_directory_keeps_the_review_text(repo: Repo) -> None:
     """When the directory cannot be created, the review text goes to stderr."""
     result = repo.review(action="echo x >docs")
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("other"))
     assert "error: cannot create the directory: docs/reviews/feature/a" in result.stderr
     assert "`app.txt:1` is wrong." in result.stderr
 
@@ -787,7 +843,7 @@ def test_unusable_review_file_is_reported(repo: Repo, old: str | None, new: str,
 
     repo.commit("app.txt", "two\n", "Fix two")
     result = repo.review()
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert error in result.stderr and FIRST in result.stderr
     assert repo.prompt() == ""
     assert path.read_bytes() == broken
@@ -854,11 +910,11 @@ def test_linked_directory_is_refused(repo: Repo) -> None:
     link(repo.files / "probe", outside)
     error = "error: the review directory goes through a symbolic link or git's own directory: docs/reviews/feature/a"
     result = repo.review(action=f"MSYS=winsymlinks:nativestrict ln -s '{outside.as_posix()}' docs")
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("other"))
     assert error in result.stderr and "`app.txt:1` is wrong." in result.stderr
     repo.commit_all("Commit the link")
     result = repo.review()
-    assert (result.returncode, result.stdout) == (1, "")
+    assert (result.returncode, result.stdout) == (1, failure("not-started"))
     assert error in result.stderr
     assert repo.prompt() == ""
     assert list(outside.iterdir()) == []
@@ -871,8 +927,8 @@ def test_review_left_out_of_the_working_tree_is_reported(repo: Repo) -> None:
     repo.commit("app.txt", "two\n", "Fix two")
     repo.git("sparse-checkout", "set", "--no-cone", "/app.txt")
     assert not (repo.root / FIRST).exists() and repo.git("status", "--porcelain") == ""
-    for result in (repo.run("review_status.sh"), repo.review()):
-        assert (result.returncode, result.stdout) == (1, "")
+    for result, stdout in ((repo.run("review_status.sh"), ""), (repo.review(), failure("not-started"))):
+        assert (result.returncode, result.stdout) == (1, stdout)
         assert f"error: cannot read the review file: {FIRST}\n" in result.stderr
 
 
@@ -912,8 +968,8 @@ def test_directory_of_git_is_refused(repo: Repo, value: str) -> None:
     """Reviews are never written where git cannot track them, whatever the name and git's settings are."""
     repo.git("config", "core.protectNTFS", "false")
     repo.configure("local-cross-review", f"REVIEW_DIR={value}\n")
-    for result in (repo.review(), repo.run("review_status.sh")):
-        assert (result.returncode, result.stdout) == (1, "")
+    for result, stdout in ((repo.review(), failure("not-started")), (repo.run("review_status.sh"), "")):
+        assert (result.returncode, result.stdout) == (1, stdout)
         assert result.stderr == f"error: git cannot track files in the review directory: {value}/feature/a\n"
     assert repo.prompt() == ""
     assert list((repo.files / "temp").iterdir()) == []
@@ -927,8 +983,8 @@ def test_any_short_name_of_the_git_directory_is_refused(repo: Repo) -> None:
     if not (repo.root / "git~2" / "HEAD").exists():
         pytest.skip("this file system gives no short names")
     repo.configure("local-cross-review", "REVIEW_DIR=git~2\n")
-    for result in (repo.review(), repo.run("review_status.sh")):
-        assert (result.returncode, result.stdout) == (1, "")
+    for result, stdout in ((repo.review(), failure("not-started")), (repo.run("review_status.sh"), "")):
+        assert (result.returncode, result.stdout) == (1, stdout)
         assert "or git's own directory: git~2/feature/a\n" in result.stderr
     assert repo.prompt() == ""
 
@@ -954,3 +1010,11 @@ def test_local_config_is_ignored_by_git() -> None:
     """The personal settings file never shows up as a change."""
     result = subprocess.run(["git", "-C", str(SKILL_DIR), "check-ignore", "-q", "config.local.conf"], check=False)
     assert result.returncode == 0
+
+
+def test_docs_name_the_failure_lines_and_every_kind() -> None:
+    """SKILL.md and the options reference explain the output lines and the kinds the script can print."""
+    for path in (SKILL_DIR / "SKILL.md", SKILL_DIR / "references" / "options.md"):
+        text = path.read_text(encoding="utf-8")
+        for name in ("review-failure:", "review-next:", *(f"`{kind}`" for kind in NEXT_STEPS)):
+            assert name in text, (path.name, name)

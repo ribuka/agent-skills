@@ -16,8 +16,57 @@
 # --model / --effort, when omitted, come from this skill's settings for the
 # reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
+#
+# A failure ends with two lines on stdout, `review-failure: <kind>` and
+# `review-next: <instruction>`, except the reviewer's usage limit (exit 75) and
+# a stop by INT or TERM.
 
 set -euo pipefail
+
+# How far the run got, which alone decides the kind of a failure: not-started
+# (before the reviewer was launched), not-posted (the reviewer ended normally
+# and posted nothing), or other (any other failure after the launch).
+failure_kind="not-started"
+stopped="false"
+log_file=""
+prompt_file=""
+runner_pid=""
+
+cleanup() {
+    # TERM makes run_reviewer.sh stop the reviewer and its child processes.
+    if [ -n "$runner_pid" ] && kill -0 "$runner_pid" 2>/dev/null; then
+        kill -TERM "$runner_pid" 2>/dev/null || true
+        wait "$runner_pid" 2>/dev/null || true
+    fi
+    if [ -n "${log_file}${prompt_file}" ]; then
+        rm -f -- ${log_file:+"$log_file"} ${prompt_file:+"$prompt_file"}
+    fi
+}
+
+report_failure() {
+    local next
+    case "$failure_kind" in
+        not-started) next="No review was posted, and none is counted. If the error shows your own slip (a wrong option or PR number, commits you did not push, or --extra-review left out for an extra review the user already approved), correct it and run the script again without asking. Otherwise, or when the same failure comes back, report it and do not run the script again. Raising the limit in the settings, or adding --extra-review without an approval, is never a correction." ;;
+        not-posted) next="No review was posted, and none is counted. Run the script again on the same head with the same arguments, including --extra-review, at most once per head. If the review is not posted again, report it and do not run the script again. Never take an unposted body as the result of the review, and never post it by hand." ;;
+        *) next="Report the failure, and do not run the script again." ;;
+    esac
+    printf 'review-failure: %s\nreview-next: %s\n' "$failure_kind" "$next"
+}
+
+# on_exit <status> -- clean up, then report the kind of a failure. A failing
+# cleanup must not hide the report or change the exit status.
+on_exit() {
+    cleanup || true
+    case "$1" in
+        0 | 75) return 0 ;;
+    esac
+    if [ "$stopped" = "false" ]; then
+        report_failure || true
+    fi
+}
+trap 'on_exit $?' EXIT
+trap 'stopped="true"; exit 130' INT
+trap 'stopped="true"; exit 143' TERM
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
@@ -79,21 +128,6 @@ fetch_review_context "$repo" "$pr_number"
 build_review_prompt "$repo" "$pr_number" "$reviewer" "$extra_instructions" "$sandbox"
 export_review_environment "$model" "$effort"
 
-log_file=""
-prompt_file=""
-runner_pid=""
-cleanup() {
-    # TERM makes run_reviewer.sh stop the reviewer and its child processes.
-    if [ -n "$runner_pid" ] && kill -0 "$runner_pid" 2>/dev/null; then
-        kill -TERM "$runner_pid" 2>/dev/null || true
-        wait "$runner_pid" 2>/dev/null || true
-    fi
-    rm -f -- ${log_file:+"$log_file"} ${prompt_file:+"$prompt_file"}
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-
 log_file=$(mktemp)
 prompt_file=$(mktemp)
 # The prompt goes through a file, not the command line, because the review
@@ -102,6 +136,7 @@ printf '%s\n' "$REVIEW_PROMPT" >"$prompt_file"
 
 # In the background with `wait`, so that the traps above run at once: bash
 # delays a trap until a foreground command ends.
+failure_kind="other"
 bash "$run_reviewer_script" ${reviewer_args[@]+"${reviewer_args[@]}"} \
     --prompt-file "$prompt_file" --log-file "$log_file" </dev/null &
 runner_pid=$!
@@ -112,10 +147,15 @@ runner_pid=""
 [ "$status" -eq 0 ] || exit "$status"
 
 report_posted_review "$repo" "$pr_number" "$reviewer" || status=$?
-if [ "$status" -eq 0 ]; then
-    remove_body_file
-    exit 0
-fi
+case "$status" in
+    0)
+        remove_body_file
+        exit 0
+        ;;
+    1) failure_kind="not-posted" ;;
+    # Posted, but without a valid count line.
+    3) status=1 ;;
+esac
 
 # The reviewer ended normally, but no valid review was found: its log may say why.
 diagnosis=0
