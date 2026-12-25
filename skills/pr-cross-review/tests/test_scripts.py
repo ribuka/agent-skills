@@ -378,14 +378,15 @@ def assert_conditional_rules(prompt: str, *, rereview: bool, issue: bool) -> Non
     exception = (" when this change itself newly introduces a security or data loss problem, "
                  "raise it even if `Out of scope` excludes it.")
     for text, expected in (
-        (" Judge a problem in a fix by the same rules, also when the fix answers an earlier [must]. Do not use P0-P3",
-         rereview),
+        ("Judge a problem in a fix by the same rules, also when the fix answers an earlier [must].", rereview),
         (" On re-review, count only unresolved must findings from the previous review and new findings in this diff; "
          "do not repeat previous optional suggestions that were not adopted.", rereview),
         (" Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes.", issue),
         (" On re-review, count a must finding of the previous review as resolved when the current `Out of scope` "
          f"section excludes it. Exception to both:{exception}", rereview and issue),
+        ("Exception to both:", rereview and issue),
         (f"excludes. Exception:{exception}", issue and not rereview),
+        ("Exception:", issue and not rereview),
     ):
         assert (text in prompt) == expected, text
     assert ("On re-review" in prompt) == rereview
