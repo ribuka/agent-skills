@@ -619,7 +619,7 @@ def test_show_model_commands_match_the_script_parameters() -> None:
     used_agents = []
     for command in commands:
         path, _, arguments = command.partition(" -File ")[2].partition(" ")
-        assert path == "~/.agents/skills/show-model/scripts/show_model.ps1", command
+        assert path == '"$HOME/.agents/skills/show-model/scripts/show_model.ps1"', command
         assert set(re.findall(r"(?:^|\s)-(\w+)", arguments)) <= declared, command
         used_agents += re.findall(r"-Agent (\S+)", arguments)
     assert len(used_agents) == len(commands)

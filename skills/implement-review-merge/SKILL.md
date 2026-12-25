@@ -239,8 +239,8 @@ Push the branch to `origin`.
 
     | You are | Run |
     |---|---|
-    | Claude Code | `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.agents/skills/show-model/scripts/show_model.ps1 -Agent claude -Model <your exact model ID>` |
-    | Codex | `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.agents/skills/show-model/scripts/show_model.ps1 -Agent codex` |
+    | Claude Code | `powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME/.agents/skills/show-model/scripts/show_model.ps1" -Agent claude -Model <your exact model ID>` |
+    | Codex | `powershell -NoProfile -ExecutionPolicy Bypass -File "$HOME/.agents/skills/show-model/scripts/show_model.ps1" -Agent codex` |
 
     - Copy the values after `model:` and `effort:` from its output line
       unchanged, whatever they are. For example,
