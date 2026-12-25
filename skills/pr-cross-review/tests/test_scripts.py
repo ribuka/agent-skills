@@ -2216,6 +2216,29 @@ def test_terminating_the_script_stops_the_reviewer(
     assert list((tmp_path / "temp").iterdir()) == []
 
 
+SLOW_LOOKUP = r"""
+gh() { echo waiting >"$REVIEW_HEARTBEAT_FILE"; sleep 20; echo finished >"$REVIEW_HEARTBEAT_FILE"; }
+export -f gh
+"""
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_terminating_the_script_before_the_launch_stops_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """TERM during a slow GitHub lookup does not wait for the lookup, and reports no failure kind."""
+    harness = TERMINATE_HARNESS.replace('\nbash "$REVIEW_SCRIPT"', f'\n{SLOW_LOOKUP}\nbash "$REVIEW_SCRIPT"', 1)
+    monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", harness)
+    heartbeat = tmp_path / "heartbeat"
+    monkeypatch.setenv("REVIEW_HEARTBEAT_FILE", heartbeat.as_posix())
+    result = run_review_script(tmp_path, target, post_comment=False)
+
+    assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert heartbeat.read_text(encoding="utf-8") == "waiting\n"
+    assert (tmp_path / "script-stdout").read_text(encoding="utf-8") == ""
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
 def test_docs_name_the_failure_lines_and_every_kind() -> None:
     """SKILL.md and the options reference explain the output lines and the kinds the script can print."""
     for path in (SKILL_DIR / "SKILL.md", SKILL_DIR / "references" / "options.md"):

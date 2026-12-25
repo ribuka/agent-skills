@@ -747,6 +747,22 @@ def test_terminating_the_script_stops_the_reviewer(repo: Repo, monkeypatch: pyte
     assert list((repo.files / "temp").iterdir()) == []
 
 
+def test_terminating_the_script_before_the_launch_stops_at_once(
+    repo: Repo, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TERM during a slow check does not wait for the check, and reports no failure kind."""
+    monkeypatch.setitem(globals(), "HARNESS", TERMINATE_HARNESS)
+    result = repo.review(setup=(
+        'git() { case "$*" in *" status "*) echo waiting >"$FAKE_CAPTURE_FILE"; sleep 20; '
+        'echo finished >"$FAKE_CAPTURE_FILE" ;; *) command git "$@" ;; esac; }; export -f git'
+    ))
+
+    assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert repo.prompt() == "waiting\n"
+    assert (repo.files / "script-stdout").read_text(encoding="utf-8") == ""
+    assert list((repo.files / "temp").iterdir()) == []
+
+
 def test_changes_by_the_reviewer_are_warned_about(repo: Repo) -> None:
     """The review is saved, the changed paths are named, and nothing is reverted."""
     head = repo.git("rev-parse", "HEAD")

@@ -26,47 +26,47 @@
 
 set -euo pipefail
 
-# How far the run got, which alone decides the kind of a failure: not-started
-# (before the reviewer was launched) or other (after the launch).
-failure_kind="not-started"
-stopped="false"
-work_dir=""
-runner_pid=""
-
-cleanup() {
-    # TERM makes run_reviewer.sh stop the reviewer and its child processes.
-    if [ -n "$runner_pid" ] && kill -0 "$runner_pid" 2>/dev/null; then
-        kill -TERM "$runner_pid" 2>/dev/null || true
-        wait "$runner_pid" 2>/dev/null || true
-    fi
-    if [ -n "$work_dir" ]; then
-        rm -rf -- "$work_dir"
-    fi
-}
-
+# report_failure <kind> -- the kind depends only on how far the run got:
+# not-started (before the reviewer was launched) or other (after the launch).
 report_failure() {
     local next
-    case "$failure_kind" in
+    case "$1" in
         not-started) next="No review was saved, and none is counted. If the error shows your own slip (your own changes or the previous review file left uncommitted, a wrong option or path, or --extra-review left out for an extra review the user already approved), correct it and run the script again without asking. Otherwise, or when the same failure comes back, tell the user and do not run the script again. Changing the settings, or committing or discarding changes that are not yours, is never a correction." ;;
         *) next="Tell the user, and do not run the script again." ;;
     esac
-    printf 'review-failure: %s\nreview-next: %s\n' "$failure_kind" "$next"
+    printf 'review-failure: %s\nreview-next: %s\n' "$1" "$next"
 }
 
-# on_exit <status> -- clean up, then report the kind of a failure. A failing
-# cleanup must not hide the report or change the exit status.
-on_exit() {
-    cleanup || true
-    case "$1" in
-        0 | 75) return 0 ;;
-    esac
-    if [ "$stopped" = "false" ]; then
-        report_failure || true
+# stop <status> -- end the run below after INT or TERM, without a failure kind.
+stop() {
+    trap '' INT TERM
+    if [ -n "${!:-}" ]; then
+        kill -TERM "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
     fi
+    exit "$1"
 }
-trap 'on_exit $?' EXIT
-trap 'stopped="true"; exit 130' INT
-trap 'stopped="true"; exit 143' TERM
+
+# The script itself only runs the rest of this file and reports a failure. The
+# rest runs in the background with `wait`, so that a signal stops it at once at
+# any point: bash delays a trap until a foreground command ends.
+if [ "${#BASH_SOURCE[@]}" -eq 1 ]; then
+    failure_kind_file=""
+    trap 'rm -f -- ${failure_kind_file:+"$failure_kind_file"} || true' EXIT
+    trap 'stop 130' INT
+    trap 'stop 143' TERM
+    failure_kind_file=$(mktemp) || { report_failure not-started; exit 1; }
+    echo not-started >"$failure_kind_file"
+    status=0
+    # shellcheck source=/dev/null
+    (source "${BASH_SOURCE[0]}" "$@") &
+    wait "$!" || status=$?
+    case "$status" in
+        0 | 75) ;;
+        *) report_failure "$(cat -- "$failure_kind_file")" ;;
+    esac
+    exit "$status"
+fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
@@ -258,12 +258,28 @@ build_prompt() {
 }
 build_prompt
 
+work_dir=""
+runner_pid=""
+cleanup() {
+    # TERM makes run_reviewer.sh stop the reviewer and its child processes.
+    if [ -n "$runner_pid" ] && kill -0 "$runner_pid" 2>/dev/null; then
+        kill -TERM "$runner_pid" 2>/dev/null || true
+        wait "$runner_pid" 2>/dev/null || true
+    fi
+    if [ -n "$work_dir" ]; then
+        rm -rf -- "$work_dir"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 work_dir=$(mktemp -d)
 printf '%s\n' "$REVIEW_PROMPT" >"${work_dir}/prompt"
 
 # In the background with `wait`, so that the traps above run at once: bash
 # delays a trap until a foreground command ends.
-failure_kind="other"
+echo other >"$failure_kind_file"
 bash "$run_reviewer_script" "${reviewer_args[@]}" --prompt-file "${work_dir}/prompt" \
     --output-file "${work_dir}/review" --log-file "${work_dir}/log" </dev/null &
 runner_pid=$!
