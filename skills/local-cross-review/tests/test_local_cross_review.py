@@ -410,12 +410,42 @@ def assert_classification(prompt: str) -> None:
     for text in ("State both, the situation and the harm, in the finding",
                  "These are [must] even when they are rare or need crafted input",
                  "a security or permission check lets through what it must stop", "data is lost or leaked",
-                 "if nothing shows it, the finding is [optional]",
-                 "Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes",
-                 "as resolved when the current `Out of scope` section excludes it",
-                 "newly introduces a security or data loss problem, raise it even if `Out of scope` excludes it"):
+                 "if nothing shows it, the finding is [optional]"):
         assert text in prompt
     assert "bugs or incorrect behavior" not in prompt
+
+
+def assert_conditional_rules(prompt: str, *, rereview: bool, issue: bool) -> None:
+    """Check that the prompt has the re-review rules only on a re-review and the `Out of scope` rules only with an Issue."""
+    exception = (" when this change itself newly introduces a security or data loss problem, "
+                 "raise it even if `Out of scope` excludes it.")
+    for text, expected in (
+        ("Judge a problem in a fix by the same rules, also when the fix answers an earlier [must].", rereview),
+        (" On re-review, count only unresolved must findings from the previous review and new findings in this diff; "
+         "do not repeat previous optional suggestions that were not adopted.", rereview),
+        (" Do not raise a finding about a point that the `Out of scope` section of the given Issue excludes.", issue),
+        (" On re-review, count a must finding of the previous review as resolved when the current `Out of scope` "
+         f"section excludes it. Exception to both:{exception}", rereview and issue),
+        ("Exception to both:", rereview and issue),
+        (f"excludes. Exception:{exception}", issue and not rereview),
+        ("Exception:", issue and not rereview),
+    ):
+        assert (text in prompt) == expected, text
+    assert ("On re-review" in prompt) == rereview
+    assert ("Out of scope" in prompt) == issue
+
+
+@pytest.mark.parametrize("issue", [False, True])
+def test_prompt_has_only_the_rules_that_apply(repo: Repo, issue: bool) -> None:
+    """The first review and the re-review get the rules for their own case."""
+    (repo.files / "one.md").write_text("ISSUE-ONE", encoding="utf-8")
+    arguments = ("--issue", "../one.md") if issue else ()
+    assert repo.review(*arguments).returncode == 0
+    assert_conditional_rules(repo.prompt(), rereview=False, issue=issue)
+
+    repo.commit("app.txt", "two\n", "Fix two")
+    assert repo.review(*arguments).returncode == 0
+    assert_conditional_rules(repo.prompt(), rereview=True, issue=issue)
 
 
 def test_prompt_contents(repo: Repo) -> None:
