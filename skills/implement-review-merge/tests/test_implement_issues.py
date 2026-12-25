@@ -35,6 +35,16 @@ def test_prompt_asks_for_standalone_unattended_run_and_result_line() -> None:
         assert phrase in prompt
 
 
+def test_prompt_carries_the_rules_of_an_unattended_session() -> None:
+    prompt = implement_issues.build_prompt(42, "sweep/issue-42")
+    for phrase in ("never asks the user anything and never calls a question tool",
+                   "`implement-result: stopped <reason>`",
+                   "At **Review limit reached**, it runs only the `limit <pr>` diagnosis, "
+                   "writes it whole in the final message",
+                   "`implement-result: stopped review limit reached, recommend=<value>`"):
+        assert phrase in prompt, phrase
+
+
 def test_claude_command_reads_the_prompt_from_stdin() -> None:
     command = implement_issues.build_command("claude", "/bin/claude", SETTINGS, Path("last.txt"))
     assert command == ["/bin/claude", "-p", "--permission-mode", "bypassPermissions"]

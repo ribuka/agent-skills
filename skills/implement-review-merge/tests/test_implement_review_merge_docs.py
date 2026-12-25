@@ -1,4 +1,4 @@
-"""Tests that SKILL.md keeps its mode-independent token budget.
+"""Tests of the rules in SKILL.md and in the mode files under references/.
 
 Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 """
@@ -10,12 +10,21 @@ from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
+STANDALONE_MD = SKILL_DIR / "references" / "standalone.md"
+WORKER_MD = SKILL_DIR / "references" / "worker.md"
+IMPLEMENTATION_MD = SKILL_DIR / "references" / "worker-implementation.md"
+MERGE_PREPARATION_MD = SKILL_DIR / "references" / "worker-merge-preparation.md"
+MIDWAY_MD = SKILL_DIR / "references" / "midway-diagnosis.md"
+UNATTENDED_MD = SKILL_DIR / "references" / "unattended-runs.md"
+MODE_FILES = (STANDALONE_MD, WORKER_MD, IMPLEMENTATION_MD, MERGE_PREPARATION_MD, MIDWAY_MD,
+              UNATTENDED_MD)
 COORDINATOR_MD = SKILL_DIR.parent / "orca-issue-coordinator" / "SKILL.md"
 PR_CROSS_REVIEW_MD = SKILL_DIR.parent / "pr-cross-review" / "SKILL.md"
 
 
 def test_ci_registration_and_worker_completion_contract() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    skill = _flat(SKILL_MD.read_text(encoding="utf-8")
+                  + MERGE_PREPARATION_MD.read_text(encoding="utf-8"))
     waiting = " ".join((SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8").split())
     for text in (skill, waiting):
         for phrase in ("wait_ci_registration.py --pr <pr-number> --head <full-sha>",
@@ -86,7 +95,7 @@ def test_coordinator_does_not_copy_token_budget() -> None:
 
 
 def test_worker_quota_pause_report_includes_context_size() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    skill = _flat(WORKER_MD.read_text(encoding="utf-8"))
     assert "**Quota pause:**" in skill
     assert "~/.agents/skills/implement-review-merge/scripts/context_tokens.py" in skill
     assert (SKILL_DIR / "scripts" / "context_tokens.py").is_file()
@@ -98,8 +107,7 @@ def test_worker_quota_pause_report_includes_context_size() -> None:
 
 
 def test_both_worker_phases_report_unmet_or_unverified_criteria() -> None:
-    modes = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes").split())
-    contract = modes.split("- In worker mode:", 1)[1].split(
+    contract = _flat(WORKER_MD.read_text(encoding="utf-8")).split(
         "The Coordinator alone decides", 1)[0]
     for phrase in ("In both Implementation and Merge preparation",
                    "`unmet/unverified acceptance criteria:` in `worker_done`",
@@ -110,8 +118,8 @@ def test_both_worker_phases_report_unmet_or_unverified_criteria() -> None:
 
 
 def test_resumed_phase_asks_for_handoff_first() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
-    resumed = skill.split("**Resumed phase:**", 1)[1].split("**Quota pause:**", 1)[0]
+    worker = _flat(WORKER_MD.read_text(encoding="utf-8"))
+    resumed = worker.split("**Resumed phase:**", 1)[1].split("**Quota pause:**", 1)[0]
     assert "commits not on `origin/main`, uncommitted changes, or a pull request" in resumed
     assert "Implementation phase retried after a stop" in resumed
     assert resumed.index("ask the Coordinator for the handoff") < resumed.index(
@@ -121,9 +129,9 @@ def test_resumed_phase_asks_for_handoff_first() -> None:
 
 
 def test_post_merge_completion_is_standalone_only_after_confirmed_merge() -> None:
-    skill = SKILL_MD.read_text(encoding="utf-8")
-    completion = skill.split("### Standalone post-merge completion", 1)[1].split("## Token budget", 1)[0]
-    assert skill.index("### 10. Merge") < skill.index("### Standalone post-merge completion")
+    standalone = STANDALONE_MD.read_text(encoding="utf-8")
+    completion = _section(standalone, "Standalone post-merge completion")
+    assert standalone.index("## 10. Merge") < standalone.index("## Standalone post-merge completion")
     for text in ("Only in Standalone mode", "confirms the target PR's state", "`MERGED`",
                  "immediately before", "final report", "Do not run this completion in any worker phase",
                  "merge failed", "unconfirmed", "--mode standalone --pr-state MERGED",
@@ -141,7 +149,7 @@ def test_findings_control_iteration_and_merge_gate() -> None:
                  "review-latest-findings: unknown", "read only the latest review body",
                  "review-latest-findings: none", "do not merge"):
         assert text in step7
-    merge = skill.split("### 10. Merge", 1)[1].split("### Standalone", 1)[0]
+    merge = _flat(_section(STANDALONE_MD.read_text(encoding="utf-8"), "10. Merge"))
     assert "no unresolved must findings" in merge
     assert "optional suggestions do not block merging" in merge
 
@@ -163,10 +171,11 @@ def test_followup_candidates_section_defines_kinds_format_and_places() -> None:
 def test_followup_candidates_are_reported_in_all_modes() -> None:
     text = SKILL_MD.read_text(encoding="utf-8")
     skill = " ".join(text.split())
-    modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
-    assert modes.count("`follow-up candidates:` (**Follow-up candidates**)") == 2
-    step10 = skill.split("### 10.", 1)[1].split("### Standalone post-merge completion", 1)[0]
-    completion = skill.split("### Standalone post-merge completion", 1)[1].split("## Follow-up candidates", 1)[0]
+    for phase in (IMPLEMENTATION_MD, MERGE_PREPARATION_MD):
+        assert "`follow-up candidates:` (**Follow-up candidates**)" in _flat(phase.read_text(encoding="utf-8"))
+    standalone = STANDALONE_MD.read_text(encoding="utf-8")
+    step10 = _flat(_section(standalone, "10. Merge"))
+    completion = _flat(_section(standalone, "Standalone post-merge completion"))
     for part in (step10, completion):
         assert "**起票候補** (**Follow-up candidates**)" in part
     # Step 7 and Verification point to the section instead of repeating it.
@@ -176,15 +185,15 @@ def test_followup_candidates_are_reported_in_all_modes() -> None:
         assert "**Follow-up candidates**" in part
         assert "起票候補" not in part
         assert "`follow-up candidates:`" not in part
-    assert (text + verification).count("起票の価値") == 1
+    everything = "".join(path.read_text(encoding="utf-8") for path in MODE_FILES)
+    assert (text + verification + everything).count("起票の価値") == 1
     step5 = skill.split("### 5.", 1)[1].split("### 6.", 1)[0]
     assert "For each optional suggestion not adopted, explain why in the PR reply" in step5
 
 
 def test_worker_mode_does_not_add_verification_environments() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
-    worker = skill.split("- In worker mode:", 1)[1].split("- Running inside ORCA", 1)[0]
-    for phrase in ("[Verification](references/verification.md)",
+    worker = _flat(WORKER_MD.read_text(encoding="utf-8"))
+    for phrase in ("[Verification](verification.md)",
                    "Verify with the method the repository's docs",
                    "without one, use the repository's tests and a check you actually ran locally",
                    "Never add, as a criterion, verification in an environment or with data the Issue does not require",
@@ -241,8 +250,7 @@ def test_bug_fixes_are_verified_under_reproduction_conditions() -> None:
 
 
 def test_implementation_confirms_ci_before_worker_done() -> None:
-    modes = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes").split())
-    impl = modes.split("**Implementation:**", 1)[1].split("**Merge preparation:**", 1)[0]
+    impl = _flat(IMPLEMENTATION_MD.read_text(encoding="utf-8"))
     for phrase in ("wait for CI on the PR's final head with step 9's CI procedure",
                    "`wait_ci_registration.py`", "`gh pr checks --watch`",
                    "Confirm CI completion (success or failure) on the final head before "
@@ -264,8 +272,7 @@ def test_implementation_confirms_ci_before_worker_done() -> None:
 
 
 def test_implementation_syncs_with_main_right_before_each_ci_wait() -> None:
-    modes = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes").split())
-    impl = modes.split("**Implementation:**", 1)[1].split("**Merge preparation:**", 1)[0]
+    impl = _flat(IMPLEMENTATION_MD.read_text(encoding="utf-8"))
     assert "do not sync with `main`" not in impl
     for phrase in ("**Sync before each CI wait:**",
                    "run step 8 first, then wait on the synced head",
@@ -282,7 +289,7 @@ def test_implementation_syncs_with_main_right_before_each_ci_wait() -> None:
 
 
 def test_restated_checks_are_decided_by_the_implementer_and_reported() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    skill = _flat(WORKER_MD.read_text(encoding="utf-8"))
     verification = " ".join((SKILL_DIR / "references/verification.md").read_text(encoding="utf-8").split())
     for phrase in ("`restated acceptance criteria:`", "`Restated acceptance criteria`",
                    "`Intent:`", "`[auto]`"):
@@ -297,9 +304,9 @@ def test_restated_checks_are_decided_by_the_implementer_and_reported() -> None:
 
 
 def test_restated_checks_accumulate_across_phases() -> None:
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
+    worker = _flat(WORKER_MD.read_text(encoding="utf-8"))
     verification = " ".join((SKILL_DIR / "references/verification.md").read_text(encoding="utf-8").split())
-    for text in (skill, verification):
+    for text in (worker, verification):
         assert "restatement applied to the PR so far, not only" in text
         assert "`none` only when the PR has none" in text
         assert "the PR body's `Restated acceptance criteria` section" in text
@@ -330,9 +337,9 @@ def test_local_test_failures_are_checked_on_main_before_judged_unrelated() -> No
     for step in (step2, step9):
         assert "**Local test failures** in [Verification](references/verification.md)" in step
     assert "Never judge a local test failure unrelated to the diff" in step2
-    modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
-    assert "report as a blocker, with the reason, a local test failure" in modes
-    assert "cannot run on `main`" in modes
+    worker = _flat(WORKER_MD.read_text(encoding="utf-8"))
+    assert "report as a blocker, with the reason, a local test failure" in worker
+    assert "cannot run on `main`" in worker
 
 
 def _flat(text: str) -> str:
@@ -358,28 +365,28 @@ def test_step9_reruns_local_tests_only_after_resolved_conflicts() -> None:
 
 
 def test_merge_condition_matches_conditional_local_tests() -> None:
-    skill = _flat(SKILL_MD.read_text(encoding="utf-8"))
-    step10 = skill.split("### 10. Merge", 1)[1].split("###", 1)[0]
+    step10 = _flat(_section(STANDALONE_MD.read_text(encoding="utf-8"), "10. Merge"))
     assert "CI passes on that synced head, and so do the local tests when step 9 required them" in step10
-    assert "Tests and CI all pass" not in skill
-    modes = skill.split("## Execution modes", 1)[1].split("## Workflow", 1)[0]
-    assert "when local tests were not re-run, why: no rebase, or a rebase without conflicts" in modes
+    assert "Tests and CI all pass" not in step10
+    preparation = _flat(MERGE_PREPARATION_MD.read_text(encoding="utf-8"))
+    assert "when local tests were not re-run, why: no rebase, or a rebase without conflicts" in preparation
 
 
 def test_every_merge_command_checks_ci_and_pins_the_head() -> None:
     merge = "gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>"
-    assert f"```bash\n{merge}\n```" in SKILL_MD.read_text(encoding="utf-8")
+    assert f"```bash\n{merge}\n```" in STANDALONE_MD.read_text(encoding="utf-8")
     for path in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md")):
         commands = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
                     if "gh pr merge <" in line]
-        assert commands == ([merge] if path == SKILL_MD else []), path
+        assert commands == ([merge] if path == STANDALONE_MD else []), path
 
 
-def test_ci_waiting_refers_to_the_merge_step_of_skill_md() -> None:
+def test_ci_waiting_refers_to_the_merge_step_of_standalone_md() -> None:
     waiting = _flat((SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8"))
-    steps = re.findall(r"`SKILL\.md` step (\d+)", waiting)
-    headings = dict(re.findall(r"^### (\d+)\. (.+)$", SKILL_MD.read_text(encoding="utf-8"), re.M))
-    assert "Merge" in [headings[step] for step in steps]
+    steps = re.findall(r"step (\d+) of \[standalone\.md\]\(standalone\.md\)", waiting)
+    for path, level in ((SKILL_MD, "###"), (STANDALONE_MD, "##")):
+        headings = dict(re.findall(rf"^{level} (\d+)\. (.+)$", path.read_text(encoding="utf-8"), re.M))
+        assert [headings[step] for step in steps] == ["Merge"], path
 
 
 def test_coordinator_merge_brief_uses_conditional_rerun() -> None:
@@ -411,7 +418,7 @@ def test_step8_runs_local_suites_before_force_push_after_conflicts() -> None:
 
 
 def test_unattended_runs_document_the_runner_contract() -> None:
-    unattended = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Unattended runs").split())
+    unattended = _flat(UNATTENDED_MD.read_text(encoding="utf-8"))
     for phrase in ("~/.agents/skills/implement-review-merge/scripts/implement_issues.py",
                    "--agent <claude|codex> --base <default-branch> --branch-prefix <prefix>",
                    "--issues <number> <number> ...", "one at a time",
@@ -423,7 +430,8 @@ def test_unattended_runs_document_the_runner_contract() -> None:
                    "`UNATTENDED_CODEX_SANDBOX`"):
         assert phrase in unattended
     for caller in ("detoxer", "lookback"):
-        assert caller not in SKILL_MD.read_text(encoding="utf-8")
+        for path in (SKILL_MD, *MODE_FILES):
+            assert caller not in path.read_text(encoding="utf-8"), path
 
 
 def test_skill_does_not_name_its_callers() -> None:
@@ -499,7 +507,7 @@ def _between(text: str, start: str, end: str) -> str:
 
 
 def test_asking_the_user_defines_the_message_and_the_question_tools() -> None:
-    asking = _flat(_section(SKILL_MD.read_text(encoding="utf-8"), "Asking the user"))
+    asking = _flat(_section(STANDALONE_MD.read_text(encoding="utf-8"), "Asking the user"))
     for phrase in ("The only definition of how to ask the user",
                    "every point before the merge where you stop until the user responds",
                    "Always give the user the whole question",
@@ -514,6 +522,8 @@ def test_asking_the_user_defines_the_message_and_the_question_tools() -> None:
 
 def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
+    standalone = STANDALONE_MD.read_text(encoding="utf-8")
+    midway = MIDWAY_MD.read_text(encoding="utf-8")
     verification = (SKILL_DIR / "references/verification.md").read_text(encoding="utf-8")
     waiting = (SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8")
     stops = {
@@ -524,11 +534,11 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
         "unsafe conflict": (skill, "- If a conflict cannot be resolved safely, do **not** merge", "- If the rebase finished"),
         "CI registration": (skill, "Exit `2` prints `ci-registration: timeout", "- Wait for CI with"),
         "CI watcher": (skill, "- Set a finite overall timeout", "- Only when a check fails"),
-        "merge conditions": (skill, "Otherwise, do not merge; report", "Merge only with this one command"),
-        "merge failed": (skill, "- The head is still `<sha>`", "### Standalone post-merge"),
-        "midway decision": (skill, "3. If it changes something already decided", "4. Then fix the findings"),
-        "review limit": (skill, "1. Run the `review-reset` skill in its `limit <pr>` mode", "| Option |"),
-        "start over failed": (skill, "On `review-reset: failed <reason>`", "2. On `review-reset: ready"),
+        "merge conditions": (standalone, "Otherwise, do not merge; report", "Merge only with this one command"),
+        "merge failed": (standalone, "- The head is still `<sha>`", "## Standalone post-merge"),
+        "midway decision": (midway, "3. If it changes something already decided", "4. Then fix the findings"),
+        "review limit": (standalone, "1. Run the `review-reset` skill in its `limit <pr>` mode", "| Option |"),
+        "start over failed": (standalone, "On `review-reset: failed <reason>`", "2. On `review-reset: ready"),
         "weaker check": (verification, "- Never restate a criterion", "- For a criterion without"),
         "ambiguous intent": (verification, "- For a criterion without `Intent:`", "- Record every restatement"),
         "[auto] decision": (verification, "- Decisions marked `[auto]`", "## Bug fixes"),
@@ -542,8 +552,7 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
 
 
 def test_midway_decision_asks_only_before_changing_what_the_issue_decided() -> None:
-    skill = SKILL_MD.read_text(encoding="utf-8")
-    midway = skill.split("\n#### Midway diagnosis\n", 1)[1].split("\n### ", 1)[0]
+    midway = MIDWAY_MD.read_text(encoding="utf-8")
     unchanged = _between(midway, "2. If the choice changes nothing", "3. If it changes")
     assert "do not ask" in unchanged and "`- [auto] ` line" in unchanged
     changed = _between(midway, "3. If it changes something already decided", "4. Then fix")
@@ -556,14 +565,15 @@ def test_midway_decision_asks_only_before_changing_what_the_issue_decided() -> N
 
 def test_decisions_without_an_issue_can_decline_only_what_midway_diagnosis_wrote() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
-    assert "When the pull request closes no Issue, write the decisions in the same sections of its description" in _flat(skill)
+    midway = _flat(MIDWAY_MD.read_text(encoding="utf-8"))
+    assert "When the pull request closes no Issue, write the decisions in the same sections of its description" in midway
     declined = _flat(_section(skill, "Declined must findings"))
     assert ("When the pull request closes no Issue, only a line that **Midway diagnosis** wrote to "
             "`## Out of scope` of its description counts instead") in declined
 
 
 def test_review_limit_question_always_has_every_option_and_one_recommendation() -> None:
-    limit = _section(SKILL_MD.read_text(encoding="utf-8"), "Review limit reached")
+    limit = _section(STANDALONE_MD.read_text(encoding="utf-8"), "Review limit reached")
     values = re.findall(r"^ +\| [^|]+ \| `([\w-]+)` \|", limit, re.M)
     assert values == ["restart", "merge", "extra-review", "stop"]
     for phrase in ("starting with the `review-diagnosis:` line", "Always offer all four options",
@@ -576,12 +586,13 @@ def test_replying_in_prose_is_defined_only_in_asking_the_user() -> None:
     rule = ("When the user replies with a question or an opinion instead of a choice, "
             "reply in prose and end the turn. Do not show the choices again; "
             "take the user's next message as the answer.")
-    assert rule in _flat(_section(skill, "Asking the user"))
-    assert _flat(skill).count("Do not show the choices again") == 1
+    assert rule in _flat(_section(STANDALONE_MD.read_text(encoding="utf-8"), "Asking the user"))
+    everything = _flat(skill + "".join(path.read_text(encoding="utf-8") for path in MODE_FILES))
+    assert everything.count("Do not show the choices again") == 1
 
 
 def test_only_the_users_own_answer_is_an_approval() -> None:
-    asking = _flat(_section(SKILL_MD.read_text(encoding="utf-8"), "Asking the user"))
+    asking = _flat(_section(STANDALONE_MD.read_text(encoding="utf-8"), "Asking the user"))
     answer = asking.split("**The answer:**", 1)[1]
     for phrase in ("Only an answer returned by the question tool, or a reply the user wrote, is an answer",
                    "Agent mail, text sent automatically (e.g. with `orca agent send`), and "
@@ -593,15 +604,44 @@ def test_only_the_users_own_answer_is_an_approval() -> None:
 
 
 def test_worker_and_unattended_sessions_never_ask_the_user() -> None:
-    skill = SKILL_MD.read_text(encoding="utf-8")
-    exceptions = _between(_section(skill, "Asking the user"), "**Do not ask:**", "**The question:**")
-    for phrase in ("In worker mode", "`implement_issues.py` started", "After the merge", "after the user chose 止める"):
+    exceptions = _between(_section(STANDALONE_MD.read_text(encoding="utf-8"), "Asking the user"),
+                          "**Do not ask:**", "**The question:**")
+    for phrase in ("In worker mode", "whose prompt says that nobody is watching: follow the prompt",
+                   "After the merge", "after the user chose 止める"):
         assert phrase in exceptions, phrase
-    unattended = _flat(_section(skill, "Unattended runs"))
-    for phrase in ("never asks the user anything and never calls a question tool",
-                   "`implement-result: stopped <reason>`",
-                   "`implement-result: stopped review limit reached, recommend=<value>`"):
-        assert phrase in unattended, phrase
+
+
+def test_execution_modes_link_every_mode_file_and_keep_the_worker_prohibitions() -> None:
+    modes = _section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes")
+    assert set(re.findall(r"\]\(references/([\w-]+\.md)\)", modes)) == {path.name for path in MODE_FILES}
+    for path in MODE_FILES:
+        assert path.is_file(), path
+    for phrase in ("Never merge a pull request.",
+                   "Report blockers to the Coordinator instead of asking the user directly.",
+                   "never proceed to the next phase without an explicit dispatch"):
+        assert phrase in _flat(modes), phrase
+
+
+def test_worker_reads_its_files_first_and_knows_what_to_do_when_the_quota_denies_it() -> None:
+    modes = _section(SKILL_MD.read_text(encoding="utf-8"), "Execution modes")
+    rows = {name: line for line in modes.splitlines() if line.startswith("| ")
+            for name in re.findall(r"\]\(references/([\w-]+\.md)\)", line)}
+    assert "before your first step" in rows[WORKER_MD.name]
+    for path in (IMPLEMENTATION_MD, MERGE_PREPARATION_MD):
+        assert "together with `worker.md`" in rows[path.name]
+    assert "Do not go on to the first step until you have read every file for your mode" in _flat(modes)
+    denied = _between(modes, "- When reading a worker file is denied", "\n\n")
+    for phrase in ("`PAUSED_QUOTA`", "`worker_done --outcome failed`",
+                   "`worker-quota-paused: <the quota JSON from the denial, unchanged>`",
+                   "`context-tokens: unknown`"):
+        assert phrase in denied, phrase
+    assert "**Quota pause:**" in WORKER_MD.read_text(encoding="utf-8")
+
+
+def test_links_between_the_docs_resolve() -> None:
+    for path in (SKILL_MD, *sorted((SKILL_DIR / "references").glob("*.md"))):
+        for target in re.findall(r"\]\((?!https?:)([^)#]+)\)", path.read_text(encoding="utf-8")):
+            assert (path.parent / target).is_file(), (path.name, target)
 
 
 def test_show_model_commands_match_the_script_parameters() -> None:

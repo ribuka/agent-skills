@@ -14,8 +14,9 @@ report `monitor-error: no checks reported on <sha> after <seconds>s`.
 Exit `1` (`error: <reason>`: invalid arguments or settings, or a `gh`
 failure) means report `monitor-error: <reason>`.
 In worker mode report the blocker to the Coordinator; in Standalone mode stop
-and ask how to proceed as `SKILL.md`'s **Asking the user** says. Only this
-script may poll registration; never build an agent-side polling loop.
+and ask how to proceed as **Asking the user** in
+[standalone.md](standalone.md) says. Only this script may poll registration;
+never build an agent-side polling loop.
 Apply the same procedure in Standalone mode. In Orchestration worker /
 Merge preparation, confirm CI completion (success or failure) on the synced
 head before `worker_done`; never hand off with `CI pending`. In
@@ -56,7 +57,8 @@ inspection is needed, use `gh ... --json ... --jq ...`; `--jq` is built into
    report `monitor-error: <reason>` with the exit status and short stderr.
    Do not silently restart or interpret these failures as pending CI.
    In worker mode, report the blocker to the Coordinator; in Standalone mode,
-   ask how to proceed as `SKILL.md`'s **Asking the user** says.
+   ask how to proceed as **Asking the user** in
+   [standalone.md](standalone.md) says.
 
 ## Interpret the result and verify the current head
 
@@ -73,8 +75,8 @@ inspection is needed, use `gh ... --json ... --jq ...`; `--jq` is built into
 - If checks are pending, wait again with a new explicit deadline. If the
   head changed, repeat verification for that head. Never merge on an empty
   check set, an error, a timeout, or an unverified result.
-- The check immediately before merging is the merge command in `SKILL.md`
-  step 10; do not add a separate one here.
+- The check immediately before merging is the merge command in step 10 of
+  [standalone.md](standalone.md); do not add a separate one here.
 
 GitHub CLI documents watch options and pending exit code `8` in the
 [official command reference](https://cli.github.com/manual/gh_pr_checks).
