@@ -20,9 +20,11 @@ requested `--model` / `--effort` is reported as `launch-mismatch`.
 
 Output: `start: <class>` followed by the fields the Coordinator records
 (`dispatch`, `worktree`, `task`, `run`, `effective`, `failed-stage`, `error`,
-`next`, `next-command`). `worktree` is the `id` of the receipt's first
-`effects` entry of kind `worktree` (`<repoId>::<absolute path>`, for
-`--worktree id:<id>`), printed in every class whose receipt has one.
+`next`, `next-command`), and, for failed, invalid, and mismatch only, a last
+line `guide: <path>`: the absolute path (with `/`) of the reference to follow
+before doing anything else about the start. `worktree` is the `id` of the
+receipt's first `effects` entry of kind `worktree` (`<repoId>::<absolute path>`,
+for `--worktree id:<id>`), printed in every class whose receipt has one.
 Exit status: 0 ready, 1 failed, 2 invalid, 3 unobserved, 4 ready with a
 launch mismatch.
 """
@@ -32,12 +34,15 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from orca_command import run_stdout
 
 TIMEOUT_SECONDS = 900
 EXIT = {"ready": 0, "failed": 1, "invalid": 2, "unobserved": 3, "mismatch": 4}
 OWN_FLAGS = ("--json", "--full")
+GUIDE = Path(__file__).resolve().parent.parent / "references" / "start-failures.md"
+GUIDED = ("failed", "invalid", "mismatch")
 NO_RECEIPT = "error: worker-start returned no detailed receipt"
 
 
@@ -145,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"start: {kind}")
     for line in lines:
         print(line)
+    if kind in GUIDED:
+        print(f"guide: {GUIDE.as_posix()}")
     return EXIT[kind]
 
 

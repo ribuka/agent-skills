@@ -36,9 +36,9 @@ terminal or chat) when a worker reports. Never wait in a tool call:
 - `Subject: question-answer <id>`: the user's answer, one `<number>: <answer>`
   line per question, but only when the checkpoint's `question:` line for `<id>`
   has `answer=pending` and its `chat=` is the sender
-  (`orca_session_id:<session-id>`). Then record it and follow `SKILL.md`
-  **Asking the user**. Otherwise (e.g. a second answer) change nothing and do
-  not reply.
+  (`orca_session_id:<session-id>`). Then record it and follow **After asking**
+  in [Asking the user](asking-the-user.md). Otherwise (e.g. a second answer)
+  change nothing and do not reply.
 - `question`: answer it with `<orca> orchestration reply --id <message-id> --body "<answer>"`
   following `SKILL.md` **Answering worker questions**.
 - `escalation` whose payload has `failureKind=usageLimitReached`: the
@@ -82,15 +82,15 @@ ending every turn and right after every
 - `pre-dispatch-check: running <dispatch-id> | done | skipped (<reason>) | disabled`
   (step 3), followed by the pre-dispatch check worker's report lines,
   unchanged: copy them as reported, never summarized. On resume, use them
-  and do not run the check again; only the user adding Issues (**Rules**)
-  starts a new one. If it is still `running`, find that dispatch with
-  `list_workers.py` instead of starting a second worker.
+  and do not run the check again; only the user adding Issues
+  ([Added Issues](added-issues.md)) starts a new one. If it is still
+  `running`, find that dispatch with `list_workers.py` instead of starting a second worker.
 - `held: #<n> ... (<reason>)`: one line per hold, naming the held Tasks'
   Issues and the reason: a question to the user that holds Tasks until the
   reply (e.g. a **Dependency outside the Run** or a **User decision in the
   Issue**, `SKILL.md` step 3), with
   what was asked, or a wait for a PR to be merged after the user added
-  Issues (`SKILL.md` **Rules**), with that PR. Remove the line once the
+  Issues ([Added Issues](added-issues.md)), with that PR. Remove the line once the
   reply or the merge releases them.
 - Per question to the user (`SKILL.md` **Asking the user**):
   `question: <id> about=<#n>[,<#n>...] chat=<session-id|none> reopen=<yes|no> answer=<pending|summary>`.
@@ -110,7 +110,8 @@ ending every turn and right after every
   unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
-  for each unfound-terminal release (`SKILL.md` step 11), and the IDs
+  for each unfound-terminal release
+  ([Unfound terminal](unfound-terminal.md)), and the IDs
   of the messages already processed.
 - Per PR that reached the review limit ([Review limit reached](review-limit.md)):
   `review-limit: #<pr> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
@@ -242,9 +243,10 @@ one arrives during an active turn, finish the current operation first.
 3. If a `coordinator-wait:<run-id>` time has come: with an Orca automation
    remove it now (resolve a failure before creating another); a fired Cron
    one-shot is already gone. Record `reservation: none`.
-4. With the checkpoint's `QUOTA_CHECK: true`, run `<quota-check>`; continue
-   only on exit `0` (see `SKILL.md` **Quota control**). With `false`, skip
-   this check and go on.
+4. With the checkpoint's `QUOTA_CHECK: true`, first read
+   [Quota check](quota-check.md) unless it is still in this conversation, then
+   run `<quota-check>`; continue only on exit `0`. With `false`, skip this check
+   and go on.
 5. Process the messages as in **Receive messages**.
 6. Reconcile once: compare the checkpoint with live state (`list_workers.py`
    from `SKILL.md`, `task-list`, PRs). Use the checkpoint's `issues:` line
@@ -253,7 +255,7 @@ one arrives during an active turn, finish the current operation first.
    merge the checkpoint or live state shows as done or in progress; a second
    wake for the same event is not a new event. For each `question:` line
    with `answer=pending`, `chat=none`, and `reopen=yes`, run `ask_user.py`
-   once more (`SKILL.md` **Asking the user**) and set `reopen=no`, whether or
+   once more ([Asking the user](asking-the-user.md)) and set `reopen=no`, whether or
    not it succeeds.
 7. Handle due `wake-at:` times (pending CI, a reviewer retry per
    **On wake-up** in `review-quota-retry.md`), then start ready work within
@@ -315,5 +317,6 @@ the deadline.
 ## Run completion
 
 Remove the Run's reservation (Orca automation: `<orca> automations remove <id>`;
-Cron: `CronDelete`) and confirm it is gone before `SKILL.md` step 17 deletes
-the Run's files. Report a removal that keeps failing instead of leaving it.
+Cron: `CronDelete`) and confirm it is gone before
+[Run completion](run-completion.md) deletes the Run's files. Report a removal
+that keeps failing instead of leaving it.

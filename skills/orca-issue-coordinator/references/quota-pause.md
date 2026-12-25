@@ -8,6 +8,11 @@ a Run is paused. `<quota-check>`, `<run-id>`, `<orca>`, `<surface>`,
 no dispatch, merge preparation, merge, or re-dispatch, and the normal rule to
 continue other independent Tasks does not apply.
 
+Before the first `<quota-check>` below, read [Quota check](quota-check.md)
+unless it is still in this conversation. With `QUOTA_CHECK: false`, nothing
+read it earlier: read it when a worker's report leads here, and do its
+**Setup** if that has not run in this Run.
+
 For either agent, UNKNOWN immediately after setup or wake-up permits one local
 retry after the returned `local_retry_seconds`, without another model request.
 If it remains UNKNOWN, use the provider's scheduled retry below.
@@ -17,7 +22,7 @@ If it remains UNKNOWN, use the provider's scheduled retry below.
 The quota checkpoint lives for the whole Run: create it on the first pause,
 update it on later pauses and wake-ups, and keep it after resuming on READY.
 Delete it only when the Run completes, with `quota-guard`'s `clear-checkpoint`
-command in `SKILL.md` step 17; never delete it by path.
+command in [Run completion](run-completion.md); never delete it by path.
 
 ## Worker stopped by the quota pause
 

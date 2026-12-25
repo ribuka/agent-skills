@@ -14,6 +14,7 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "list_workers.py"
 ORCA = "/opt/orca/bin/orca"
+GUIDE = SCRIPT.parents[1] / "references" / "unfound-terminal.md"
 
 
 def load_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
@@ -68,7 +69,8 @@ def test_single_page_uses_detailed_json(lw, capsys: pytest.CaptureFixture[str]) 
     out = rows(capsys.readouterr().out)
     assert out == [
         {"dispatch": "ctx_1", "task": "task_1", "state": "succeeded",
-         "terminalState": "released", "liveness": "exited", "autoReleaseAt": None, "next": []},
+         "terminalState": "released", "liveness": "exited", "autoReleaseAt": None,
+         "unfoundTerminal": False, "next": []},
         {"workers": 1, "pages": 1},
     ]
 
@@ -103,6 +105,37 @@ def test_empty_run_is_a_complete_empty_list(lw, capsys: pytest.CaptureFixture[st
     lw.pages = [page([])]
     assert lw.main(["--orca", ORCA, "--run", "run_1"]) == 0
     assert rows(capsys.readouterr().out) == [{"workers": 0, "pages": 1}]
+
+
+def terminal_worker(n: int, state: str = "succeeded", terminal: str = "release_unknown",
+                    liveness: str = "unverifiable") -> dict:
+    row = worker(n, terminal=terminal)
+    row["workerState"] = state
+    row["projection"]["liveness"]["verdict"] = liveness
+    return row
+
+
+@pytest.mark.parametrize("state", ["succeeded", "failed"])
+def test_unfound_terminal_adds_the_guide(lw, capsys: pytest.CaptureFixture[str],
+                                         state: str) -> None:
+    lw.pages = [page([worker(1), terminal_worker(2, state)], "c1"), page([worker(3)])]
+    assert lw.main(["--orca", ORCA, "--run", "run_1"]) == 0
+    out = rows(capsys.readouterr().out)
+    assert [row["unfoundTerminal"] for row in out[:-1]] == [False, True, False]
+    assert out[-1] == {"workers": 3, "pages": 2, "guide": GUIDE.as_posix()}
+    assert GUIDE.is_file()
+
+
+@pytest.mark.parametrize("other", [
+    {"state": "active"}, {"terminal": "release_pending"}, {"liveness": "exited"},
+])
+def test_one_other_field_is_not_an_unfound_terminal(lw, capsys: pytest.CaptureFixture[str],
+                                                    other: dict[str, str]) -> None:
+    lw.pages = [page([terminal_worker(1, **other)])]
+    assert lw.main(["--orca", ORCA, "--run", "run_1"]) == 0
+    out = rows(capsys.readouterr().out)
+    assert out[0]["unfoundTerminal"] is False
+    assert out[-1] == {"workers": 1, "pages": 1}
 
 
 def missing(field: str) -> dict:

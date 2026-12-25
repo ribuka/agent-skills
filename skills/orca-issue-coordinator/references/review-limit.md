@@ -3,7 +3,7 @@
 Read this when a PR reached the review limit (`MAX_REVIEWS` plus any extra
 reviews the user approved) and still has unresolved must findings, or commits
 were pushed after its latest cross-review that the **Sync exception** does not
-accept. `<quota-check>`, `<agent>`, `<run-id>`, `<impl-model>`, and
+accept. `<agent>`, `<run-id>`, `<impl-model>`, and
 `<impl-effort>` mean the same as in `SKILL.md`.
 
 The PR stays blocked until this ends. Never read the review bodies yourself:
@@ -12,7 +12,7 @@ the worker that implemented it decides. Ask the user one question each time
 the limit is reached.
 
 Start the workers below with `start_worker.py` (`SKILL.md` **Starting
-workers**), after a READY `<quota-check>` with `QUOTA_CHECK: true`, within
+workers**), through the **Quota gate** (`SKILL.md` **Quota control**), within
 `MAX_IMPL_WORKERS`, with these arguments:
 `--spec-file <path> --task-title "#<issue> PR #<pr> <review diagnosis|review reset>" --worktree id:<worktree-id> --agent <agent> --model <impl-model> --effort <impl-effort>`.
 `<worktree-id>` is the Task's worktree ID, found as `SKILL.md` step 13 says.
@@ -95,7 +95,7 @@ the checkpoint and continue merging; the latest commits stay unreviewed. The
 approval covers only that head (steps 12 and 14). If merge preparation is
 needed, its handoff states that the user approved merging that head without a
 further review. Record the diagnosis's `outside-diff` must findings in the
-checkpoint; step 17 lists them under **起票候補**.
+checkpoint; [Run completion](run-completion.md) lists them under **起票候補**.
 
 ### 1 回だけ追加レビュー
 

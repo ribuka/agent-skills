@@ -19,6 +19,10 @@ MAX_MERGE_WORKERS, FRESH_WORKER_CONTEXT_TOKENS, PRE_DISPATCH_CHECK, and QUOTA_CH
 (both `true` or `false`) are shared.
 --serial (a flag only, never a config key) selects the serial mode: one worker
 at a time, each Issue merged before the next is dispatched.
+
+Without --json, a `quota-check: true` line is followed by
+`quota-check-guide: <path>`, the absolute path (with `/`) of the reference that
+tells how to run the quota checks; with `false` that line is not printed.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ EFFORTS = {
     "codex": {"minimal", "low", "medium", "high", "xhigh"},
 }
 SKILL_DIR = Path(__file__).resolve().parent.parent
+QUOTA_CHECK_GUIDE = SKILL_DIR / "references" / "quota-check.md"
 
 
 class ConfigError(Exception):
@@ -157,6 +162,8 @@ def main() -> int:
         print(f"fresh-worker-context-tokens: {t}  (from {ts})")
         q, qs = resolved["QUOTA_CHECK"]
         print(f"quota-check: {q}  (from {qs})")
+        if q == "true":
+            print(f"quota-check-guide: {QUOTA_CHECK_GUIDE.as_posix()}")
     return 0
 
 
