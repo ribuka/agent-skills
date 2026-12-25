@@ -16,7 +16,7 @@ language you answer the user in, with the sections below in this order.
 |------|-------|
 | Skill | `<skill>` at `<skill_dir>` |
 | Window | since `<since>` (`<basis>`) |
-| Sessions | read / found, per agent |
+| Sessions | read / found, per agent; when `unreadable:` is not 0, also "<count> log files unchecked (unreadable)" |
 | Past issues | issues with `ISSUE_LABEL`: open / closed |
 | Mode | filing, `--dry-run`, or not filed (why) |
 
@@ -27,6 +27,9 @@ one row per skill, also for a skill with no session or with a `skill_error:`
 | Skill | Window | Read / found |
 |-------|--------|--------------|
 | `<skill>` | since `<since>` (`<basis>`) | <read> / <found> |
+
+When `unreadable:` is not 0, add one sentence below this table: that many log
+files are unchecked because they could not be read.
 
 Also with `--all`, add a Skill column after the first column of every table
 below. In Sessions, write one row per skill and session.

@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+from compression import zstd
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -42,9 +43,39 @@ def _jsonl(path: Path, records: list[dict]) -> Path:
     return path
 
 
+def _compress(path: Path) -> Path:
+    """Replace the session file with its .zst form."""
+    packed = path.with_name(path.name + ".zst")
+    packed.write_bytes(zstd.compress(path.read_bytes()))
+    path.unlink()
+    return packed
+
+
+def _broken_zst(path: Path) -> Path:
+    """Write a compressed session file whose end is missing."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(zstd.compress(b"skills/demo/SKILL.md " * 100)[:-4])
+    return path
+
+
 def _skill_use(ts: str, skill: str) -> dict:
     return {"type": "assistant", "timestamp": ts, "cwd": "/w",
             "message": {"content": [{"type": "tool_use", "name": "Skill", "input": {"skill": skill}}]}}
+
+
+def _codex_session(path: Path) -> Path:
+    """Write a Codex session with demo invocations before and inside T0's window."""
+    def read_skill(ts: str) -> dict:
+        return {"type": "response_item", "timestamp": ts,
+                "payload": {"type": "function_call", "name": "shell", "arguments": "cat skills/demo/SKILL.md"}}
+    return _jsonl(path, [
+        {"type": "session_meta", "timestamp": "2026-10-30T00:00:00Z", "payload": {"cwd": "/c"}},
+        read_skill("2026-10-30T00:00:01Z"),
+        {"type": "response_item", "timestamp": "2026-11-02T00:00:00Z",
+         "payload": {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "直して\u2028次"}]}},
+        read_skill("2026-11-02T00:00:01Z"),
+        read_skill("2026-11-02T00:00:02Z"),
+    ])
 
 
 @pytest.fixture
@@ -144,8 +175,48 @@ def test_codex_skill_block_and_skill_md_read(tmp_path: Path) -> None:
 def test_find_sessions_newest_first(tmp_path: Path) -> None:
     _jsonl(tmp_path / "claude" / "a" / "1.jsonl", [_skill_use("2026-11-02T00:00:00Z", "demo")])
     _jsonl(tmp_path / "claude" / "b" / "2.jsonl", [_skill_use("2026-11-03T00:00:00Z", "demo")])
-    found = sessions.find_sessions({"demo": T0}, "all", tmp_path / "claude", tmp_path / "codex", 1)["demo"]
+    found = sessions.find_sessions({"demo": T0}, "all", tmp_path / "claude", tmp_path / "codex", 1)[0]["demo"]
     assert [s.path.name for s in found] == ["2.jsonl", "1.jsonl"]
+
+
+def test_compressed_codex_session_is_found_like_a_plain_one(tmp_path: Path) -> None:
+    def find(root: Path) -> list:
+        found, unreadable = sessions.find_sessions({"demo": T0}, "codex", tmp_path / "claude", root, 1)
+        assert unreadable == 0
+        return found["demo"]
+
+    [plain] = find(_codex_session(tmp_path / "plain" / "2026" / "rollout-x.jsonl").parents[1])
+    packed_path = _compress(_codex_session(tmp_path / "packed" / "2026" / "rollout-x.jsonl"))
+    [packed] = find(packed_path.parents[1])
+    assert packed.path == packed_path
+    assert (packed.first, packed.count, packed.cwd) == (plain.first, plain.count, plain.cwd)
+    assert (sessions._iso(packed.first), packed.count, packed.cwd) == ("2026-11-02T00:00:01Z", 2, "/c")
+
+
+def test_compressed_session_older_than_the_window_by_mtime_is_read(tmp_path: Path) -> None:
+    path = _compress(_codex_session(tmp_path / "codex" / "rollout-x.jsonl"))
+    os.utime(path, (T0.timestamp() - 3600, T0.timestamp() - 3600))
+    found, _ = sessions.find_sessions({"demo": T0}, "codex", tmp_path / "claude", tmp_path / "codex", 1)
+    assert [(s.path, s.count) for s in found["demo"]] == [(path, 2)]
+
+
+def test_session_in_both_forms_is_read_once_from_the_plain_file(tmp_path: Path) -> None:
+    codex = tmp_path / "codex"
+    plain = _codex_session(codex / "a" / "rollout-x.jsonl")
+    _broken_zst(codex / "a" / "rollout-x.jsonl.zst")
+    other_folder = _compress(_codex_session(codex / "b" / "rollout-x.jsonl"))
+    found, unreadable = sessions.find_sessions({"demo": T0}, "codex", tmp_path / "claude", codex, 1)
+    assert {s.path for s in found["demo"]} == {plain, other_folder}
+    assert len(found["demo"]) == 2 and unreadable == 0
+
+
+def test_digest_of_a_compressed_session_equals_the_plain_one(tmp_path: Path) -> None:
+    plain = _codex_session(tmp_path / "plain" / "rollout-x.jsonl")
+    packed = _compress(_codex_session(tmp_path / "packed" / "rollout-x.jsonl"))
+    for start, max_chars in ((None, 10000), (datetime(2026, 11, 2, 0, 0, 1, tzinfo=timezone.utc), 10000), (None, 120)):
+        text = sessions.digest(plain, start, max_chars)
+        assert "TOOL shell: cat skills/demo/SKILL.md" in text
+        assert sessions.digest(packed, start, max_chars) == text
 
 
 def test_digest_skips_meta_and_keeps_errors(tmp_path: Path) -> None:
@@ -241,8 +312,8 @@ def test_find_all_keeps_window_and_limit_per_skill(
     _write_all_sessions(tmp_path)
     assert _run(monkeypatch, repo, "find", "--all", "--limit", limit) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[:2] == [f"repo: {repo.resolve()}", "skills: 2"]
-    rows = [line.replace(": ", "\t", 1).split("\t") for line in lines[2:]]
+    assert lines[:3] == [f"repo: {repo.resolve()}", "skills: 2", "unreadable: 0"]
+    rows = [line.replace(": ", "\t", 1).split("\t") for line in lines[3:]]
     assert [row[:2] for row in rows] == [["skill", "demo"], *[["session", "demo"]] * len(demo_files),
                                          ["skill", "second"], ["session", "second"]]
     skills = {row[1]: row for row in rows if row[0] == "skill"}
@@ -297,8 +368,55 @@ def test_find_all_goes_on_after_a_skill_without_a_window(
     monkeypatch.setattr(sessions, "INSTALL_ROOTS", (repo / "skills",))
     assert _run(monkeypatch, repo, "find", "--all") == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[1] == "skills: 3"
-    assert [line.split("\t")[0] for line in lines[2:]] == ["skill: demo", "skill_error: draft", "skill: second"]
+    assert lines[1:3] == ["skills: 3", "unreadable: 0"]
+    assert [line.split("\t")[0] for line in lines[3:]] == ["skill: demo", "skill_error: draft", "skill: second"]
+
+
+def test_digest_of_a_broken_compressed_session_exits_1(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    path = _broken_zst(tmp_path / "rollout-x.jsonl.zst")
+    assert _run(monkeypatch, tmp_path, "digest", str(path)) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith(f"error: cannot read {path}: ")
+
+
+@pytest.mark.parametrize(("args", "before"), [(("demo",), "sessions: 2 (2)"), (("--all",), "skills: 2")])
+@pytest.mark.parametrize(("case", "count"), [("readable", 0), ("broken", 1), ("no zstd", 2)])
+def test_find_counts_unreadable_logs_and_goes_on(
+        installed: Path, repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str], args: tuple[str, ...], before: str, case: str, count: int) -> None:
+    _jsonl(tmp_path / "claude" / "p" / "a.jsonl", [_skill_use("2026-11-06T00:00:00Z", "demo")])
+    _jsonl(tmp_path / "claude" / "p" / "b.jsonl", [_skill_use("2026-11-07T00:00:00Z", "demo")])
+    codex = tmp_path / "codex"
+    for name in ("x", "y"):
+        _compress(_jsonl(codex / f"rollout-{name}.jsonl", [{"type": "session_meta", "payload": {"cwd": "/c"}}]))
+    if case == "broken":
+        _broken_zst(codex / "rollout-x.jsonl.zst")
+    elif case == "no zstd":  # a session that also has its plain form does not need zstd
+        _broken_zst(codex / "rollout-z.jsonl.zst")
+        _jsonl(codex / "rollout-z.jsonl", [{"type": "session_meta", "payload": {"cwd": "/c"}}])
+        monkeypatch.setitem(sys.modules, "compression", None)
+    assert _run(monkeypatch, repo, "find", *args) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[lines.index(before) + 1] == f"unreadable: {count}"
+    assert sum(line.startswith("session: ") for line in lines) == 2
+
+
+def test_find_counts_an_unreadable_plain_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    claude = tmp_path / "claude"
+    _jsonl(claude / "p" / "a.jsonl", [_skill_use("2026-11-02T00:00:00Z", "demo")])
+    _jsonl(claude / "p" / "locked.jsonl", [_skill_use("2026-11-02T00:00:00Z", "demo")])
+    read_bytes = Path.read_bytes
+
+    def read(self: Path) -> bytes:
+        if self.name == "locked.jsonl":
+            raise PermissionError("locked")
+        return read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", read)
+    found, unreadable = sessions.find_sessions({"demo": T0}, "all", claude, tmp_path / "codex", 1)
+    assert [s.path.name for s in found["demo"]] == ["a.jsonl"] and unreadable == 1
 
 
 @pytest.mark.parametrize(("where", "args", "message"), [
@@ -326,6 +444,7 @@ def test_find_errors_exit_1(installed: Path, repo: Path, tmp_path: Path, monkeyp
 def test_worker_processes_give_the_same_result(tmp_path: Path) -> None:
     """The script itself (not this imported copy) can start worker processes."""
     _write_all_sessions(tmp_path)
+    _broken_zst(tmp_path / "codex" / "rollout-broken.jsonl.zst")
     runner = tmp_path / "runner.py"
     runner.write_text(
         "import sys\nfrom datetime import datetime, timezone\nfrom pathlib import Path\n"
@@ -334,6 +453,6 @@ def test_worker_processes_give_the_same_result(tmp_path: Path) -> None:
         "    since = datetime(2026, 11, 1, tzinfo=timezone.utc)\n"
         f"    root = Path({str(tmp_path)!r})\n"
         "    found = sessions.find_sessions({'demo': since}, 'all', root / 'claude', root / 'codex', 2)\n"
-        "    print(*[s.path.name for s in found['demo']])\n", encoding="utf-8")
+        "    print(*[s.path.name for s in found[0]['demo']], found[1])\n", encoding="utf-8")
     result = subprocess.run([sys.executable, str(runner)], capture_output=True, text=True, check=True)
-    assert result.stdout.split() == ["demo.jsonl", "both.jsonl", "early.jsonl"]
+    assert result.stdout.split() == ["demo.jsonl", "both.jsonl", "early.jsonl", "1"]

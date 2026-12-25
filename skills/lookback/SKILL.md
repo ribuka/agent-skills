@@ -81,9 +81,10 @@ uv run --no-project ~/.agents/skills/lookback/scripts/sessions.py \
 ```
 
 It prints `skill_dir:`, `repo:` (the skill's git checkout, or empty),
-`since:` and `basis:` (where the window starts and why), `sessions:`, and
-one tab-separated `session:` line per session (agent, file, first
-invocation, invocation count, cwd); details in
+`since:` and `basis:` (where the window starts and why), `sessions:`,
+`unreadable:` (log files that could not be read; report them as unchecked
+when not 0), and one tab-separated `session:` line per session (agent, file,
+first invocation, invocation count, cwd); details in
 [sessions.md](references/sessions.md). Exit 1: report the `error:` line and
 stop.
 
