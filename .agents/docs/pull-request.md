@@ -29,6 +29,7 @@
   - `Implementation agent: <agent>`
   - `Implementation model: <exact model>`
   - `Reasoning effort: <reasoning effort>`
+- NEVER guess the values of `Implementation model:` and `Reasoning effort:`; write the values looked up with the `show-model` skill.
 
 Example:
 

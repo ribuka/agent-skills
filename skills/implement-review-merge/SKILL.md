@@ -234,6 +234,24 @@ Push the branch to `origin`.
     `Implementation agent: <agent>`,
     `Implementation model: <exact model>`, and
     `Reasoning effort: <effort>`.
+  - Never guess the model or the effort. In every mode, before writing the
+    description, run the `show-model` script for your agent once:
+
+    | You are | Run |
+    |---|---|
+    | Claude Code | `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.agents/skills/show-model/scripts/show_model.ps1 -Agent claude -Model <your exact model ID>` |
+    | Codex | `powershell -NoProfile -ExecutionPolicy Bypass -File ~/.agents/skills/show-model/scripts/show_model.ps1 -Agent codex` |
+
+    - Copy the values after `model:` and `effort:` from its output line
+      unchanged, whatever they are. For example,
+      `🧠 model: claude-opus-5-6 / effort: high` gives
+      `Implementation model: claude-opus-5-6` and `Reasoning effort: high`.
+    - If the command fails or prints no such line, do not stop: write
+      `Reasoning effort: unknown`, and as `Implementation model:` your exact
+      model ID if you know it, otherwise `unknown`.
+    - The output line does not need to appear in your reply to the user.
+  - When you update an existing pull request, leave these three lines as they
+    are.
 - After a review: reply to the review comment, stating how each finding was
   addressed (or why it was not). For each optional suggestion not adopted,
   explain why in the PR reply; do not create Issues automatically.
