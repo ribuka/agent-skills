@@ -47,7 +47,12 @@ PROMPT = """\
 Use the implement-review-merge skill in its default (Standalone) mode to \
 implement GitHub issue #{issue} through to merge, on the current branch \
 `{branch}`. Nobody is watching this session: whenever the skill says to stop \
-and ask the user, do not wait for an answer; stop instead. End your final \
+and ask the user, do not wait for an answer; stop instead. This session never \
+asks the user anything and never calls a question tool: wherever the skill says \
+to ask, it stops with `implement-result: stopped <reason>`. At **Review limit \
+reached**, it runs only the `limit <pr>` diagnosis, writes it whole in the final \
+message, and stops with \
+`implement-result: stopped review limit reached, recommend=<value>`. End your final \
 message with exactly one line, either `implement-result: merged <pull request URL>` \
 when the pull request is merged, or `implement-result: stopped <one-line reason>` \
 otherwise."""
