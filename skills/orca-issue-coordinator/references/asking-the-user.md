@@ -1,6 +1,7 @@
 # Asking the user
 
-Read this right before asking the user a question, together with `SKILL.md`
+Read this right before asking the user a question, and before handling the
+reply when it is no longer in this conversation, together with `SKILL.md`
 **Asking the user**, which holds the message's format and the rules that always
 apply. `<skill-dir>`, `<orca>`, and `<run-id>` mean the same as in `SKILL.md`.
 

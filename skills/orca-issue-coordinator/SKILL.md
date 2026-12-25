@@ -20,7 +20,7 @@ disable-model-invocation: false
 
 Procedures that only some Runs need are in `references/`. Read such a file
 when a step below or a script's `guide` output (an absolute path) sends you
-there. If you cannot read a file that a script names, do not repeat the
+there, and again when you need it after losing context. If you cannot read a file that a script names, do not repeat the
 operation; report it to the user with the error.
 
 ## 0. Check preconditions and resolve worker settings
@@ -908,7 +908,8 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   `AskUserQuestion`, `request_user_input_async`, or another input UI yourself.
   Before the Run exists (step 1), only write the message. In every other
   case, read
-  [Asking the user](references/asking-the-user.md) right before you ask: it
+  [Asking the user](references/asking-the-user.md) right before you ask, and
+  before you handle the reply if it is no longer in this conversation: it
   says how to open the chat, take the answer, and handle a reply that is not
   a choice.
 - Explain terms the user may not know (e.g. Git submodules) inside the

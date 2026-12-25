@@ -3,7 +3,7 @@
 Read this when a worker report contains `reviewer-quota-exhausted: <agent>`
 from `pr-cross-review`, or when a resume ([Waiting](waiting.md)) finds a
 recorded retry time that has passed.
-`<run-id>` and `<agent>` mean the same as in `SKILL.md`.
+`<quota-check>`, `<run-id>`, and `<agent>` mean the same as in `SKILL.md`.
 
 A reviewer quota failure with a known reset time is transient: the answer is
 always "retry after the reset", so do not ask the user.
@@ -43,8 +43,10 @@ always "retry after the reset", so do not ask the user.
    until the Run resumes.
 2. Run `review_status.sh <pr-number>` again and reconcile it with the
    checkpoint.
-3. Through the **Quota gate** (`SKILL.md` **Quota control**), and within the
-   interrupted phase's limit (`MAX_IMPL_WORKERS` or `MAX_MERGE_WORKERS`), start one fresh
+3. Whatever `QUOTA_CHECK` is, read [Quota check](quota-check.md) unless it is
+   still in this conversation, and do its **Setup** if that has not run in this
+   Run. After a READY `<quota-check>`, and within the interrupted phase's limit
+   (`MAX_IMPL_WORKERS` or `MAX_MERGE_WORKERS`), start one fresh
    worker for the interrupted phase in the PR's worktree, with the model and
    effort of that phase, through `start_worker.py` (`SKILL.md` **Starting
    workers**) with these arguments:

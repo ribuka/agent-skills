@@ -2,8 +2,9 @@
 
 Read this before the first `<quota-check>` of a Run: with `QUOTA_CHECK: true`
 when `resolve_config.py` prints `quota-check-guide:`, with `false` when
-[Quota pause](quota-pause.md) says so. `<quota-check>` means the same as in
-`SKILL.md` **Quota control**.
+[Quota pause](quota-pause.md) or
+[Reviewer quota retry](review-quota-retry.md) says so. `<quota-check>` means
+the same as in `SKILL.md` **Quota control**.
 
 - **Setup, once per Run:** right after creating the Orchestration Run (its ID
   is `<run-id>`), load `quota-guard` once and run the first `<quota-check>`.

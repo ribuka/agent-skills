@@ -39,6 +39,9 @@ terminal or chat) when a worker reports. Never wait in a tool call:
   (`orca_session_id:<session-id>`). Then record it and follow **After asking**
   in [Asking the user](asking-the-user.md). Otherwise (e.g. a second answer)
   change nothing and do not reply.
+- A reply the user writes here to a question whose `question:` line has
+  `answer=pending`: follow **After asking** in
+  [Asking the user](asking-the-user.md) before you act on it.
 - `question`: answer it with `<orca> orchestration reply --id <message-id> --body "<answer>"`
   following `SKILL.md` **Answering worker questions**.
 - `escalation` whose payload has `failureKind=usageLimitReached`: the
