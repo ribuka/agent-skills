@@ -53,7 +53,11 @@ that is not a section of this file is defined in the file listed with it:
   `PAUSED_QUOTA`, do only this instead: send `worker_done --outcome failed`
   with these two lines in its body, each on its own line, and end:
   `worker-quota-paused: <the quota JSON from the denial, unchanged>` and
-  `context-tokens: unknown`.
+  `context-tokens: unknown`. When this happens on reading a file again after
+  the work started, never stop mid-rebase: first run the `--abort` of a rebase,
+  merge, or cherry-pick in progress (e.g. `git rebase --abort`), and add the
+  handoff fields you know and the work left, including what you aborted, to
+  the body.
 
 ## Workflow
 

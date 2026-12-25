@@ -633,7 +633,8 @@ def test_worker_reads_its_files_first_and_knows_what_to_do_when_the_quota_denies
     denied = _between(modes, "- When reading a worker file is denied", "\n\n")
     for phrase in ("`PAUSED_QUOTA`", "`worker_done --outcome failed`",
                    "`worker-quota-paused: <the quota JSON from the denial, unchanged>`",
-                   "`context-tokens: unknown`"):
+                   "`context-tokens: unknown`", "after the work started, never stop mid-rebase",
+                   "`git rebase --abort`", "the work left"):
         assert phrase in denied, phrase
     assert "**Quota pause:**" in WORKER_MD.read_text(encoding="utf-8")
 
