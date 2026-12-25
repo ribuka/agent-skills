@@ -42,13 +42,16 @@ stop() {
     if [ -n "${!:-}" ]; then
         kill -TERM "$!" 2>/dev/null || true
         wait "$!" 2>/dev/null || true
+        # What it was waiting for, which would keep the caller's pipes open.
+        kill -TERM -- "-$!" 2>/dev/null || true
     fi
     exit "$1"
 }
 
 # The script itself only runs the rest of this file and reports a failure. The
 # rest runs in the background with `wait`, so that a signal stops it at once at
-# any point: bash delays a trap until a foreground command ends.
+# any point: bash delays a trap until a foreground command ends. Job control
+# gives it its own process group, for stop.
 if [ "${#BASH_SOURCE[@]}" -eq 1 ]; then
     failure_kind_file=""
     trap 'rm -f -- ${failure_kind_file:+"$failure_kind_file"} || true' EXIT
@@ -57,8 +60,10 @@ if [ "${#BASH_SOURCE[@]}" -eq 1 ]; then
     failure_kind_file=$(mktemp) || { report_failure not-started; exit 1; }
     echo not-started >"$failure_kind_file"
     status=0
+    set -m
     # shellcheck source=/dev/null
-    (source "${BASH_SOURCE[0]}" "$@") &
+    (set +m; source "${BASH_SOURCE[0]}" "$@") </dev/null &
+    set +m
     wait "$!" || status=$?
     case "$status" in
         0 | 75) ;;
@@ -138,7 +143,8 @@ cleanup() {
     fi
     rm -f -- ${log_file:+"$log_file"} ${prompt_file:+"$prompt_file"}
 }
-trap cleanup EXIT
+# A failing cleanup must not change the exit status.
+trap 'cleanup || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -163,7 +169,7 @@ runner_pid=""
 report_posted_review "$repo" "$pr_number" "$reviewer" || status=$?
 case "$status" in
     0)
-        remove_body_file
+        remove_body_file || true
         exit 0
         ;;
     1) echo not-posted >"$failure_kind_file" ;;

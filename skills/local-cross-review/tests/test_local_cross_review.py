@@ -720,7 +720,8 @@ long_reviewer() {
 codex() { long_reviewer; }
 export -f long_reviewer codex
 
-bash "$@" >"$TMPDIR/../script-stdout" 2>"$TMPDIR/../script-stderr" &
+bash "$@" >"$TMPDIR/../script-stdout" \
+    2> >(cat >"$TMPDIR/../script-stderr"; : >"$TMPDIR/../pipe-closed") &
 script_pid=$!
 for _ in $(seq 150); do
     [ -s "$FAKE_CAPTURE_FILE" ] && break
@@ -733,6 +734,7 @@ echo "status: $?"
 before=$(cat "$FAKE_CAPTURE_FILE")
 sleep 1.5
 [ "$before" = "$(cat "$FAKE_CAPTURE_FILE")" ] && echo "reviewer stopped"
+[ -f "$TMPDIR/../pipe-closed" ] && echo "pipe closed"
 exit 0
 """
 
@@ -742,7 +744,7 @@ def test_terminating_the_script_stops_the_reviewer(repo: Repo, monkeypatch: pyte
     monkeypatch.setitem(globals(), "HARNESS", TERMINATE_HARNESS)
     result = repo.review()
 
-    assert result.stdout == "status: 143\nreviewer stopped\n", result.stdout + result.stderr
+    assert result.stdout == "status: 143\nreviewer stopped\npipe closed\n", result.stdout + result.stderr
     assert (repo.files / "script-stdout").read_text(encoding="utf-8") == ""
     assert list((repo.files / "temp").iterdir()) == []
 
@@ -750,7 +752,7 @@ def test_terminating_the_script_stops_the_reviewer(repo: Repo, monkeypatch: pyte
 def test_terminating_the_script_before_the_launch_stops_at_once(
     repo: Repo, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """TERM during a slow check does not wait for the check, and reports no failure kind."""
+    """TERM during a slow check ends the check too, so the caller's pipe closes; no kind is reported."""
     monkeypatch.setitem(globals(), "HARNESS", TERMINATE_HARNESS)
     result = repo.review(setup=(
         'git() { case "$*" in *" status "*) echo waiting >"$FAKE_CAPTURE_FILE"; sleep 20; '
@@ -758,9 +760,20 @@ def test_terminating_the_script_before_the_launch_stops_at_once(
     ))
 
     assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert "pipe closed\n" in result.stdout
     assert repo.prompt() == "waiting\n"
     assert (repo.files / "script-stdout").read_text(encoding="utf-8") == ""
     assert list((repo.files / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_failed_removal_of_files_keeps_the_exit_status(repo: Repo, exit_code: int) -> None:
+    """After the review, an `rm` that fails (e.g. a locked file) neither hides a success nor changes a failure."""
+    result = repo.review(exit_code=exit_code, setup=(
+        'rm() { command rm "$@"; [ "$1" != "-rf" ] || [ ! -f "$FAKE_CAPTURE_FILE" ]; }; export -f rm'
+    ))
+    expected = f"review-saved: {FIRST}\nreview-count: 1/3\n{FINDINGS}\n" if exit_code == 0 else failure("other")
+    assert (result.returncode, result.stdout) == (exit_code, expected), result.stderr
 
 
 def test_changes_by_the_reviewer_are_warned_about(repo: Repo) -> None:

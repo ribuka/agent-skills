@@ -2184,7 +2184,8 @@ claude() { long_reviewer; }
 codex() { long_reviewer; }
 export -f long_reviewer claude codex
 
-bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS >"$REVIEW_STDOUT_FILE" 2>"$REVIEW_CAPTURE_FILE" &
+bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS >"$REVIEW_STDOUT_FILE" \
+    2> >(cat >"$REVIEW_CAPTURE_FILE"; : >"$REVIEW_CAPTURE_FILE.closed") &
 script_pid=$!
 for _ in $(seq 150); do
     [ -s "$REVIEW_HEARTBEAT_FILE" ] && break
@@ -2197,6 +2198,7 @@ echo "status: $?"
 before=$(cat "$REVIEW_HEARTBEAT_FILE")
 sleep 1.5
 [ "$before" = "$(cat "$REVIEW_HEARTBEAT_FILE")" ] && echo "reviewer stopped"
+[ -f "$REVIEW_CAPTURE_FILE.closed" ] && echo "pipe closed"
 exit 0
 """
 
@@ -2211,7 +2213,7 @@ def test_terminating_the_script_stops_the_reviewer(
     result = run_review_script(tmp_path, target, post_comment=False)
 
     assert "status: 143\n" in result.stdout, result.stdout + result.stderr
-    assert "reviewer stopped\n" in result.stdout
+    assert "reviewer stopped\npipe closed\n" in result.stdout
     assert (tmp_path / "script-stdout").read_text(encoding="utf-8") == ""
     assert list((tmp_path / "temp").iterdir()) == []
 
@@ -2226,7 +2228,7 @@ export -f gh
 def test_terminating_the_script_before_the_launch_stops_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
 ) -> None:
-    """TERM during a slow GitHub lookup does not wait for the lookup, and reports no failure kind."""
+    """TERM during a slow GitHub lookup ends the lookup too, so the caller's pipe closes; no kind is reported."""
     harness = TERMINATE_HARNESS.replace('\nbash "$REVIEW_SCRIPT"', f'\n{SLOW_LOOKUP}\nbash "$REVIEW_SCRIPT"', 1)
     monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", harness)
     heartbeat = tmp_path / "heartbeat"
@@ -2234,9 +2236,27 @@ def test_terminating_the_script_before_the_launch_stops_at_once(
     result = run_review_script(tmp_path, target, post_comment=False)
 
     assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert "pipe closed\n" in result.stdout
     assert heartbeat.read_text(encoding="utf-8") == "waiting\n"
     assert (tmp_path / "script-stdout").read_text(encoding="utf-8") == ""
     assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_failed_removal_of_files_keeps_the_exit_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int
+) -> None:
+    """After the review, an `rm` that fails (e.g. a locked file) neither hides a success nor changes a failure."""
+    failing_rm = 'rm() { command rm "$@"; [ ! -f "$REVIEW_STATE_FILE" ] || [ "$#" -le 2 ]; }; export -f rm'
+    harness = REVIEW_HARNESS.replace('\nbash "$REVIEW_SCRIPT"', f'\n{failing_rm}\nbash "$REVIEW_SCRIPT"', 1)
+    monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", harness)
+    result = run_review_script(tmp_path, "codex", post_comment=True, reviewer_exit_code=exit_code)
+
+    assert result.returncode == exit_code, result.stderr
+    if exit_code == 0:
+        assert "review-posted:" in result.stdout and "review-failure:" not in result.stdout
+    else:
+        assert_failure(tmp_path, "other")
 
 
 def test_docs_name_the_failure_lines_and_every_kind() -> None:
