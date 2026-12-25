@@ -12,6 +12,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
 CONFIG = SKILL_DIR / "config.conf"
 REFERENCES = SKILL_DIR / "references"
+CAUSE_AND_FILING = REFERENCES / "cause-and-filing.md"
 
 CONFIG_KEYS = (
     "ISSUE_LABEL",
@@ -27,8 +28,8 @@ def _flat(path: Path) -> str:
     return " ".join(path.read_text(encoding="utf-8").split())
 
 
-def _step(number: int) -> str:
-    body = re.split(rf"### {number}\. ", _flat(SKILL_MD), maxsplit=1)[1]
+def _step(number: int, path: Path = SKILL_MD) -> str:
+    body = re.split(rf"### {number}\. ", _flat(path), maxsplit=1)[1]
     return re.split(r"### \d+\. ", body, maxsplit=1)[0]
 
 
@@ -80,6 +81,8 @@ def test_step_4_stops_without_a_signal_before_local_tests() -> None:
         assert signal in judge
     assert "If none is present, report the measurement and \"no signal\" and stop here" in judge
     assert "run no tests locally and file nothing" in judge
+    assert "Only when step 4 found at least one signal, read [cause-and-filing.md]" \
+        in _flat(SKILL_MD)
     signals = _flat(REFERENCES / "signals.md")
     for heading in ("## 1. Growing", "## 2. Structural imbalance", "## 3. Near timeout"):
         assert heading in signals
@@ -91,12 +94,13 @@ def test_arguments_skip_their_steps() -> None:
     assert "| `--dry-run` | Skip filing and implementing (steps 7 and 9)" in inputs
     assert "Skip with `--measure-only`." in _step(2)
     assert "With `--measure-only`, report only the Measurement section" in _step(3)
-    assert "Skip with `--dry-run`" in _step(7)
+    assert "Skip with `--dry-run`" in _step(7, CAUSE_AND_FILING)
     assert "Skip with `--dry-run` or when no issue was filed." in _step(9)
 
 
 def test_local_profiling_uses_a_work_directory_and_removes_it() -> None:
-    cause = _step(5)
+    assert "work_dir.py" not in _flat(SKILL_MD)
+    cause = _step(5, CAUSE_AND_FILING)
     assert "If `LOCAL_PROFILING` is `true`" in cause
     assert ("`uv run --no-project ~/.agents/skills/ci-trimmer/scripts/work_dir.py create "
             "--ref origin/<default-branch>`") in cause
@@ -107,12 +111,23 @@ def test_local_profiling_uses_a_work_directory_and_removes_it() -> None:
     assert "CI numbers for every estimate in seconds" in cause
 
 
-def test_step_9_runs_the_unattended_runner_with_the_ci_trimmer_prefix() -> None:
-    implement = _step(9)
+def test_skill_md_leaves_starting_the_implementation_to_the_guide() -> None:
+    text = SKILL_MD.read_text(encoding="utf-8")
+    for command in ("implement_issues.py", "agent launch"):
+        assert command not in text
+    assert "`IMPLEMENT_GUIDE`" in _step(9)
+    assert "implement_issues.py" not in _flat(REFERENCES / "implement-orca.md")
+    assert "agent launch" not in _flat(REFERENCES / "implement-new-session.md")
+
+
+def test_implementation_modes() -> None:
+    new_session = _flat(REFERENCES / "implement-new-session.md")
     assert ("uv run --no-project ~/.agents/skills/implement-review-merge/scripts/"
-            "implement_issues.py") in implement
-    assert "--branch-prefix ci-trimmer --detach" in implement
-    assert "Use the orca-issue-coordinator skill to coordinate GitHub issues" in implement
+            "implement_issues.py") in new_session
+    assert "--branch-prefix ci-trimmer --detach" in new_session
+    orca = _flat(REFERENCES / "implement-orca.md")
+    assert "<orca> agent launch --agent <claude|codex> --surface terminal --json" in orca
+    assert "Use the orca-issue-coordinator skill to coordinate GitHub issues" in orca
 
 
 def test_candidate_kinds_and_marker() -> None:

@@ -9,7 +9,10 @@ empty value, a line without `=`, or an invalid value is an error naming the
 file and line.
 
 Output (exit 0): one `KEY=value` line per setting, in a fixed order, or with
---json an object {KEY: {"value": ..., "source": <file path>}}. Exit 1 with
+--json an object {KEY: {"value": ..., "source": <file path>}}. Without --json,
+when IMPLEMENT_FILED_ISSUES is true, one more line follows:
+`IMPLEMENT_GUIDE=<absolute path>`, the reference file (`/`-separated) on how to
+implement with the chosen IMPLEMENT_WITH. It is not a config key. Exit 1 with
 `error: ...` on stderr when a file is unreadable or invalid.
 """
 
@@ -27,6 +30,7 @@ CONFIG_KEYS = ("MAX_SESSIONS", "MAX_PARALLEL_READERS", "MAX_ISSUES_PER_RUN", "IS
                "CONFIRM_BEFORE_PUBLISH", "IMPLEMENT_FILED_ISSUES", "IMPLEMENT_WITH")
 CONFIG_FILES = ("config.conf", "config.local.conf")
 SKILL_DIR = Path(__file__).resolve().parent.parent
+REFERENCES_DIR = SKILL_DIR / "references"
 
 
 class ConfigError(Exception):
@@ -111,6 +115,9 @@ def main() -> int:
     else:
         for key, (value, _source) in resolved.items():
             print(f"{key}={value}")
+        if resolved["IMPLEMENT_FILED_ISSUES"][0] == "true":
+            guide = REFERENCES_DIR / f"implement-{resolved['IMPLEMENT_WITH'][0]}.md"
+            print(f"IMPLEMENT_GUIDE={guide.as_posix()}")
     return 0
 
 

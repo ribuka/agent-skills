@@ -11,9 +11,10 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
 CONFIG = SKILL_DIR / "config.conf"
-CANDIDATE = SKILL_DIR / "references" / "candidate.md"
-TRIAGE = SKILL_DIR / "references" / "triage.md"
-REPORT = SKILL_DIR / "references" / "report.md"
+REFERENCES = SKILL_DIR / "references"
+CANDIDATE = REFERENCES / "candidate.md"
+TRIAGE = REFERENCES / "triage.md"
+REPORT = REFERENCES / "report.md"
 
 CONFIG_KEYS = (
     "MAX_ISSUES_PER_RUN",
@@ -121,7 +122,7 @@ def test_scan_is_read_only_and_implementation_is_gated() -> None:
     assert "read-only on the code" in rules
     assert "only when `IMPLEMENT_FILED_ISSUES` is `true`" in rules
     assert "### 8. Implement (only when `IMPLEMENT_FILED_ISSUES` is `true`)" in _flat(SKILL_MD)
-    assert "Skip this step with `--dry-run`" in _step(8)
+    assert "Skip this step with `--dry-run` or when no issue was filed" in _step(8)
 
 
 def test_every_candidate_is_refined_at_filing_without_interview() -> None:
@@ -143,10 +144,18 @@ def test_refine_issue_body_file_is_the_only_temporary_file_exception() -> None:
         assert phrase in filing
 
 
+def test_skill_md_leaves_starting_the_implementation_to_the_guide() -> None:
+    text = SKILL_MD.read_text(encoding="utf-8")
+    for command in ("implement_issues.py", "agent launch"):
+        assert command not in text
+    assert "`IMPLEMENT_GUIDE`" in _step(8)
+    assert "implement_issues.py" not in _flat(REFERENCES / "implement-orca.md")
+    assert "agent launch" not in _flat(REFERENCES / "implement-new-session.md")
+
+
 def test_implementation_modes() -> None:
-    implement = _step(8)
     assert "same-session" not in SKILL_MD.read_text(encoding="utf-8")
-    new_session = implement.split("**`new-session` (default):**", 1)[1].split("**`orca`:**", 1)[0]
+    new_session = _flat(REFERENCES / "implement-new-session.md")
     for phrase in ("detached, and do not wait for it", "one at a time",
                    "implement-review-merge skill in Standalone mode",
                    "`detoxer/issue-<number>`", "its own git worktree",
@@ -159,7 +168,7 @@ def test_implementation_modes() -> None:
                    "`started: <pid>`", "`summary: <path>`", "exit 1",
                    "this session's work ends here"):
         assert phrase in new_session
-    orca = implement.split("**`orca`:**", 1)[1]
+    orca = _flat(REFERENCES / "implement-orca.md")
     for phrase in ("a new Orca agent that runs the orca-issue-coordinator skill",
                    "do not wait for it", "`ORCA_CLI_COMMAND`",
                    "<orca> agent launch --agent <claude|codex> --surface terminal --json",

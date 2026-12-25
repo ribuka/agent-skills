@@ -64,8 +64,10 @@ uv run --no-project ~/.agents/skills/detoxer/scripts/resolve_config.py
 ```
 
 It prints one `KEY=value` line per setting (`--json` adds each value's
-source file). Exit 1 means a file is invalid: report its `error:` line and
-stop without scanning.
+source file). When `IMPLEMENT_FILED_ISSUES` is `true`, one more line,
+`IMPLEMENT_GUIDE=<absolute path>`, names the file that step 8 follows; it is
+not a setting, and `--json` leaves it out. Exit 1 means a file is invalid: report
+its `error:` line and stop without scanning.
 
 | Key | Meaning |
 |-----|---------|
@@ -206,39 +208,10 @@ Skip this step with `--dry-run` or when no issue was filed. Otherwise
 implement the filed issues by `IMPLEMENT_WITH`, highest score first
 (issues split from one candidate in the order refine-issue created them).
 
-**`new-session` (default):** start the unattended runner of the
-implement-review-merge skill, detached, and do not wait for it. It
-implements the issues one at a time in the given order, each in a new
-unattended session of the agent running this one (`claude` or `codex`)
-that runs the implement-review-merge skill in Standalone mode, on a new branch `detoxer/issue-<number>` from the latest
-`origin/<default-branch>`, in its own git worktree (this checkout is not
-touched). It stops at the first issue that is not merged and comments the
-reason on that issue; the rest stay filed and not started.
+Also skip it when the user asked for this run not to implement (e.g. to stop at
+filing, "起票まで"), even when `IMPLEMENT_GUIDE` was printed.
 
-```bash
-uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py \
-  --agent <claude|codex> --base <default-branch> --branch-prefix detoxer --detach \
-  --issues <number> <number> ...
-```
-
-It prints `started: <pid>` and `summary: <path>` (the run summary, written
-when the run ends) and exits 0; exit 1 means nothing was started (`error:`
-on stderr). Report the two lines; this session's work ends here.
-
-**`orca`:** hand the filed issues to a new Orca agent that runs the
-orca-issue-coordinator skill as the Coordinator (its workers implement them
-in parallel and it merges them one at a time), and do not wait for it.
-Select the Orca executable as the orca-cli skill says (`ORCA_CLI_COMMAND`
-if set, otherwise `orca`), then start the agent running this one
-(`claude` or `codex`) in this checkout, as a terminal: the Coordinator must
-run in an Orca terminal.
-
-```bash
-<orca> agent launch --agent <claude|codex> --surface terminal --json \
-  --prompt "Use the orca-issue-coordinator skill to coordinate GitHub issues #<number> #<number> ... through to merge."
-```
-
-The handoff is done when `result.launch.prompt.outcome` is `journaled` or
-`handed-to-terminal`: report the agent handle (`result.launch.outcome.handle`)
-and the issue numbers; this session's work ends here. If the launch fails
-(e.g. Orca is not running), report its error; the issues stay filed.
+Read the file `IMPLEMENT_GUIDE` names (printed with the settings) and follow it.
+Read it again if its content is lost from the conversation (e.g. by
+compaction). If it cannot be read, start nothing, and report the error and that
+the issues stay filed.

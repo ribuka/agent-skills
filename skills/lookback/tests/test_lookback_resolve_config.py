@@ -114,3 +114,42 @@ def test_main_json_has_typed_values(skill_dir: Path, monkeypatch: pytest.MonkeyP
     assert data["IMPLEMENT_FILED_ISSUES"] == {"value": True,
                                               "source": str(skill_dir / "config.local.conf")}
     assert data["IMPLEMENT_WITH"]["value"] == "new-session"
+
+
+@pytest.mark.parametrize("implement_with", ["new-session", "orca"])
+def test_main_prints_the_guide_of_the_chosen_implementation(
+        skill_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        implement_with: str) -> None:
+    _write_local(skill_dir, f"IMPLEMENT_FILED_ISSUES=true\nIMPLEMENT_WITH={implement_with}\n")
+    assert _run_main(monkeypatch, skill_dir) == 0
+    lines = capsys.readouterr().out.splitlines()
+    guide = SKILL_DIR / "references" / f"implement-{implement_with}.md"
+    assert guide.is_file()
+    assert [line for line in lines if line.startswith("IMPLEMENT_GUIDE=")] \
+        == [f"IMPLEMENT_GUIDE={guide.as_posix()}"]
+    assert lines[-1].startswith("IMPLEMENT_GUIDE=")
+
+
+@pytest.mark.parametrize("implement_with", ["new-session", "orca"])
+def test_main_prints_no_guide_when_not_implementing(
+        skill_dir: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+        implement_with: str) -> None:
+    _write_local(skill_dir, f"IMPLEMENT_FILED_ISSUES=false\nIMPLEMENT_WITH={implement_with}\n")
+    assert _run_main(monkeypatch, skill_dir) == 0
+    assert "IMPLEMENT_GUIDE" not in capsys.readouterr().out
+
+
+def test_json_leaves_out_the_guide(skill_dir: Path, monkeypatch: pytest.MonkeyPatch,
+                                   capsys: pytest.CaptureFixture[str]) -> None:
+    _write_local(skill_dir, "IMPLEMENT_FILED_ISSUES=true\n")
+    assert _run_main(monkeypatch, skill_dir, "--json") == 0
+    assert set(json.loads(capsys.readouterr().out)) == set(resolve_config.CONFIG_KEYS)
+
+
+def test_guide_is_not_a_config_key(skill_dir: Path, monkeypatch: pytest.MonkeyPatch,
+                                   capsys: pytest.CaptureFixture[str]) -> None:
+    _write_local(skill_dir, "IMPLEMENT_FILED_ISSUES=true\nIMPLEMENT_GUIDE=/tmp/guide.md\n")
+    assert _run_main(monkeypatch, skill_dir) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "unknown key: IMPLEMENT_GUIDE" in captured.err

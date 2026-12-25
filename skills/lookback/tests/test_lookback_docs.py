@@ -13,6 +13,7 @@ from pathlib import Path
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILL_MD = SKILL_DIR / "SKILL.md"
 CONFIG = SKILL_DIR / "config.conf"
+REFERENCES = SKILL_DIR / "references"
 
 CONFIG_KEYS = (
     "MAX_SESSIONS",
@@ -86,9 +87,17 @@ def test_dry_run_skips_filing_and_implementing() -> None:
             "report every finding as unfiled. |") in _section("Inputs")
 
 
+def test_skill_md_leaves_starting_the_implementation_to_the_guide() -> None:
+    text = SKILL_MD.read_text(encoding="utf-8")
+    for command in ("implement_issues.py", "agent launch"):
+        assert command not in text
+    assert "`IMPLEMENT_GUIDE`" in _step(8)
+    assert "implement_issues.py" not in _flat(REFERENCES / "implement-orca.md")
+    assert "agent launch" not in _flat(REFERENCES / "implement-new-session.md")
+
+
 def test_implementation_modes() -> None:
-    implement = _step(8)
-    new_session = implement.split("**`new-session` (default):**", 1)[1].split("**`orca`:**", 1)[0]
+    new_session = _flat(REFERENCES / "implement-new-session.md")
     for phrase in ("detached, and do not wait for it", "one at a time",
                    "implement-review-merge skill in Standalone mode",
                    "`lookback/issue-<number>`", "its own git worktree",
@@ -100,7 +109,7 @@ def test_implementation_modes() -> None:
                    "`started: <pid>`", "`summary: <path>`", "exit 1",
                    "the issues stay filed", "this session's work ends here"):
         assert phrase in new_session
-    orca = implement.split("**`orca`:**", 1)[1]
+    orca = _flat(REFERENCES / "implement-orca.md")
     for phrase in ("a new Orca agent that runs the orca-issue-coordinator skill",
                    "do not wait for it", "`ORCA_CLI_COMMAND`",
                    "<orca> agent launch --agent <claude|codex> --surface terminal --json",

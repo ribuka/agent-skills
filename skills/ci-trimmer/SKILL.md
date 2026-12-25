@@ -46,8 +46,10 @@ uv run --no-project ~/.agents/skills/ci-trimmer/scripts/resolve_config.py
 ```
 
 It prints one `KEY=value` line per setting (`--json` adds each value's
-source file). Exit 1 means a file is invalid: report its `error:` line and
-stop.
+source file). When `IMPLEMENT_FILED_ISSUES` is `true`, one more line,
+`IMPLEMENT_GUIDE=<absolute path>`, names the file that step 9 follows; it is
+not a setting, and `--json` leaves it out. Exit 1 means a file is invalid: report
+its `error:` line and stop.
 
 | Key | Meaning |
 |-----|---------|
@@ -101,67 +103,15 @@ growing (`growing=yes`), a structural imbalance, or a near timeout. If none
 is present, report the measurement and "no signal" and stop here: run no
 tests locally and file nothing.
 
-### 5. Find the cause
+### 5-7. Find the cause, triage, and file (only with a signal)
 
-Investigate the critical job:
-
-- For a test job, rerun `ci_durations.py` with `--pytest-summary <job>` and
-  compare how the test count and the test time grew.
-- If `LOCAL_PROFILING` is `true`, create a work directory with a detached
-  worktree of the default branch, from the repository's working directory:
-  `uv run --no-project ~/.agents/skills/ci-trimmer/scripts/work_dir.py create --ref origin/<default-branch>`.
-  It prints `work_dir: <path>` (`<work-dir>`), `checkout: <path>`, and
-  `commit: <sha>`; exit 1 (`error:`) leaves nothing behind. In that
-  checkout, run the tests as the repository's own rules say (AGENTS.md and
-  the docs it names), adding `--durations=0 --durations-min=0`, save the
-  output in `<work-dir>`, and sum it:
-  `uv run --no-project ~/.agents/skills/ci-trimmer/scripts/pytest_durations.py [--top <n>] <output-file> ...`.
-  Keep every temporary file (output, a profiling plugin) in `<work-dir>`.
-  Finally, also after an error, remove it:
-  `uv run --no-project ~/.agents/skills/ci-trimmer/scripts/work_dir.py remove <work-dir>`
-  (exit 0 `removed:`/`absent:`; 1 `failed:` and 2 `refused:` go into the
-  report).
-- If `LOCAL_PROFILING` is `false`, use only the CI logs (their
-  `--durations` lines, if present).
-- For a test runner other than pytest, read the runner's own timing report
-  and sum it the same way, without a script.
-- Local and CI speeds differ: use local numbers only for shares (which file
-  takes what part) and CI numbers for every estimate in seconds.
-
-### 6. Triage
-
-Start from the remedies in [remedies.md](references/remedies.md) and judge
-the candidates with [triage.md](references/triage.md):
-
-- Drop a candidate that does not shorten the critical job, one whose
-  expected saving is below the critical job's recent `max - min`, and one
-  whose workflow or tests an open pull request (`gh pr list`) already
-  changes.
-- A candidate that removes what a test verifies is never filed: report it
-  as unfiled because what is verified would change.
-- Rate the rest Benefit, Cost, and Risk 1-3 and score
-  `benefit * 2 - cost - risk`.
-- Drop a candidate whose fingerprint
-  (`<kind>:<workflow-file>:<job-group>:<topic>`) matches an open issue or one
-  closed as not planned, and one with the same intent as a past issue.
-
-### 7. File
-
-Skip with `--dry-run`: every candidate goes to the report's unfiled
-candidates. Otherwise take the top `MAX_ISSUES_PER_RUN` candidates by
-score:
-
-- If `CONFIRM_BEFORE_PUBLISH` is `true`, ask for approval per candidate
-  with a multiple-choice question; drop the rejected ones.
-- `gh label create <ISSUE_LABEL> --description "Found by ci-trimmer" --force`.
-- Write the request from [candidate.md](references/candidate.md) (it holds
-  the before values from `ci_durations.py` and says that the acceptance
-  measurement runs on CI and is left as a pull request comment), and run
-  the refine-issue skill on it with `--no-interview`.
-- On each created issue: `gh issue edit <number> --add-label <ISSUE_LABEL>`,
-  append the fingerprint marker (`<!-- ci-trimmer fingerprint: ... -->`) to
-  its body with `gh issue edit <number> --body-file <file>`, and post the
-  record with `gh issue comment <number> --body-file <file>`.
+Only when step 4 found at least one signal, read
+[cause-and-filing.md](references/cause-and-filing.md), do its steps 5, 6, and 7,
+then go on to step 8. Those steps use [remedies.md](references/remedies.md),
+[triage.md](references/triage.md), and [candidate.md](references/candidate.md).
+Read any of these files again if its content is lost from the conversation (e.g.
+by compaction). If `cause-and-filing.md` cannot be read, file nothing, and
+report the measurement and the error.
 
 ### 8. Report
 
@@ -175,27 +125,12 @@ If `IMPLEMENT_FILED_ISSUES` is `false`, stop here.
 
 Skip with `--dry-run` or when no issue was filed.
 
-**`new-session` (default):** start the unattended runner of the
-implement-review-merge skill, detached, and do not wait for it:
+Also skip it when the user asked for this run not to implement (e.g. to stop at
+filing, "起票まで"), even when `IMPLEMENT_GUIDE` was printed.
 
-```bash
-uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py \
-  --agent <claude|codex> --base <default-branch> --branch-prefix ci-trimmer --detach \
-  --issues <number> <number> ...
-```
-
-`--agent` is the agent running this session. It prints `started: <pid>` and
-`summary: <path>`; report the two lines and end. Exit 1 means nothing was
-started: report its `error:` line; the issues stay filed.
-
-**`orca`:** select the Orca executable as the orca-cli skill says
-(`ORCA_CLI_COMMAND` if set, otherwise `orca`), then:
-
-```bash
-<orca> agent launch --agent <claude|codex> --surface terminal --json \
-  --prompt "Use the orca-issue-coordinator skill to coordinate GitHub issues #<number> #<number> ... through to merge."
-```
-
-When `result.launch.prompt.outcome` is `journaled` or `handed-to-terminal`,
-report the handle (`result.launch.outcome.handle`) and the issue numbers
-and end. If the launch fails, report its error; the issues stay filed.
+Read the file `IMPLEMENT_GUIDE` names (printed with the settings) and follow it:
+[implement-new-session.md](references/implement-new-session.md) or
+[implement-orca.md](references/implement-orca.md), by `IMPLEMENT_WITH`; do not
+read the other one. Read it again if its content is lost from the conversation
+(e.g. by compaction). If it cannot be read, start nothing, and report the error
+and that the issues stay filed.
