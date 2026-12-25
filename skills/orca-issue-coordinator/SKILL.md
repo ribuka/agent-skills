@@ -18,6 +18,11 @@ disable-model-invocation: false
 
 `<skill-dir>` below is the directory containing this file.
 
+Procedures that only some Runs need are in `references/`. Read such a file
+when a step below or a script's `guide` output (an absolute path) sends you
+there, and again when you need it after losing context. If you cannot read a file that a script names, do not repeat the
+operation; report it to the user with the error.
+
 ## 0. Check preconditions and resolve worker settings
 
 First identify this Coordinator's runtime as `<agent>` (`claude` or `codex`).
@@ -119,7 +124,8 @@ serial mode, set only by `--serial`), the
 `fresh-worker-context-tokens: <n>` resume threshold
 (`FRESH_WORKER_CONTEXT_TOKENS`, see **Quota control**), the
 `quota-check: <true|false>` switch of the Coordinator's own quota checks
-(`QUOTA_CHECK`, see **Quota control**), and each value's source
+(`QUOTA_CHECK`, see **Quota control**), followed only when it is `true` by
+`quota-check-guide: <path>`, the file to read now, and each value's source
 (argument > `<skill-dir>/config.local.conf` > `<skill-dir>/config.conf`).
 The tracked `config.conf` holds every default; the user's git-ignored
 `config.local.conf` beside it overrides single keys. Both use `KEY=value`
@@ -180,43 +186,16 @@ codes:
 - `3` unobserved: the task was typed in but the worker was not yet seen
   starting. Do not resend or abandon it; save the checkpoint and end the turn.
   Orca wakes you when it reports.
-- `1` failed (`failed`, or `outcome_unknown` otherwise): do not rerun. Read its
-  `failed-stage:`, `error:`, and `next:` lines and load Orca's
-  `references/recovery-and-cleanup.md`.
-- `2` invalid (no detailed receipt, or a field the decision needs is missing):
-  treat it as a failed start and do not rerun; reconcile with
-  `list_workers.py` (step 10) before anything else. When Orca returned an
-  error, its code and next steps follow as `error: <code>[: <message>]` and
-  `next: <step>` lines. When a `next:` line says how to fix the arguments
-  (such as a more exact selector) and the reconciliation shows no worker
-  started, start once more with the arguments fixed as it says; never
-  repeat the same arguments.
-- `4` launch mismatch: the worker runs with other launch preferences than
-  requested. Handle it like a provider rejection (below).
+- Any other code (`failed`, `invalid`, or `mismatch`): do not rerun the start
+  until you have read [Start failures](references/start-failures.md), which
+  the last line `guide: <path>` names; then do what it says.
 
 A ready receipt confirms launch preferences, not successful model execution.
 When resuming or inspecting a worker that has produced no assistant result,
 inspect bounded worker output for provider errors even if the worker list says
-live/working. A positive provider rejection blocks that attempt: load Orca's
-`references/recovery-and-cleanup.md`, stop the failed attempt with
-`worker-stop --dispatch <dispatch-id>` following its authority rules, report
-the blocker and ask the user for a supported model. Do not retry the rejected
-model or automatically fall back to another model. Silence alone is not
+live/working. When it shows a provider rejection, follow
+[Start failures](references/start-failures.md) too. Silence alone is not
 evidence of failure and does not authorize stopping.
-
-After three failed starts of one Task, Orca circuit-breaks it: stop automatic
-retries and report the failure. Never route around the breaker with a new Task
-or Run, and reopen the Task only when the user explicitly asks.
-
-If a `worker-start` fails with `Agent startup blocked: agent-update-prompt`,
-the agent CLI showed its update prompt in the worker terminal. Most likely
-Orca's default arguments for Codex lack `-c check_for_update_on_startup=false`;
-the precondition check does not look at them. Never answer the prompt by
-sending keys to the worker terminal (`<orca> terminal send`); its menu options
-change between versions. Stop dispatching, release the failed dispatch, and
-ask the user to add that argument to Codex's default arguments in Orca (or to
-update the agent CLI or dismiss the prompt). Retry the Task with `--retry-of`
-only after the user confirms.
 
 ## 1. Plan and dispatch
 
@@ -235,9 +214,9 @@ only after the user confirms.
    the Issues open now. Record it as `issues: #<n> #<n> ...` when saving the
    Run checkpoint in step 3; do not expand it by listing Issues again after
    resuming.
-3. Create one Orchestration Run. Then, before any dispatch, set up the
-   quota guard with this Run ID when `QUOTA_CHECK: true` (see **Quota
-   control**; skip the setup when `false`), and save the Run
+3. Create one Orchestration Run; its ID is `<run-id>`. Then, before any
+   dispatch, do the quota setup that the **Quota gate** (**Quota control**)
+   needs, if any, and save the Run
    checkpoint described in [Waiting](references/waiting.md). Then identify
    dependencies, overlapping areas, and potential conflicts:
    - **`PRE_DISPATCH_CHECK: true`:** before the first dispatch, start one
@@ -245,10 +224,8 @@ only after the user confirms.
      code and reports only a summary; do not open Issue bodies or
      investigate code yourself (step 17's check of follow-up candidates at
      the end of the Run is the only exception).
-     - Start it with `start_worker.py` (**Starting workers**). With
-       `QUOTA_CHECK: true`, start it right after a READY quota check, chained as
-       `<quota-check> && uv run --no-project <skill-dir>/scripts/start_worker.py --orca <orca> -- <arguments>`;
-       with `QUOTA_CHECK: false`, run only the `start_worker.py` command.
+     - Start it with `start_worker.py` (**Starting workers**) through the
+       **Quota gate**.
        Use exactly these arguments:
        `--spec "<brief>" --task-title "pre-dispatch check" --worktree current --agent <agent> --model <pre-dispatch-check-model> --effort <pre-dispatch-check-effort>`.
        The `<brief>` holds only the repository, the Issue numbers (split
@@ -459,8 +436,7 @@ only after the user confirms.
    dispatch the next Issue. Start each worker with `start_worker.py` (**Starting
    workers**) as step 4 decided for its Task: `--spec-file` for an independent
    Task, `--task <task_id>` for a Task created with `task-create`.
-   With `QUOTA_CHECK: true`, run the quota `check` before each
-   dispatch and dispatch only on READY (**Quota control**). Always pass `--agent <agent>` and the implementation
+   Pass each dispatch through the **Quota gate**. Always pass `--agent <agent>` and the implementation
    `--model` and `--effort` from step 0. Before any dispatch, check the
    checkpoint and live state for a dispatch already started for that Task and
    phase; never start a second one.
@@ -554,8 +530,7 @@ only after the user confirms.
     report, or CI is pending or empty on the current head, follow
     **Pending CI** in [Waiting](references/waiting.md) as steps 12 and 14
     say.
-    With `QUOTA_CHECK: true`, run the quota `check` after processing each
-    `worker_done`. To inspect
+    Pass the **Quota gate** after processing each `worker_done`. To inspect
     workers, list every worker of the Run, across all pages:
 
     ```bash
@@ -564,11 +539,13 @@ only after the user confirms.
 
     It reads `worker-list --json --full` page by page and prints one JSON row
     per worker (`dispatch`, `task`, `state`, `terminalState`, `liveness`,
-    `autoReleaseAt`, `next`), then `{"workers": <n>, "pages": <n>}`, and exits
+    `autoReleaseAt`, `unfoundTerminal`, `next`), then
+    `{"workers": <n>, "pages": <n>}`, and exits
     `0`. Exit `1` with `{"error": ...}` means the list is incomplete (a CLI
     error, malformed JSON, a missing field, or an incomplete host inventory):
     never read it as "no workers". When a row's `next` is not empty, follow
-    that command.
+    that command. When a row has `unfoundTerminal: true`, the last line also
+    has `"guide": "<path>"`, the file to follow for it in steps 11 and 17.
 11. Workers in an existing worktree (merge preparation, review retry) close
     on their own after `worker_done` (`autoReleaseAt`); do not release them.
     An Implementation worker runs in a new top-level worktree, which Orca
@@ -576,23 +553,14 @@ only after the user confirms.
     until the quota pause reference says so. After verifying any other
     `worker_done`, release it
     (`worker-release --dispatch <dispatch_id>`); merge preparation starts a
-    fresh worker. On `release_pending` or `release_unknown`, follow the
+    fresh worker. On `release_unknown`, first run `list_workers.py`
+    (step 10): when that worker's row has `unfoundTerminal: true`, follow
+    [Unfound terminal](references/unfound-terminal.md) instead of the
+    receipt. On `release_pending`, or `release_unknown` with
+    `unfoundTerminal: false`, follow the
     receipt's recovery action and Orca's `references/recovery-and-cleanup.md`;
     never close the terminal another way. Never release a worker the user
     kept open or took over.
-    An **unfound-terminal release** is a worker whose `list_workers.py` row
-    (step 10) has `state` `succeeded` or `failed`, `terminalState`
-    `release_unknown`, and `liveness` `unverifiable`: Orca no longer finds
-    the terminal it recorded, so no retry can prove the process gone. Tell
-    it apart by these three fields only, never by the receipt's `lastError`
-    text. When `worker-release` returns `release_unknown`, run
-    `worker-show --dispatch <dispatch_id> --json` once, as the receipt's
-    `next` says, then retry `worker-release` exactly once with a fresh
-    request ID (without `--retry-request`). If the worker is still an
-    unfound-terminal release, do not retry again: write
-    `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
-    on that Task's checkpoint entry, keep the Run going, and state it in one
-    line in that turn's final message.
 
 ## 3. Sequential merge
 
@@ -677,8 +645,8 @@ Use these checks in steps 12 and 14, against the current PR head:
       approved **Merge as is**: follow **Review limit reached** (**Rules**)
       too, instead of step 13.
 13. When a merge-preparation worker slot is free (within
-    `MAX_MERGE_WORKERS`; implementation workers do not count) and, with
-    `QUOTA_CHECK: true`, after a READY quota `check`, start a **new** worker for
+    `MAX_MERGE_WORKERS`; implementation workers do not count), start a
+    **new** worker through the **Quota gate** for
     **Orchestration worker / Merge preparation** mode in the PR's existing
     worktree, with `start_worker.py` (**Starting workers**) and these
     arguments, using the merge-preparation model and effort from step 0:
@@ -773,10 +741,8 @@ Use these checks in steps 12 and 14, against the current PR head:
       merge preparation (step 13) with the failure in the handoff, or block
       the PR and ask the user. Step 17 lists every rerun and counts it with
       the `local test failure:` reports of the same test.
-15. Merge the PR yourself only when all conditions are met and, with
-    `QUOTA_CHECK: true`, the quota `check` immediately before the merge is
-    READY: chain it as `<quota-check> && <command>` with the command below
-    (**Quota control**). With `QUOTA_CHECK: false`, run only the command.
+15. Merge the PR yourself only when all conditions are met, passing the
+    command below through the **Quota gate** immediately before the merge.
     When the latest handoff's `unmet/unverified acceptance criteria:` is not
     `none`, first write the draft comment as **Unmet or unverified acceptance
     criteria** says.
@@ -811,108 +777,11 @@ Use these checks in steps 12 and 14, against the current PR head:
     **起票候補** with the PR, the original Issue (closed by the merge), the
     summary, the reasons for proposing an Issue, and the draft comment URL.
     Do not ask whether to file it.
-17. Mark only confirmed merged Issues as complete. Report the
-    outcome and PR for each Issue.
-    List any open Issues outside the fixed set that you noticed during the
-    Run as outside this Run's scope, with their numbers and titles.
-    Collect each Issue handoff's `follow-up candidates:` (as saved in the
-    Run checkpoint) under **起票候補**, keeping each candidate's lines as
-    the worker reported them, including its `起票の価値:` line. Do not rate
-    candidates yourself; the worker that read the code did. Merge
-    `local test failure:` items with the same test ID into one entry stating
-    the count and the Issue numbers it came from, with the highest
-    `起票の価値:` among them. That count is the number of such reports plus
-    every CI rerun of the same test ID recorded in step 14 (`ci-reruns:`);
-    a rerun test with no such report gets its own entry, without a
-    `起票の価値:` line. Also list, without that line, every `outside-diff`
-    must finding of a PR merged with **Merge as is**, as recorded in the
-    checkpoint. Mark every `local test failure:` or rerun entry
-    whose total is two or more with "suggest filing an Issue", and still
-    list entries with a total of one. Do not create Issues; the user
-    decides which candidates to file.
-    Before writing **起票候補**, check every other follow-up candidate (a
-    review suggestion or a note from implementation; not a
-    `local test failure:` item) on the final `origin/main`, since a PR
-    merged later in the Run may have fixed or changed it. This check is an
-    exception to step 2's "do not investigate code" and covers nothing
-    else:
-    - Run `git fetch --prune origin` once, then check only the files,
-      identifiers, and wording the candidate names, with
-      `git grep <pattern> origin/main -- <path>` or
-      `git show origin/main:<path>` narrowed to the lines needed. Use at
-      most a few commands per candidate; never read a whole file, run
-      tests, or start a worker.
-    - When a candidate names nothing to check, state that it was not
-      checked.
-    - Only when the check confirmed the candidate no longer applies on the
-      final `origin/main`, replace its value line with
-      `起票の価値: 不要（<reason>）`, with the checked location (e.g. `<path>:<line>`) in the reason; keep
-      `不要` candidates in the list. Otherwise leave the worker's value.
-    - When candidates would be done by the same work, because a worker said
-      so or because different Issues reported them, say they can be filed as
-      one Issue, by their numbers in this list (e.g.
-      「1 と 5 は 1 件にまとめられます」).
-    - A `高` value changes nothing about filing: do not file it or ask
-      whether to file it.
-    Alongside them under **起票候補**, list every PR merged with remaining
-    criteria (**Unmet or unverified acceptance criteria**): the PR, the
-    original Issue and its state (closed by the merge), the summary, the
-    reasons for proposing an Issue, and the draft comment URL. Do not ask
-    whether to file them; file only what the user instructs, when
-    instructed.
-    Remove this Run's reservation, if any (**Run completion** in
-    [Waiting](references/waiting.md)).
-    Then end the Run. ORCA has no command that closes a Run; the Run ends
-    when no worker terminal still owes a decision. Run `list_workers.py`
-    (step 10) for the whole Run and reconcile every row: no worker may be
-    `active`; follow every non-empty `next`; release a `reclaimable` worker
-    nobody will use; report `release_pending` / `release_unknown` and
-    unresolved `stop_unknown` results as unresolved blockers, not as done,
-    except an unfound-terminal release (step 11). Run `worker-release`
-    exactly once for each unfound-terminal release: if it is released, treat
-    it as any released worker; if it is still an unfound-terminal release,
-    it does not block the Run's completion.
-    A worker the user kept open or took over stays open: name it in the
-    report as intentionally retained. Do not report the Run complete while
-    a release or an unknown state other than an unfound-terminal release
-    remains. When only unfound-terminal releases remain, report the Run
-    complete and list them separately under
-    **解放を確かめられなかった worker**, one item per worker with: the Issue
-    number, the dispatch ID, the absolute worktree path, the reason (Orca
-    no longer finds the terminal it recorded, so it cannot prove the
-    process is gone), and what the user should do (in the Orca UI, check
-    whether an agent terminal is still running in that worktree, and close
-    it if one is). If the checkpoint's `question-chats:` is not `none`,
-    say in one line that those chats' tabs can be closed (**Asking the user**).
-    Finally delete this Run's
-    files with these commands only, from the Coordinator's working
-    repository:
-    - Temporary directory:
-      `uv run --no-project <skill-dir>/scripts/cleanup_run.py --run-id <run-id>`.
-      It deletes only `tmp/<run-id>/` under the git top level of the current
-      directory and prints one JSON line `{"status": ..., "path": ...}`.
-      Exit `0`: removed or already absent; `1`: deletion failed, `path`
-      remains; `2`: refused (invalid Run ID, or the path resolves outside
-      `tmp/<run-id>/`), nothing deleted.
-    - Quota checkpoint (see **Quota control**):
-      `uv run --no-project ~/.agents/skills/quota-guard/scripts/quota_guard.py clear-checkpoint --provider <agent> --operation <run-id>`.
-      Exit `0`: deleted or already absent; `1`: deletion failed, `path`
-      remains; `2`: invalid Run ID, nothing deleted.
-    - If either command exits non-zero or is rejected (e.g. by an approval
-      policy), do not retry with another command (`rm -rf`, `Remove-Item`,
-      ...); report the remaining paths to the user.
-
-    Read the checkpoint's `skill-checkout-frozen:` value before running
-    `cleanup_run.py`. As the Run's very last command (so the two commands
-    above still run the pinned skill version), from the Coordinator's
-    working repository, run
-    `uv run --no-project <skill-dir>/scripts/local_main.py finish --frozen <sha|no>`
-    with that value. It restores a pinned skill checkout to its branch and
-    fast-forwards the working repository's local default branch to
-    `origin`. Report its `local-main:` result (`updated`, `up-to-date`, or
-    `skipped (<reason>)`, stating the reason). If it exits non-zero, do not
-    fix it with other commands; report the `error:` line and the same
-    `finish` command to the user.
+17. When no start, merge, or waiting Task is left, read and follow
+    [Run completion](references/run-completion.md): report the outcome, check
+    the follow-up candidates, reconcile every worker, and delete this Run's
+    files. Never create an Issue yourself, whatever the candidates are, and
+    delete the Run's temporary files only with `cleanup_run.py`.
 
 ## Quota control
 
@@ -920,45 +789,27 @@ Use the `quota-guard` skill (`~/.agents/skills/quota-guard`) to stop starting
 new work near the 5-hour limit. `<quota-check>` below means
 `uv run --no-project ~/.agents/skills/quota-guard/scripts/quota_guard.py check --provider <agent>`.
 
-`QUOTA_CHECK` (step 0) switches the Coordinator's own checks on or off:
+`QUOTA_CHECK` (step 0) switches the Coordinator's own checks on or off. Only
+the **Quota gate** decides what that changes in a step:
 
-- **`QUOTA_CHECK: true`:** follow every bullet below.
-- **`QUOTA_CHECK: false`:** do not run **Setup** or the **Boundaries**
-  checks (including the check on every resume), and in place of every
-  `<quota-check> && <command>`, run only `<command>`. Everything that starts
-  from a report that a limit was actually hit still applies exactly as with
-  `true`:
-  - a worker's `worker-quota-paused:` report and an `escalation` with
-    `failureKind=usageLimitReached` (**Workers stop themselves** and
-    **Workers stopped by the usage limit** below): follow the quota pause
-    reference, including every `<quota-check>` it runs. If **Setup** has not
-    run in this Run, do it first.
-  - a `reviewer-quota-exhausted` report: follow
-    [Reviewer quota retry](references/review-quota-retry.md) (**Rules**).
-  - the quota checkpoint's `clear-checkpoint` in step 17. A Run that never
-    paused has nothing to remove (`removed: false`).
-
-- **Setup, once per Run:** right after creating the Orchestration Run (its
-  ID is `<run-id>` below), load `quota-guard` once and run the first `<quota-check>`.
-  Claude Code first performs its documented `configure` setup using `uv run`;
-  Codex skips Claude setup and uses the live Codex provider. If that check already blocks,
-  pause as below; no worker has been dispatched yet. Do not reload the skill
-  or read snapshot history afterwards; only run `<quota-check>` and read its
-  one-line JSON result.
-- **Boundaries:** run `<quota-check>` before every Task dispatch, before
-  every merge-preparation dispatch, before every merge, after processing
-  each `worker_done`, and on every resume. Continue only on
-  READY. PAUSED_QUOTA and UNKNOWN block all new work (dispatch, merge
-  preparation, merge, re-dispatch).
-- **Judge READY by exit code only:** `<quota-check>` exits `0` only on
-  READY. Chain the gated command as `<quota-check> && <command>` so it runs
-  only on exit `0`. Never grep the JSON output to decide READY, and never
-  run the gated command on a separate line after the check.
-- **Tell blocked states apart by JSON:** on a non-zero exit, read the
-  `state` field of the one-line JSON result to tell PAUSED_QUOTA from
-  UNKNOWN. Do not rely on the specific non-zero code: PowerShell
-  `-Command` (used by Codex) reports any failing native command as `1`.
-  A non-zero exit without a parseable `state` counts as UNKNOWN.
+- **Quota gate:** a step that passes `<command>` through this gate runs it
+  this way. A step can also pass the gate without a command.
+  - **`QUOTA_CHECK: true`:** follow [Quota check](references/quota-check.md),
+    the file that `quota-check-guide:` names (step 0), from its **Setup** on:
+    run `<quota-check> && <command>`, or only `<quota-check>` without a
+    command, and go on only on READY.
+  - **`QUOTA_CHECK: false`:** run only `<command>`, or nothing without a
+    command. Everything that starts from a report that a limit was actually
+    hit still applies exactly as with `true`:
+    - a worker's `worker-quota-paused:` report and an `escalation` with
+      `failureKind=usageLimitReached` (**Workers stop themselves** and
+      **Workers stopped by the usage limit** below): follow the quota pause
+      reference, including every `<quota-check>` it runs. If **Setup** has not
+      run in this Run, do it first.
+    - a `reviewer-quota-exhausted` report: follow
+      [Reviewer quota retry](references/review-quota-retry.md) (**Rules**).
+    - the quota checkpoint's `clear-checkpoint` in step 17. A Run that never
+      paused has nothing to remove (`removed: false`).
 - **Ownership:** the Coordinator alone owns the Run checkpoint and the
   timed wake-ups. Workers never create wake-ups.
 - **Workers stop themselves:** the Coordinator's checks only run at its own
@@ -1030,30 +881,11 @@ with the Task; no terminal handle is needed.
 - Use the latest of the Implementation and Merge preparation handoffs.
   When its field is not `none`, do not ask the user and do not stop the
   Run. Once every other merge condition holds (sync, review, tests, CI),
-  right before the merge (step 15):
-  1. Write one draft comment on the original Issue in this format:
-
-     ```markdown
-     ## 起票候補（下書き）
-
-     PR #<pr> でマージ。次の受け入れ条件が残っています。起票はしていません。
-
-     - **概要**：<残った作業を 1〜2 文で>
-     - **起票を提案した理由**：<残った各条件と、満たせなかった・確かめられなかった理由>
-     ```
-
-  2. Record the comment URL, the criteria, the reasons, and the
-     merge-target head (full SHA) in the Run checkpoint, then merge. Keep
-     `Closes #<issue>` in the PR body so the merge closes the original
-     Issue; do not change it to `Refs`.
-  - If the comment cannot be confirmed, do not merge; handle the failure
-    as a blocker.
+  right before the merge (step 15), read
+  [Remaining criteria](references/remaining-criteria.md) and write the draft
+  comment on the original Issue as it says.
 - Never create an Issue for the remaining criteria, and never let a worker
   create one. File an Issue only when the user instructs it, at that time.
-- On resume, reuse the comment recorded in the checkpoint. If none is
-  recorded and it is unknown whether it was written, check the original
-  Issue for a `## 起票候補（下書き）` comment that references the same PR
-  before writing one. Never write a duplicate.
 - Never decide on your own that a criterion is unnecessary, and never merge
   without the draft comment for the remaining criteria.
 
@@ -1074,48 +906,12 @@ Code Coordinators (blockers, decisions, model choices, or anything else).
   - **Example reply:** a short reply the user can copy (e.g. `#32: A`).
 - **Ask through a question chat, never in this session.** Never call
   `AskUserQuestion`, `request_user_input_async`, or another input UI yourself.
-  `AskUserQuestion` stops the whole Run until the user answers.
-  `request_user_input_async` does not, but no answer arrives until every open
-  question is answered, so independent questions wait for each other, and a
-  timed wake-up of a chat can remove the choices of an unanswered question.
-  A separate Claude chat asks instead, in both Codex and Claude Code; Orca
-  sends a push notification for its question, only that chat waits, and it
-  mails the answer to the Run. Before the Run exists (step 1), only write the
-  message.
-  1. Give the question an ID that is new in the Run (`q1`, `q2`, ...). One ID
-     covers one set of at most 4 related questions; give independent questions
-     (e.g. about different PRs) and any beyond 4 their own IDs, so that one
-     answer never waits for another.
-  2. Write `tmp/<run-id>/question-<id>.json` with your file-writing tool: an
-     array with, per question, `question` (enough to decide on, with the
-     Issue/PR numbers), `header` (at most 12 characters), and 2-4 `options`
-     that follow the **Options**, the recommended one first, each with a
-     `label` and a `description`.
-  3. Run:
-
-     ```bash
-     uv run --no-project <skill-dir>/scripts/ask_user.py --orca <orca> --run <run-id> --id <id> --questions-file <path>
-     ```
-
-     When an earlier question's chat has already answered (`answer=` is not
-     `pending`), add `--reuse <session-id>` with the latest such chat, to keep
-     the number of tabs down; the script starts a new chat when that one
-     cannot take the question.
-  4. Record the printed session ID in the checkpoint's `question:` and
-     `question-chats:` lines and end the turn as usual. On exit `1`
-     (`error: <reason>`), state the error in one line, record
-     `chat=none reopen=yes`, and continue the Run: the question in the message
-     still stands, and the next resume opens the chat once more
-     ([Waiting](references/waiting.md) **On every resume**).
-- **Take the answer** from the question chat's mail (**Receive messages** in
-  [Waiting](references/waiting.md)) or from a reply the user writes here,
-  whichever comes first; record it in `answer=` at once. When the reply here
-  comes first and the chat still shows the question, tell the user in one line
-  that they can skip it there; Orca cannot withdraw it.
-- When the user answers with a question or an opinion instead of a choice,
-  reply here in prose and end the turn. Do not open a question chat for it
-  again: record `chat=none reopen=no`, keep `answer=pending`, and take the
-  user's next message as the answer.
+  Before the Run exists (step 1), only write the message. In every other
+  case, read
+  [Asking the user](references/asking-the-user.md) right before you ask, and
+  before you handle the reply if it is no longer in this conversation: it
+  says how to open the chat, take the answer, and handle a reply that is not
+  a choice.
 - Explain terms the user may not know (e.g. Git submodules) inside the
   question.
 - Ask related pending questions together in one message, numbered, instead
@@ -1150,8 +946,8 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   time.
 - Every resume (notification, user message, or timed wake-up) first confirms
   this Coordinator still owns the Run (a terminal re-binds the Run if its
-  handle changed; a chat whose session changed stops), then checks quota
-  (only with `QUOTA_CHECK: true`),
+  handle changed; a chat whose session changed stops), then passes the
+  **Quota gate**,
   reconciles the checkpoint with live state once, and never repeats a
   dispatch, phase, or merge already done.
 - Orca's Agent sleep suspends a waiting Coordinator. Worker reports that
@@ -1205,40 +1001,9 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
 
 - Do not add or dispatch Issues that appear during the Run, regardless of
   who created them, and do not ask whether to add them. The only exception
-  is an explicit instruction from the user in chat naming Issue numbers.
-  Add those Issues (each called X below) behind the existing Tasks they
-  relate to, so that no existing Task changes:
-  - Assess them as step 3 does and apply step 5's DAG rules, then update
-    the checkpoint's `issues:` line before dispatch. With
-    `PRE_DISPATCH_CHECK: true`, start a new pre-dispatch check worker
-    (step 3) whose brief lists the added Issues as **Issues to check** and
-    every other Issue of the Run whose PR is not merged yet as **Issues
-    for relations only**. With `PRE_DISPATCH_CHECK: false`, decide from the
-    step 2 summary as step 3 says.
-  - For a relation between X and an Issue Y of the Run whose PR is not
-    merged yet:
-
-    | Relation | Handling |
-    | --- | --- |
-    | X functionally depends on Y, or `ordering` | Dispatch X after Y's PR is merged. |
-    | Y functionally depends on X | If Y is not dispatched, hold its dispatch until X's PR is merged (a created Task keeps its `--deps`). If Y is dispatched, ask the user (**Asking the user**); until the reply, do not dispatch X or merge Y's PR. |
-    | X is `last` | Handle X as a **Last** Task (steps 3 and 5): dispatch it after the other Tasks' PRs are merged. |
-    | Y is `last` | If Y is not dispatched, Y also waits for X's PR to be merged. If Y is dispatched, dispatch X after Y's PR is merged; X's brief gets Y's criterion (step 3's **Last** brief rule). |
-    | `distant-same-file` | Run them in parallel (step 3). |
-
-    When X and Y are both **Last** and Y is not dispatched, step 3's
-    **Last** rules order them. When Y is dispatched, the "Y is `last`" row
-    holds whatever the Issue numbers: X waits for Y's PR to be merged.
-    Record each Task held by this table in a `held:` line
-    (Run checkpoint), naming what it waits for; remove the line once
-    released.
-  - Create no Task for X before its check reports. Write X's `brief-note`
-    lines into its brief when you create its Task (step 7). Never deliver
-    a brief change to an existing Task, whatever its state.
-  - A `user-decision` for X is a **User decision in the Issue** (step 3):
-    ask it with X's plan (step 6), and create X's Task, with the reply in
-    its brief, only after the user replies. The Tasks that wait for X's PR
-    wait for that reply too.
+  is an explicit instruction from the user in chat naming Issue numbers. On
+  one, read and follow [Added Issues](references/added-issues.md) before
+  doing anything else with those Issues.
   Never treat silence as consent (e.g. "reply if you want to stop it").
 - Report Issue provenance only as verified facts: author account and
   creation time. Do not infer who requested or why someone created an Issue;

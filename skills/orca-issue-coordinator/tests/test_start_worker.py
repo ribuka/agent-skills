@@ -14,6 +14,8 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "start_worker.py"
 ORCA = "/opt/orca/bin/orca"
+GUIDE_FILE = SCRIPT.parents[1] / "references" / "start-failures.md"
+GUIDE = f"guide: {GUIDE_FILE.as_posix()}"
 ARGS = ["--spec", "brief", "--task-title", "#1 title", "--worktree", "new-top-level",
         "--name", "issue-1", "--setup", "run", "--agent", "claude", "--model", "opus",
         "--effort", "medium"]
@@ -133,6 +135,7 @@ def test_error_envelope_prints_code_and_next_steps(sw, capsys: pytest.CaptureFix
         "error: selector_ambiguous",
         "next: Pass an exact selector: id:<repo-id>::<absolute-path>.",
         "next: List the exact values with `orca worktree ps --json`.",
+        GUIDE,
     ]
 
 
@@ -148,7 +151,7 @@ def test_error_envelope_prints_code_and_next_steps(sw, capsys: pytest.CaptureFix
 def test_error_envelope_variants(sw, capsys: pytest.CaptureFixture[str], error: object,
                                  expected: list[str]) -> None:
     assert start(sw, (1, json.dumps({"ok": False, "error": error}))) == 2
-    assert capsys.readouterr().out.splitlines() == ["start: invalid", *expected]
+    assert capsys.readouterr().out.splitlines() == ["start: invalid", *expected, GUIDE]
 
 
 WORKTREE = "repo-1::C:/work/issue-1"
@@ -189,6 +192,38 @@ def test_launch_mismatch_is_reported(sw, capsys: pytest.CaptureFixture[str]) -> 
     out = capsys.readouterr().out
     assert out.startswith("start: mismatch\n")
     assert "launch-mismatch: model" in out
+
+
+@pytest.mark.parametrize(("reply", "kind"), [
+    (receipt("failed", failedStage="agent_launch",
+             nextCommands=["orca orchestration worker-release --dispatch ctx_1"]), "failed"),
+    (receipt("outcome_unknown"), "failed"),
+    ("not json", "invalid"),
+    (AMBIGUOUS, "invalid"),
+    (receipt("ready"), "invalid"),
+    (receipt("ready", launch={"effective": {"agent": "claude", "model": "sonnet",
+                                            "effort": "medium"}}), "mismatch"),
+])
+def test_start_that_needs_handling_ends_with_the_guide(sw, capsys: pytest.CaptureFixture[str],
+                                                       reply: str, kind: str) -> None:
+    start(sw, (1, reply))
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"start: {kind}"
+    assert out[-1] == GUIDE
+    assert sum(line.startswith("guide:") for line in out) == 1
+    assert GUIDE_FILE.is_file()
+
+
+@pytest.mark.parametrize(("reply", "kind"), [
+    (READY, "ready"),
+    (receipt("outcome_unknown", turnStart="unobserved"), "unobserved"),
+])
+def test_ready_or_unobserved_start_prints_no_guide(sw, capsys: pytest.CaptureFixture[str],
+                                                   reply: str, kind: str) -> None:
+    start(sw, (0, reply))
+    out = capsys.readouterr().out
+    assert out.startswith(f"start: {kind}\n")
+    assert "guide:" not in out
 
 
 @pytest.mark.parametrize("extra", [["--json"], ["--full"], []])

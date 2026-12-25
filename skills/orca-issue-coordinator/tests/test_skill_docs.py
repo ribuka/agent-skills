@@ -3,7 +3,8 @@
 Only checks that break silently: referenced paths exist, scripts are called
 with `uv run --no-project`, options passed to a script exist in its argument
 definitions, and the cross-skill contracts with quota-guard and
-implement-review-merge hold. The instruction wording is not pinned.
+implement-review-merge hold. The instruction wording is not pinned, except the
+prohibitions that SKILL.md must show before any reference is read.
 
 Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 """
@@ -12,6 +13,8 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+
+import pytest
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = SKILL_DIR.parent
@@ -23,6 +26,11 @@ ORCA_REFERENCE = re.compile(r"(?:Orca's `|--reference )references/[\w.-]+\.md")
 OWN_REFERENCE = re.compile(r"(?<![\w/])references/([\w.-]+\.md)")
 SKILL_DIR_PATH = re.compile(r"<skill-dir>/(scripts/[\w.-]+)")
 INSTALLED_PATH = re.compile(r"~/\.agents/skills/([\w.-]+)((?:/[\w.-]+)*)")
+DOC_LINK = re.compile(r"\]\(([\w./-]+\.md)\)")
+# Read only in the situation each covers (a script's guide output, or a step of SKILL.md).
+SITUATION_REFERENCES = ("quota-check.md", "start-failures.md", "unfound-terminal.md",
+                        "run-completion.md", "asking-the-user.md", "added-issues.md",
+                        "remaining-criteria.md")
 # A script name, then its arguments up to the end of the code span or line.
 SCRIPT_CALL = re.compile(r"(?P<dir>[^\s`\"]*?)(?P<name>\b[\w-]+\.py)\"?(?P<args>[^`\n]*)")
 OPTION = re.compile(r"(?<![\w-])--[a-z][\w-]*")
@@ -49,6 +57,27 @@ def test_referenced_paths_exist() -> None:
             assert path.exists(), (doc.name, str(path.relative_to(SKILLS_ROOT)))
         checked += len(paths)
     assert checked > 0
+
+
+def test_doc_links_resolve_and_skill_md_links_every_situation_reference() -> None:
+    for doc in docs():
+        for link in DOC_LINK.findall(flat(doc)):
+            assert (doc.parent / link).is_file(), (doc.name, link)
+    linked = set(DOC_LINK.findall(flat(SKILL_DIR / "SKILL.md")))
+    assert {f"references/{name}" for name in SITUATION_REFERENCES} <= linked
+
+
+@pytest.mark.parametrize("prohibition", [
+    "Never call `AskUserQuestion`, `request_user_input_async`, or another input UI yourself.",
+    "do not rerun the start until you have read [Start failures](references/start-failures.md)",
+    "Do not add or dispatch Issues that appear during the Run",
+    "never merge without the draft comment for the remaining criteria",
+    "Never create an Issue for the remaining criteria",
+    "Never create an Issue yourself",
+    "delete the Run's temporary files only with `cleanup_run.py`",
+])
+def test_skill_md_shows_the_prohibitions_before_any_reference_is_read(prohibition: str) -> None:
+    assert prohibition in flat(SKILL_DIR / "SKILL.md")
 
 
 def test_script_calls_use_uv_run_no_project() -> None:
@@ -108,11 +137,11 @@ def test_quota_guard_does_not_name_this_skill() -> None:
 
 def test_followup_candidates_are_rated_by_the_worker_only() -> None:
     assert "起票の価値: <高|中|低>" in IMPLEMENT_MD.read_text(encoding="utf-8")
-    step17 = flat(SKILL_DIR / "SKILL.md").split(" 17. ", 1)[1].split("Then end the Run.", 1)[0]
-    assert "including its `起票の価値:` line" in step17
+    completion = flat(SKILL_DIR / "references" / "run-completion.md")
+    assert "including its `起票の価値:` line" in completion
     # The only value the Coordinator writes itself is the result of its check.
-    assert re.findall(r"起票の価値: ?([^`（]+)", step17) == ["不要"]
-    assert not re.search(r"[Cc]hoose `高`", step17)
+    assert re.findall(r"起票の価値: ?([^`（]+)", completion) == ["不要"]
+    assert not re.search(r"[Cc]hoose `高`", completion)
 
 
 def test_only_the_pre_dispatch_check_gets_an_inline_spec() -> None:

@@ -8,11 +8,16 @@ receipt; a CLI error, malformed JSON, an incomplete host inventory, or a
 worker row without the fields below is an error, never an empty list.
 
 Output: one JSON line per worker
-`{"dispatch", "task", "state", "terminalState", "liveness", "autoReleaseAt", "next"}`
+`{"dispatch", "task", "state", "terminalState", "liveness", "autoReleaseAt",
+"unfoundTerminal", "next"}`
 where `next` is the worker's next action as an argument list starting with
 the Orca executable (`[]` when Orca expects nothing), then one summary line
-`{"workers": <n>, "pages": <n>}`. On failure it prints one JSON line
-`{"error": "<reason>"}` instead of the summary.
+`{"workers": <n>, "pages": <n>}`. `unfoundTerminal` is true only when `state` is
+`succeeded` or `failed`, `terminalState` is `release_unknown`, and `liveness` is
+`unverifiable`: Orca no longer finds the terminal it recorded. When at least one
+row has it, the summary line also has `"guide": "<path>"`, the absolute path
+(with `/`) of the reference to follow for those rows. On failure it prints one
+JSON line `{"error": "<reason>"}` instead of the summary.
 
 Exit status: 0 the list is complete, 1 the list could not be read completely.
 """
@@ -22,6 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from pathlib import Path
 from typing import Any
 
 from orca_command import run_stdout
@@ -30,6 +36,7 @@ TIMEOUT_SECONDS = 60
 MAX_PAGES = 100
 TERMINAL_STATES = ("active", "reclaimable", "retained", "release_pending", "release_unknown",
                    "released")
+GUIDE = Path(__file__).resolve().parent.parent / "references" / "unfound-terminal.md"
 
 
 class ListError(Exception):
@@ -61,6 +68,9 @@ def worker_row(worker: Any, orca: str) -> dict[str, Any]:
         "liveness": liveness,
         "autoReleaseAt": projection.get("autoReleaseAt") or (
             resource.get("autoReleaseAt") if isinstance(resource, dict) else None),
+        "unfoundTerminal": (worker["workerState"] in ("succeeded", "failed")
+                            and worker.get("terminalState") == "release_unknown"
+                            and liveness == "unverifiable"),
         "next": [orca, *argv] if argv else [],
     }
 
@@ -115,7 +125,10 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     for row in rows:
         print(json.dumps(row, ensure_ascii=False))
-    print(json.dumps({"workers": len(rows), "pages": pages}))
+    summary: dict[str, Any] = {"workers": len(rows), "pages": pages}
+    if any(row["unfoundTerminal"] for row in rows):
+        summary["guide"] = GUIDE.as_posix()
+    print(json.dumps(summary, ensure_ascii=False))
     return 0
 
 

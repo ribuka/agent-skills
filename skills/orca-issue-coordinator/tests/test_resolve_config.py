@@ -384,6 +384,29 @@ def test_quota_check_defaults_to_disabled(run, tmp_path: Path) -> None:
     assert json.loads(out)["QUOTA_CHECK"] == {"value": False, "source": str(conf)}
 
 
+QUOTA_GUIDE = SKILL_DIR / "references" / "quota-check.md"
+
+
+@pytest.mark.parametrize("args,config", [(["--quota-check", "true"], None),
+                                         ([], "QUOTA_CHECK=true\n")])
+def test_enabled_quota_check_prints_the_guide(run, args: list[str], config: str | None) -> None:
+    code, out, _ = run(*args, config=config)
+    assert code == 0
+    lines = out.splitlines()
+    position = next(n for n, line in enumerate(lines) if line.startswith("quota-check: true"))
+    assert lines[position + 1] == f"quota-check-guide: {QUOTA_GUIDE.as_posix()}"
+    assert QUOTA_GUIDE.is_file()
+
+
+def test_quota_check_guide_is_only_in_the_enabled_text_output(run) -> None:
+    code, out, _ = run("--quota-check", "false")
+    assert code == 0
+    assert "quota-check-guide" not in out
+    code, out, _ = run("--json", "--quota-check", "true")
+    assert code == 0
+    assert "quota-check-guide" not in out
+
+
 def test_quota_check_from_config(run, tmp_path: Path) -> None:
     local = tmp_path / "config.local.conf"
     code, out, err = run(config="QUOTA_CHECK=true\n")
