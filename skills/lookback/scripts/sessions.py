@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.14"
+# ///
 """Find and condense past Claude Code / Codex sessions that used a skill.
 
 Commands:
@@ -20,6 +23,7 @@ Commands:
         since: <ISO 8601 UTC>
         basis: commit <sha> <subject> | uncommitted <path> | mtime <path> | --since <value>
         sessions: <count found> (<count listed>)
+        unreadable: <count of log files that could not be read>
         session: <agent>\t<path>\t<first invocation>\t<invocations>\t<cwd>
 
   find --all [--since <ref|date>] [--agent claude|codex|all] [--limit N]
@@ -31,6 +35,7 @@ Commands:
       Output (exit 0); each skill's sessions follow its line, newest first:
         repo: <git top level of the skills' checkout>
         skills: <count>
+        unreadable: <count of log files that could not be read>
         skill: <name>\t<skill_dir>\t<since>\t<basis>\t<found>\t<listed>
         session: <name>\t<agent>\t<path>\t<first invocation>\t<invocations>\t<cwd>
         skill_error: <name>\t<why its window cannot be fixed>
@@ -39,6 +44,9 @@ Commands:
       Print a condensed transcript of one session file: user and assistant
       text, tool calls with shortened input, and failed tool results.
 
+Codex logs are read both plain (.jsonl) and compressed (.jsonl.zst, needs
+Python 3.14 or later); of a log present in both forms, only the plain one.
+
 An invocation is an explicit skill call (Claude Code: the Skill tool or a
 `/<skill>` command; Codex: an injected `<skill>` block) or, for Codex, a tool
 call that reads the skill's SKILL.md. Invocations after the session's first
@@ -46,7 +54,8 @@ lookback invocation are ignored: that part of the session reviews the skill
 rather than uses it.
 
 Exit 1 with `error: ...` on stderr when the skill is not installed, an
-argument is invalid, or --all finds no repository or no skill of it.
+argument is invalid, --all finds no repository or no skill of it, or digest
+cannot read its file. A log that find cannot read is only counted.
 """
 
 from __future__ import annotations
@@ -75,6 +84,10 @@ TOOL_INPUT_LIMIT = 300
 
 class LookbackError(Exception):
     """An argument or the environment does not allow the command to run."""
+
+
+class UnreadableLog(LookbackError):
+    """A session file cannot be opened or decompressed."""
 
 
 @dataclass
@@ -266,25 +279,48 @@ def _codex_invoked(record: dict) -> list[str]:
     return []
 
 
+def _is_compressed(path: Path) -> bool:
+    return path.suffix == ".zst"
+
+
+def _read_log(path: Path) -> bytes:
+    """Return the content of a session file, decompressed when it is a .zst file."""
+    try:
+        data = path.read_bytes()
+        if not _is_compressed(path):
+            return data
+        from compression import zstd  # Python 3.14+; plain logs do not need it
+    except (OSError, ImportError) as error:
+        raise UnreadableLog(f"cannot read {path}: {error}") from error
+    try:
+        return zstd.decompress(data)
+    except zstd.ZstdError as error:
+        raise UnreadableLog(f"cannot read {path}: {error}") from error
+
+
 def _records(path: Path) -> Iterator[dict]:
-    with path.open(encoding="utf-8", errors="replace") as handle:
-        for line in handle:
-            try:
-                record = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(record, dict):
-                yield record
+    for line in _read_log(path).splitlines():
+        try:
+            record = json.loads(line.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(record, dict):
+            yield record
 
 
 def scan_file(path: Path, agent: str, windows: dict[str, datetime]) -> dict[str, Session]:
-    """Return {skill: its invocations in the file} for each skill invoked since its window start."""
-    try:
-        modified = _mtime(path)
+    """Return {skill: its invocations in the file} for each skill invoked since its window start.
+
+    Raise UnreadableLog when the file has to be read but cannot be.
+    """
+    current = list(windows)
+    if not _is_compressed(path):  # a compressed file can be older than its last record
+        try:
+            modified = _mtime(path)
+        except OSError as error:
+            raise UnreadableLog(f"cannot read {path}: {error}") from error
         current = [skill for skill, since in windows.items() if modified >= since]
-        data = path.read_bytes() if current else b""
-    except OSError:
-        return {}
+    data = _read_log(path) if current else b""
     wanted = {skill for skill in current if skill.encode() in data}
     if not wanted:
         return {}
@@ -318,38 +354,47 @@ def scan_file(path: Path, agent: str, windows: dict[str, datetime]) -> dict[str,
     return found
 
 
-def _scan_job(job: tuple[Path, str, dict[str, datetime]]) -> dict[str, Session]:
-    return scan_file(*job)
+def _scan_job(job: tuple[Path, str, dict[str, datetime]]) -> dict[str, Session] | None:
+    """Return scan_file's result, or None when the file cannot be read."""
+    try:
+        return scan_file(*job)
+    except UnreadableLog:
+        return None
+
+
+def _log_files(agent: str, root: Path) -> list[Path]:
+    """Return the agent's session files under root, each session once."""
+    if agent == "claude":
+        return list(root.glob("*/*.jsonl"))
+    plain = list(root.glob("**/rollout-*.jsonl"))
+    known = set(plain)
+    return plain + [path for path in root.glob("**/rollout-*.jsonl.zst") if path.with_suffix("") not in known]
 
 
 def find_sessions(windows: dict[str, datetime], agent: str, claude_root: Path = CLAUDE_ROOT,
-                  codex_root: Path = CODEX_ROOT, workers: int = SCAN_WORKERS) -> dict[str, list[Session]]:
-    """Return {skill: sessions that invoked it since its window start, newest first}.
+                  codex_root: Path = CODEX_ROOT, workers: int = SCAN_WORKERS) -> tuple[dict[str, list[Session]], int]:
+    """Return {skill: sessions that invoked it since its window start, newest first}
+    and the number of files that could not be read.
 
     Every file is scanned once for all skills, in up to `workers` processes
     (1: in this process).
     """
     found: dict[str, list[Session]] = {skill: [] for skill in windows}
     if not windows:
-        return found
-    sources = []
-    if agent in ("claude", "all"):
-        sources.append(("claude", claude_root, "*/*.jsonl"))
-    if agent in ("codex", "all"):
-        sources.append(("codex", codex_root, "**/rollout-*.jsonl"))
-    jobs = [(path, name, windows) for name, root, pattern in sources if root.is_dir()
-            for path in root.glob(pattern)]
+        return found, 0
+    jobs = [(path, name, windows) for name, root in (("claude", claude_root), ("codex", codex_root))
+            if agent in (name, "all") and root.is_dir() for path in _log_files(name, root)]
     if workers == 1 or len(jobs) < 2:
         results = [_scan_job(job) for job in jobs]
     else:
         with ProcessPoolExecutor(min(workers, len(jobs))) as pool:
             results = list(pool.map(_scan_job, jobs, chunksize=8))
     for result in results:
-        for skill, session in result.items():
+        for skill, session in (result or {}).items():
             found[skill].append(session)
     for sessions in found.values():
         sessions.sort(key=lambda s: s.first, reverse=True)
-    return found
+    return found, results.count(None)
 
 
 def _short(text: str, limit: int) -> str:
@@ -419,12 +464,14 @@ def digest(path: Path, start: datetime | None, max_chars: int) -> str:
 def _print_skill(skill: str, since: str | None, agent: str, limit: int) -> None:
     """Print the window and the sessions of one skill."""
     window = fix_window(resolve_skill_dir(skill, INSTALL_ROOTS), since)
-    sessions = find_sessions({skill: window.since}, agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)[skill]
+    found, unreadable = find_sessions({skill: window.since}, agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)
+    sessions = found[skill]
     print(f"skill_dir: {window.skill_dir}")
     print(f"repo: {window.repo}")
     print(f"since: {_iso(window.since)}")
     print(f"basis: {window.basis}")
     print(f"sessions: {len(sessions)} ({min(len(sessions), limit)})")
+    print(f"unreadable: {unreadable}")
     for s in sessions[:limit]:
         print(f"session: {s.agent}\t{s.path}\t{_iso(s.first)}\t{s.count}\t{s.cwd}")
 
@@ -443,10 +490,11 @@ def _print_all_skills(since: str | None, agent: str, limit: int) -> None:
                              else fix_window(skill_dir))
         except LookbackError as error:
             errors[name] = str(error)
-    found = find_sessions({name: window.since for name, window in windows.items()},
-                          agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)
+    found, unreadable = find_sessions({name: window.since for name, window in windows.items()},
+                                      agent, CLAUDE_ROOT, CODEX_ROOT, SCAN_WORKERS)
     print(f"repo: {repo}")
     print(f"skills: {len(skills)}")
+    print(f"unreadable: {unreadable}")
     for name in skills:
         if name in errors:
             print(f"skill_error: {name}\t{errors[name]}")

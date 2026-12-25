@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - run: pip install pytest
       - run: python -m pytest skills/quota-guard/tests skills/refine-issue/tests skills/detoxer/tests skills/pr-cross-review/tests skills/run-reviewer/tests skills/local-cross-review/tests skills/orca-issue-coordinator/tests skills/implement-review-merge/tests skills/fast-forward-local-branch/tests skills/qiita-post/tests skills/lookback/tests skills/ci-trimmer/tests skills/review-reset/tests hooks/block-destructive-commands/tests hooks/worker-quota-guard/tests
 

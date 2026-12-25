@@ -11,8 +11,9 @@ uv run --no-project ~/.agents/skills/lookback/scripts/sessions.py \
   find --all --limit <MAX_SESSIONS> [--since <ref|date>]
 ```
 
-It prints `repo:`, `skills:`, and for each skill a `skill:` line followed by
-its `session:` lines, or a `skill_error:` line; details in
+It prints `repo:`, `skills:`, `unreadable:` (log files that could not be read;
+report them as unchecked when not 0), and for each skill a `skill:` line
+followed by its `session:` lines, or a `skill_error:` line; details in
 [sessions.md](sessions.md). Exit 1: report the `error:` line and stop. Go on
 with the other skills after a `skill_error:` and report it.
 

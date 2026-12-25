@@ -16,6 +16,7 @@ repo: <git top level of the skill's checkout, or empty>
 since: <ISO 8601 UTC>
 basis: <why the window starts there>
 sessions: <found> (<listed>)
+unreadable: <log files that could not be read>
 session: <agent>\t<file>\t<first invocation>\t<invocations>\t<cwd>
 ```
 
@@ -24,6 +25,7 @@ Output for `--all`, tab-separated where `\t` stands:
 ```text
 repo: <git top level of the skills' checkout>
 skills: <number of skills>
+unreadable: <log files that could not be read>
 skill: <name>\t<skill_dir>\t<since>\t<basis>\t<found>\t<listed>
 session: <name>\t<agent>\t<file>\t<first invocation>\t<invocations>\t<cwd>
 skill_error: <name>\t<why its window cannot be fixed>
@@ -60,12 +62,20 @@ behavior.
 | Agent | Files | An invocation is |
 |-------|-------|------------------|
 | `claude` | `~/.claude/projects/*/*.jsonl` | a `Skill` tool call with that skill, or a `/<skill>` command |
-| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` | an injected `<skill>` block (`$<skill>`), or a tool call that reads `skills/<skill>/SKILL.md` |
+| `codex` | `~/.codex/sessions/**/rollout-*.jsonl` and `rollout-*.jsonl.zst` (compressed by Codex) | an injected `<skill>` block (`$<skill>`), or a tool call that reads `skills/<skill>/SKILL.md` |
 
 Only invocations at or after `since` count. Invocations after the
 session's first lookback invocation are ignored: from there on the session
 reviews skills rather than uses them. Subagent transcripts are not
 searched. Each log file is scanned once per run, in up to four processes.
+
+When a folder has both `<name>.jsonl` and `<name>.jsonl.zst`, only the
+`.jsonl` is read, and the session counts once. `<file>` is the path as found,
+so it can end in `.jsonl.zst`.
+
+`unreadable:` counts the files that had to be read but could not be opened or
+decompressed, of both agents. They do not stop `find`; whether they used the
+skill is unknown.
 
 ## digest
 
@@ -73,6 +83,7 @@ searched. Each log file is scanned once per run, in up to four processes.
 digest <file> [--from <ISO 8601>] [--max-chars N]
 ```
 
+`<file>` is a `.jsonl` or a `.jsonl.zst` file; both give the same output.
 Prints one line per event, `[<time>] <KIND>: <text>`, shortened:
 `USER`, `ASSISTANT`, `TOOL <name>` (input), and `TOOL ERROR` (Claude Code:
 results flagged as errors; Codex: outputs with a non-zero exit code).
@@ -87,4 +98,5 @@ Exit 1 with `error: ...` on stderr: the skill is not installed under
 directory (with `--all`, a `skill_error:` line instead), `--since` is neither
 a date nor a commit, both or neither of `<skill>` and `--all` are given,
 `--all` runs outside a git checkout or finds no skill of the repository, or
-the session file does not exist.
+the session file does not exist or cannot be read or decompressed
+(`error: cannot read <file>: <reason>`).
