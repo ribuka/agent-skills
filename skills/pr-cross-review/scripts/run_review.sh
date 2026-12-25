@@ -16,8 +16,61 @@
 # --model / --effort, when omitted, come from this skill's settings for the
 # reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
+#
+# A failure ends with two lines on stdout, `review-failure: <kind>` and
+# `review-next: <instruction>`, except the reviewer's usage limit (exit 75) and
+# a stop by INT or TERM.
 
 set -euo pipefail
+
+# report_failure <kind> -- the kind depends only on how far the run got:
+# not-started (before the reviewer was launched), not-posted (the reviewer ended
+# normally and posted nothing), or other (any other failure after the launch).
+report_failure() {
+    local next
+    case "$1" in
+        not-started) next="No review was posted, and none is counted. If the error shows your own slip (a wrong option or PR number, commits you did not push, or --extra-review left out for an extra review the user already approved), correct it and run the script again without asking. Otherwise, or when the same failure comes back, report it and do not run the script again. Raising the limit in the settings, or adding --extra-review without an approval, is never a correction." ;;
+        not-posted) next="No review was posted, and none is counted. Run the script again on the same head with the same arguments, including --extra-review, at most once per head. If the review is not posted again, report it and do not run the script again. Never take an unposted body as the result of the review, and never post it by hand." ;;
+        *) next="Report the failure, and do not run the script again." ;;
+    esac
+    printf 'review-failure: %s\nreview-next: %s\n' "$1" "$next"
+}
+
+# stop <status> -- end the run below after INT or TERM, without a failure kind.
+stop() {
+    trap '' INT TERM
+    if [ -n "${!:-}" ]; then
+        kill -TERM "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
+        # What it was waiting for, which would keep the caller's pipes open.
+        kill -TERM -- "-$!" 2>/dev/null || true
+    fi
+    exit "$1"
+}
+
+# The script itself only runs the rest of this file and reports a failure. The
+# rest runs in the background with `wait`, so that a signal stops it at once at
+# any point: bash delays a trap until a foreground command ends. Job control
+# gives it its own process group, for stop.
+if [ "${#BASH_SOURCE[@]}" -eq 1 ]; then
+    failure_kind_file=""
+    trap 'rm -f -- ${failure_kind_file:+"$failure_kind_file"} || true' EXIT
+    trap 'stop 130' INT
+    trap 'stop 143' TERM
+    failure_kind_file=$(mktemp) || { report_failure not-started; exit 1; }
+    echo not-started >"$failure_kind_file"
+    status=0
+    set -m
+    # shellcheck source=/dev/null
+    (set +m; source "${BASH_SOURCE[0]}" "$@") </dev/null &
+    set +m
+    wait "$!" || status=$?
+    case "$status" in
+        0 | 75) ;;
+        *) report_failure "$(cat -- "$failure_kind_file")" ;;
+    esac
+    exit "$status"
+fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
@@ -90,7 +143,8 @@ cleanup() {
     fi
     rm -f -- ${log_file:+"$log_file"} ${prompt_file:+"$prompt_file"}
 }
-trap cleanup EXIT
+# A failing cleanup must not change the exit status.
+trap 'cleanup || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -102,6 +156,7 @@ printf '%s\n' "$REVIEW_PROMPT" >"$prompt_file"
 
 # In the background with `wait`, so that the traps above run at once: bash
 # delays a trap until a foreground command ends.
+echo other >"$failure_kind_file"
 bash "$run_reviewer_script" ${reviewer_args[@]+"${reviewer_args[@]}"} \
     --prompt-file "$prompt_file" --log-file "$log_file" </dev/null &
 runner_pid=$!
@@ -112,10 +167,15 @@ runner_pid=""
 [ "$status" -eq 0 ] || exit "$status"
 
 report_posted_review "$repo" "$pr_number" "$reviewer" || status=$?
-if [ "$status" -eq 0 ]; then
-    remove_body_file
-    exit 0
-fi
+case "$status" in
+    0)
+        remove_body_file || true
+        exit 0
+        ;;
+    1) echo not-posted >"$failure_kind_file" ;;
+    # Posted, but without a valid count line.
+    3) status=1 ;;
+esac
 
 # The reviewer ended normally, but no valid review was found: its log may say why.
 diagnosis=0

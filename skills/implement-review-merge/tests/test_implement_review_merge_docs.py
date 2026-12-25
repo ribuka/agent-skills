@@ -492,14 +492,16 @@ def test_step1_stops_before_changes_without_a_usable_github_origin() -> None:
         assert phrase in step1
 
 
-def test_quoted_review_errors_are_documented_by_pr_cross_review() -> None:
-    """pr-cross-review's own tests check its documented errors against the real stderr."""
-    provider = " ".join(re.findall(r"`(error: [^`]+)`", _flat(PR_CROSS_REVIEW_MD.read_text(encoding="utf-8"))))
-    skill = _flat(SKILL_MD.read_text(encoding="utf-8"))
-    for message in ("no commits after the previous review",
-                    "exited successfully, but no new review comment was found"):
-        assert f"`{message}`" in skill, message
-        assert message in provider, message
+def test_failed_review_follows_the_lines_pr_cross_review_documents() -> None:
+    """The rules that tell the failures apart are only in the output of the provider's script."""
+    for path in (SKILL_MD, PR_CROSS_REVIEW_MD):
+        text = _flat(path.read_text(encoding="utf-8"))
+        for line in ("`review-failure: <kind>`", "`review-next: <instruction>`"):
+            assert line in text, (path, line)
+    kinds = set(re.findall(r"`review-failure: ([a-z-]+)`", SKILL_MD.read_text(encoding="utf-8")))
+    assert kinds
+    for kind in kinds:
+        assert f"| `{kind}` |" in PR_CROSS_REVIEW_MD.read_text(encoding="utf-8"), kind
 
 
 def _between(text: str, start: str, end: str) -> str:
@@ -529,7 +531,7 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
     stops = {
         "task unclear": (skill, "If you are not confident what the task is", "- Before making any change"),
         "no usable origin": (skill, "Either exits non-zero", "### 2."),
-        "reviewer quota": (skill, "If the reviewer's quota is exhausted", "- Two failures"),
+        "reviewer quota": (skill, "If the reviewer's quota is exhausted", "- On any other failure"),
         "review script error": (skill, "If the script exits with any other error", "- Run a review beyond"),
         "unsafe conflict": (skill, "- If a conflict cannot be resolved safely, do **not** merge", "- If the rebase finished"),
         "CI registration": (skill, "Exit `2` prints `ci-registration: timeout", "- Wait for CI with"),

@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts"
-SKILL_MD = Path(__file__).resolve().parents[1] / "SKILL.md"
+SKILL_DIR = Path(__file__).resolve().parents[1]
 HEAD_COMMIT = "b" * 40
 PREVIOUS_COMMIT = "a" * 40
 BASE_COMMIT = "d" * 40
@@ -56,12 +56,28 @@ def run_reviewer_dir(skill_dir: Path) -> Path:
     return skill_dir.parent / "run-reviewer"
 
 
-def documented_error(message: str, **values: str) -> str:
-    """Return the `error:` line SKILL.md documents for message, with its <placeholders> filled in."""
-    skill = " ".join(SKILL_MD.read_text(encoding="utf-8").split())
-    lines = [line for line in re.findall(r"`(error: [^`]+)`", skill) if message in line]
-    assert len(lines) == 1, (message, lines)
-    return re.sub(r"<(\w+)>", lambda match: values[match[1]], lines[0])
+NEXT_STEPS = {
+    "not-started": (
+        "No review was posted, and none is counted. If the error shows your own slip (a wrong option or PR number, "
+        "commits you did not push, or --extra-review left out for an extra review the user already approved), correct "
+        "it and run the script again without asking. Otherwise, or when the same failure comes back, report it and do "
+        "not run the script again. Raising the limit in the settings, or adding --extra-review without an approval, "
+        "is never a correction."
+    ),
+    "not-posted": (
+        "No review was posted, and none is counted. Run the script again on the same head with the same arguments, "
+        "including --extra-review, at most once per head. If the review is not posted again, report it and do not run "
+        "the script again. Never take an unposted body as the result of the review, and never post it by hand."
+    ),
+    "other": "Report the failure, and do not run the script again.",
+}
+
+
+def assert_failure(tmp_path: Path, kind: str) -> None:
+    """Check that the stdout of run_review.sh itself ends with the two lines of that kind, given once."""
+    lines = (tmp_path / "script-stdout").read_text(encoding="utf-8").splitlines()
+    assert lines[-2:] == [f"review-failure: {kind}", f"review-next: {NEXT_STEPS[kind]}"]
+    assert sum(line.startswith(("review-failure:", "review-next:")) for line in lines) == 2
 
 
 def find_bash() -> str:
@@ -90,7 +106,7 @@ gh() {
             ;;
         "pr view")
             case "$*" in
-                *"--json headRefOid "*) printf '%s\n' "$REVIEW_HEAD_COMMIT" ;;
+                *"--json headRefOid "*) context_lookup head || return 4; printf '%s\n' "$REVIEW_HEAD_COMMIT" ;;
                 *"--json title "*) context_lookup pr-title && printf '%s\n' "$REVIEW_PR_TITLE" ;;
                 *"--json body "*)
                     context_lookup pr-body || return 1
@@ -137,8 +153,8 @@ gh() {
                     "$comment_id" "$comment_id" "$commit" "$agent" "$REVIEW_EXISTING_FINDINGS"
             done
             if [ -f "$REVIEW_STATE_FILE" ]; then
-                printf '1001\thttps://github.com/owner/repo/pull/123#issuecomment-1001\t%s\t%s\tmust=1 optional=2\n' \
-                    "$REVIEW_HEAD_COMMIT" "$REVIEW_AGENT_LABEL"
+                printf '1001\thttps://github.com/owner/repo/pull/123#issuecomment-1001\t%s\t%s\t%s\n' \
+                    "$REVIEW_HEAD_COMMIT" "$REVIEW_AGENT_LABEL" "$REVIEW_POSTED_FINDINGS"
                 # A reviewer that reposted the review to correct it.
                 if [ "$REVIEW_DUPLICATE_POST" = "true" ]; then
                     printf '1002\thttps://github.com/owner/repo/pull/123#issuecomment-1002\t%s\t%s\tmust=0 optional=0\n' \
@@ -235,8 +251,9 @@ else
     fi
 fi
 
-bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS "$@"
+bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS "$@" >"$REVIEW_STDOUT_FILE"
 review_status=$?
+cat "$REVIEW_STDOUT_FILE"
 if [ -f "$REVIEW_CAPTURE_FILE" ]; then
     cat "$REVIEW_CAPTURE_FILE"
 fi
@@ -271,6 +288,7 @@ def run_review_script(
     pr_title: str = "T",
     reviewer_delay: int = 0,
     duplicate_post: bool = False,
+    posted_findings: str = "must=1 optional=2",
 ) -> subprocess.CompletedProcess[str]:
     """Run a script with deterministic fake CLI and GitHub commands.
 
@@ -334,6 +352,8 @@ def run_review_script(
         "REVIEW_DIFF_STAT": diff_stat,
         "REVIEW_REVIEWER_DELAY": str(reviewer_delay),
         "REVIEW_DUPLICATE_POST": str(duplicate_post).lower(),
+        "REVIEW_POSTED_FINDINGS": posted_findings,
+        "REVIEW_STDOUT_FILE": (tmp_path / "script-stdout").as_posix(),
         "TMPDIR": temp_dir.as_posix(),
     }
     return subprocess.run(
@@ -502,6 +522,7 @@ def test_review_script_reports_new_comment_url(tmp_path: Path, target: str) -> N
     assert EXPLORATION_SCOPE in result.stdout
     assert "post_pr_comment.sh' 123 '" in result.stdout
     assert "api-calls: 2" in result.stdout
+    assert "review-failure:" not in result.stdout
     assert "warning:" not in result.stderr
 
 
@@ -600,9 +621,12 @@ def test_review_script_fails_without_new_comment(tmp_path: Path, target: str) ->
     result = run_review_script(tmp_path, target, post_comment=False)
 
     assert result.returncode == 1
-    expected = documented_error("no new review comment was found", Agent=target.capitalize(), n="123")
+    expected = (
+        f"error: {target.capitalize()} exited successfully, but no new review comment was found for PR #123"
+    )
     assert expected in result.stderr.splitlines()
     assert "review-posted:" not in result.stdout
+    assert_failure(tmp_path, "not-posted")
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
@@ -630,6 +654,7 @@ def test_review_script_rejects_review_over_limit(tmp_path: Path, target: str) ->
     assert result.returncode == 1
     assert "the maximum is 3" in result.stderr
     assert "prompt:" not in result.stdout
+    assert_failure(tmp_path, "not-started")
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
@@ -640,9 +665,32 @@ def test_review_script_rejects_unchanged_head(tmp_path: Path, target: str) -> No
     )
 
     assert result.returncode == 1
-    expected = documented_error("has no commits after the previous review", n="123", sha=HEAD_COMMIT)
+    expected = f"error: PR #123 has no commits after the previous review ({HEAD_COMMIT})"
     assert expected in result.stderr.splitlines()
     assert "prompt:" not in result.stdout
+    assert_failure(tmp_path, "not-started")
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_failure_without_an_error_line_before_the_launch(tmp_path: Path, target: str) -> None:
+    """A failed `gh pr view` (e.g. an unknown PR) ends the run with its own status, and is still not-started."""
+    result = run_review_script(tmp_path, target, post_comment=True, context_fail="head")
+
+    assert result.returncode == 4
+    assert "error:" not in result.stderr
+    assert "prompt:" not in result.stdout
+    assert_failure(tmp_path, "not-started")
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_posted_review_without_counts_is_another_failure(tmp_path: Path, target: str) -> None:
+    """A new comment without valid counts exits 1, but the review is not reported as not posted."""
+    result = run_review_script(tmp_path, target, post_comment=True, posted_findings="unknown")
+
+    assert result.returncode == 1
+    assert "error: posted review comment has no valid review-findings footer\n" in result.stderr
+    assert "review-posted:" not in result.stdout
+    assert_failure(tmp_path, "other")
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
@@ -695,6 +743,7 @@ def test_review_script_distinguishes_api_failure(
     assert "no new review comment was found" not in result.stderr
     assert "review-posted:" not in result.stdout
     assert "reviewer-quota-exhausted:" not in result.stdout
+    assert_failure(tmp_path, "other")
     agent = target
     assert (tmp_path / "tmp" / f"pr-123-review-{agent}.md").read_text() == "review body\n"
 
@@ -805,6 +854,16 @@ def test_review_script_hides_reviewer_output_on_success(tmp_path: Path, target: 
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
+@pytest.mark.parametrize("exit_code", [124, 130, 143])
+def test_failure_after_the_launch_keeps_the_exit_status(tmp_path: Path, target: str, exit_code: int) -> None:
+    """A timeout status, or a reviewer status that looks like a signal, is a failure after the launch."""
+    result = run_review_script(tmp_path, target, post_comment=False, reviewer_exit_code=exit_code)
+
+    assert result.returncode == exit_code
+    assert_failure(tmp_path, "other")
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
 def test_review_script_dumps_reviewer_log_on_failed_exit(tmp_path: Path, target: str) -> None:
     """A non-zero reviewer exit keeps its status and dumps the log tail to stderr."""
     result = run_review_script(
@@ -819,6 +878,7 @@ def test_review_script_dumps_reviewer_log_on_failed_exit(tmp_path: Path, target:
     assert "exited with status 3" in result.stderr
     assert "REVIEWER-ERROR-DETAIL" in result.stderr
     assert "REVIEWER-ERROR-DETAIL" not in result.stdout
+    assert_failure(tmp_path, "other")
 
 
 def reviewer_error_output(target: str, message: str) -> str:
@@ -860,6 +920,7 @@ def test_review_script_reports_reviewer_quota_exhaustion(tmp_path: Path, target:
     assert f"reviewer-quota-exhausted: {agent}\n" in result.stdout
     assert re.search(r"^reviewer-quota-detected-at: 20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}$", result.stdout, re.M)
     assert f"reviewer-quota-reset: {reset}\n" in result.stdout
+    assert "review-failure:" not in result.stdout
     assert "usage limit was reached" in result.stderr
 
 
@@ -876,6 +937,7 @@ def test_review_script_reports_quota_without_comment(tmp_path: Path, target: str
 
     assert result.returncode == 75
     assert f"reviewer-quota-reset: {reset}\n" in result.stdout
+    assert "review-failure:" not in result.stdout
     assert "no new review comment was found" in result.stderr
 
 
@@ -2099,6 +2161,7 @@ def test_invalid_launch_arguments_stop_before_github(
     assert f"error: {error}\n" in result.stderr
     assert "api-calls: 0\n" in result.stdout
     assert not (tmp_path / "repo-lookup").exists()
+    assert_failure(tmp_path, "not-started")
 
 
 def test_missing_run_reviewer_skill_is_reported(tmp_path: Path, isolated_skill: Path) -> None:
@@ -2121,7 +2184,8 @@ claude() { long_reviewer; }
 codex() { long_reviewer; }
 export -f long_reviewer claude codex
 
-bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS >/dev/null 2>"$REVIEW_CAPTURE_FILE" &
+bash "$REVIEW_SCRIPT" 123 $REVIEW_AUTHOR_ARGS >"$REVIEW_STDOUT_FILE" \
+    2> >(cat >"$REVIEW_CAPTURE_FILE"; : >"$REVIEW_CAPTURE_FILE.closed") &
 script_pid=$!
 for _ in $(seq 150); do
     [ -s "$REVIEW_HEARTBEAT_FILE" ] && break
@@ -2134,6 +2198,7 @@ echo "status: $?"
 before=$(cat "$REVIEW_HEARTBEAT_FILE")
 sleep 1.5
 [ "$before" = "$(cat "$REVIEW_HEARTBEAT_FILE")" ] && echo "reviewer stopped"
+[ -f "$REVIEW_CAPTURE_FILE.closed" ] && echo "pipe closed"
 exit 0
 """
 
@@ -2148,5 +2213,55 @@ def test_terminating_the_script_stops_the_reviewer(
     result = run_review_script(tmp_path, target, post_comment=False)
 
     assert "status: 143\n" in result.stdout, result.stdout + result.stderr
-    assert "reviewer stopped\n" in result.stdout
+    assert "reviewer stopped\npipe closed\n" in result.stdout
+    assert (tmp_path / "script-stdout").read_text(encoding="utf-8") == ""
     assert list((tmp_path / "temp").iterdir()) == []
+
+
+SLOW_LOOKUP = r"""
+gh() { echo waiting >"$REVIEW_HEARTBEAT_FILE"; sleep 20; echo finished >"$REVIEW_HEARTBEAT_FILE"; }
+export -f gh
+"""
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+def test_terminating_the_script_before_the_launch_stops_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, target: str
+) -> None:
+    """TERM during a slow GitHub lookup ends the lookup too, so the caller's pipe closes; no kind is reported."""
+    harness = TERMINATE_HARNESS.replace('\nbash "$REVIEW_SCRIPT"', f'\n{SLOW_LOOKUP}\nbash "$REVIEW_SCRIPT"', 1)
+    monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", harness)
+    heartbeat = tmp_path / "heartbeat"
+    monkeypatch.setenv("REVIEW_HEARTBEAT_FILE", heartbeat.as_posix())
+    result = run_review_script(tmp_path, target, post_comment=False)
+
+    assert "status: 143\n" in result.stdout, result.stdout + result.stderr
+    assert "pipe closed\n" in result.stdout
+    assert heartbeat.read_text(encoding="utf-8") == "waiting\n"
+    assert (tmp_path / "script-stdout").read_text(encoding="utf-8") == ""
+    assert list((tmp_path / "temp").iterdir()) == []
+
+
+@pytest.mark.parametrize("exit_code", [0, 3])
+def test_failed_removal_of_files_keeps_the_exit_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_code: int
+) -> None:
+    """After the review, an `rm` that fails (e.g. a locked file) neither hides a success nor changes a failure."""
+    failing_rm = 'rm() { command rm "$@"; [ ! -f "$REVIEW_STATE_FILE" ] || [ "$#" -le 2 ]; }; export -f rm'
+    harness = REVIEW_HARNESS.replace('\nbash "$REVIEW_SCRIPT"', f'\n{failing_rm}\nbash "$REVIEW_SCRIPT"', 1)
+    monkeypatch.setattr(sys.modules[__name__], "REVIEW_HARNESS", harness)
+    result = run_review_script(tmp_path, "codex", post_comment=True, reviewer_exit_code=exit_code)
+
+    assert result.returncode == exit_code, result.stderr
+    if exit_code == 0:
+        assert "review-posted:" in result.stdout and "review-failure:" not in result.stdout
+    else:
+        assert_failure(tmp_path, "other")
+
+
+def test_docs_name_the_failure_lines_and_every_kind() -> None:
+    """SKILL.md and the options reference explain the output lines and the kinds the script can print."""
+    for path in (SKILL_DIR / "SKILL.md", SKILL_DIR / "references" / "options.md"):
+        text = path.read_text(encoding="utf-8")
+        for name in ("review-failure:", "review-next:", *(f"| `{kind}` |" for kind in NEXT_STEPS)):
+            assert name in text, (path.name, name)

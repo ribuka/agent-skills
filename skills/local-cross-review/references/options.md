@@ -131,4 +131,13 @@ review file that is missing from the working tree (e.g. in a sparse checkout).
 | 124 / 125 | Codex hard timeout / heartbeat timeout |
 | other | Exit status of the reviewer's CLI |
 
+Except for 0, 75, and a run stopped by INT or TERM (130 or 143), the last two
+lines on stdout are `review-failure: <kind>` and `review-next: <instruction>`.
+The kind depends only on how far the run got, not on the cause:
+
+| `review-failure:` | Exit codes |
+|---|---|
+| `not-started` | 1 before the reviewer was launched: a usage or config error, or a failed check above. A failed command can also end the run with its own exit code and without an `error:` line |
+| `other` | Every failure after the launch: 1 for a review without a valid count line or that could not be saved, 124, 125, and the reviewer's own exit status, even when it is 130 or 143 |
+
 `review_status.sh` exits 0, or 1 on a usage, config, or git error.

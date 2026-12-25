@@ -19,8 +19,59 @@
 # --model / --effort, when omitted, come from this skill's settings for the
 # reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
+#
+# A failure ends with two lines on stdout, `review-failure: <kind>` and
+# `review-next: <instruction>`, except the reviewer's usage limit (exit 75) and
+# a stop by INT or TERM.
 
 set -euo pipefail
+
+# report_failure <kind> -- the kind depends only on how far the run got:
+# not-started (before the reviewer was launched) or other (after the launch).
+report_failure() {
+    local next
+    case "$1" in
+        not-started) next="No review was saved, and none is counted. If the error shows your own slip (your own changes or the previous review file left uncommitted, a wrong option or path, or --extra-review left out for an extra review the user already approved), correct it and run the script again without asking. Otherwise, or when the same failure comes back, tell the user and do not run the script again. Changing the settings, or committing or discarding changes that are not yours, is never a correction." ;;
+        *) next="Tell the user, and do not run the script again." ;;
+    esac
+    printf 'review-failure: %s\nreview-next: %s\n' "$1" "$next"
+}
+
+# stop <status> -- end the run below after INT or TERM, without a failure kind.
+stop() {
+    trap '' INT TERM
+    if [ -n "${!:-}" ]; then
+        kill -TERM "$!" 2>/dev/null || true
+        wait "$!" 2>/dev/null || true
+        # What it was waiting for, which would keep the caller's pipes open.
+        kill -TERM -- "-$!" 2>/dev/null || true
+    fi
+    exit "$1"
+}
+
+# The script itself only runs the rest of this file and reports a failure. The
+# rest runs in the background with `wait`, so that a signal stops it at once at
+# any point: bash delays a trap until a foreground command ends. Job control
+# gives it its own process group, for stop.
+if [ "${#BASH_SOURCE[@]}" -eq 1 ]; then
+    failure_kind_file=""
+    trap 'rm -f -- ${failure_kind_file:+"$failure_kind_file"} || true' EXIT
+    trap 'stop 130' INT
+    trap 'stop 143' TERM
+    failure_kind_file=$(mktemp) || { report_failure not-started; exit 1; }
+    echo not-started >"$failure_kind_file"
+    status=0
+    set -m
+    # shellcheck source=/dev/null
+    (set +m; source "${BASH_SOURCE[0]}" "$@") </dev/null &
+    set +m
+    wait "$!" || status=$?
+    case "$status" in
+        0 | 75) ;;
+        *) report_failure "$(cat -- "$failure_kind_file")" ;;
+    esac
+    exit "$status"
+fi
 
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 source "${script_dir}/common.sh"
@@ -224,7 +275,8 @@ cleanup() {
         rm -rf -- "$work_dir"
     fi
 }
-trap cleanup EXIT
+# A failing cleanup must not change the exit status.
+trap 'cleanup || true' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
@@ -233,6 +285,7 @@ printf '%s\n' "$REVIEW_PROMPT" >"${work_dir}/prompt"
 
 # In the background with `wait`, so that the traps above run at once: bash
 # delays a trap until a foreground command ends.
+echo other >"$failure_kind_file"
 bash "$run_reviewer_script" "${reviewer_args[@]}" --prompt-file "${work_dir}/prompt" \
     --output-file "${work_dir}/review" --log-file "${work_dir}/log" </dev/null &
 runner_pid=$!
