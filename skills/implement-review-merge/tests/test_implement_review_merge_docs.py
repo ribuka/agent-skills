@@ -602,3 +602,25 @@ def test_worker_and_unattended_sessions_never_ask_the_user() -> None:
                    "`implement-result: stopped <reason>`",
                    "`implement-result: stopped review limit reached, recommend=<value>`"):
         assert phrase in unattended, phrase
+
+
+def test_show_model_commands_match_the_script_parameters() -> None:
+    script = SKILL_DIR.parent / "show-model" / "scripts" / "show_model.ps1"
+    assert script.is_file()
+    param = re.search(r"^param\((.*?)^\)", script.read_text(encoding="utf-8-sig"), re.M | re.S)
+    assert param
+    declared = set(re.findall(r"\$(\w+)", param.group(1)))
+    agent_set = re.search(r"ValidateSet\(([^)]*)\)\]\[string\]\$Agent\b", param.group(1))
+    assert agent_set
+    agents = set(re.findall(r"'([^']+)'", agent_set.group(1)))
+
+    skill = SKILL_MD.read_text(encoding="utf-8")
+    commands = re.findall(r"`([^`]*show_model\.ps1[^`]*)`", skill)
+    used_agents = []
+    for command in commands:
+        path, _, arguments = command.partition(" -File ")[2].partition(" ")
+        assert path == '"$HOME/.agents/skills/show-model/scripts/show_model.ps1"', command
+        assert set(re.findall(r"(?:^|\s)-(\w+)", arguments)) <= declared, command
+        used_agents += re.findall(r"-Agent (\S+)", arguments)
+    assert len(used_agents) == len(commands)
+    assert set(used_agents) == agents
