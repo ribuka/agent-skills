@@ -96,6 +96,23 @@ UI/CLI/API shape, configuration, compatibility, data migration, tests,
 documentation. Treat vague words ("fast", "appropriate", "etc.", "as needed")
 as open points until they are made concrete.
 
+Also list these as open points where they apply to the change; list none when
+none applies:
+
+- **Conflicting rules**: when two rules apply to the same input or moment,
+  which one wins. Existing behavior kept "as before" counts as a rule.
+- **Changes in between**: for check-then-act, waiting, or event-driven steps,
+  the outcome if meanwhile the target changes or disappears, a new or repeated
+  input arrives, or no response comes; if cancellable, the last moment to cancel.
+- **Failures and timeouts**: for each external command, write, or wait the
+  change adds, the outcome when it fails and when it times out; for each time
+  limit, where it starts and ends.
+- **External input**: the accepted format, and what happens to anything else.
+  Decide the format from real data when it is available.
+
+For these, decide only the outcome and the scope, not the mechanism. Not every
+case has to be supported: leaving one out in `Out of scope` is also an answer.
+
 ### 4. Plan how each acceptance criterion is verified
 
 For each draft acceptance criterion, name the test, command, or operation
@@ -224,6 +241,12 @@ Before publishing, check the draft against "Done when" and these points:
 - Related issues contains no "undecided" or "decide before starting".
 - The section headings and labels are in English, and every line in
   Decisions separates the question from the decision with `: `.
+- Each of the four kinds of points at the end of step 3 that applies to the
+  change has its answer in the Specification, or is left out in `Out of scope`.
+  Any sentence that reads as "all" or "any" is reworded to state the scope it
+  covers.
+- No step of the Implementation plan contradicts the Specification, including
+  a step that would change something the Specification says stays unchanged.
 
 If any sentence still allows two readings or a check fails, go back to
 step 5.
