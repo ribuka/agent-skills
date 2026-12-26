@@ -43,7 +43,12 @@ stop() {
         kill -TERM "$!" 2>/dev/null || true
         wait "$!" 2>/dev/null || true
         # What it was waiting for, which would keep the caller's pipes open.
-        kill -TERM -- "-$!" 2>/dev/null || true
+        # Repeated until the group is empty: on Windows, a child that is just
+        # being started can miss the signal.
+        for _ in {1..50}; do
+            kill -TERM -- "-$!" 2>/dev/null || break
+            sleep 0.1
+        done
     fi
     exit "$1"
 }
