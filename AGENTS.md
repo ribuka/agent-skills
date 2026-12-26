@@ -11,7 +11,7 @@
 ## Skills
 
 - Write `SKILL.md`, references, and script messages in English; keep the frontmatter `name` equal to the directory name.
-- Keep `SKILL.md` short; move option tables and long details to `references/`.
+- Before adding a skill or changing a skill's instructions (`SKILL.md`, `references/`, or text its scripts output), read `.agents/docs/skill.md` and follow it.
 - When a skill calls another skill's script, refer to it by its installed path (`~/.agents/skills/<name>/scripts/...`).
 - Cross-skill contract: a skill's instructions only work while they are in the agent's context, so a caller may repeat the behavioral rules it needs at decision time. Remove a reference because it is an implementation detail, not because it is duplicated.
   - A caller may name: the skill, its installed script paths, arguments, exit codes, and output formats documented in the provider's `SKILL.md`, mode names, and behavioral rules.
