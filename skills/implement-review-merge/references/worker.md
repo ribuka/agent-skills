@@ -25,6 +25,22 @@ Step numbers and bold names that this file does not define are those of
   [Verification](verification.md).
 - In both phases, also include `declined must findings:` in `worker_done`,
   as **Declined must findings** defines it.
+- **Sync lines:** in both phases, report every sync with `main` (step 8) in
+  `worker_done` as `sync:` lines, oldest first, with full SHAs. First copy
+  every `sync:` line of the handoff you got, unchanged, except where Merge
+  preparation has you replace them. Then add one line per sync of this phase
+  (two rebases are two lines):
+  - `sync: none`: the branch already contained `origin/main`.
+  - `sync: <before-sha> -> <after-sha> resolution=<none|mechanical|newly written> re-reviewed=<yes|no>`:
+    a rebase. `none` means no conflicts. For the other two, append
+    ` files=<path>,<path>`:
+    - **mechanical**: the resolution only keeps both sides' changes as they
+      are, or only moves lines; no re-review.
+    - **newly written**: it writes text or logic no cross-review has seen,
+      e.g. re-applying this PR's change to a file or section `main` added or
+      rewrote.
+  - `sync: aborted <before-sha> conflicts=<path>,<path>`: you ran
+    `git rebase --abort`.
 - Judge criteria and how to verify them as
   [Verification](verification.md) says:
   - Verify with the method the repository's docs (`AGENTS.md`,

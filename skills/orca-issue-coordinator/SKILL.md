@@ -516,7 +516,8 @@ evidence of failure and does not authorize stopping.
 9. Then save the checkpoint and end the turn; Orca wakes you (see
    **Waiting**). Never run a watcher, a waiter, or a `check` loop.
 10. Track each Task's worktree ID, branch, PR URL, review status, review count,
-    blockers, CI-verified head and CI result, the last `sync:` line,
+    blockers, the latest handoff's phase (Implementation or Merge
+    preparation), CI-verified head and CI result, and all its `sync:` lines,
     `declined must findings:`, and
     `unmet/unverified acceptance criteria:`. Apply **Unmet or unverified acceptance
     criteria** below to each handoff. Verify reports
@@ -608,21 +609,36 @@ Use these checks in steps 12 and 14, against the current PR head:
   The head the user approved with **Merge as is** (Run checkpoint) may
   replace the reviewed SHA; that approval applies only to that SHA.
   Do not read review comment bodies for this comparison. A difference
-  is an **Unreviewed head**, subject to the handling in each step below,
-  unless the **Sync exception** applies.
-- **Sync exception:** a worker's rebase onto `origin/main` (in
-  Implementation, right before its CI wait; in merge preparation) can
-  change the head without a new review. Accept that difference only when
-  the latest handoff's last rebase (Implementation: its last `sync:` line;
-  merge preparation: its reported heads and resolution) meets all of:
-  - its head before the rebase equals `review-latest-commit` or the head
+  that the **Sync exception** does not accept is an **Unreviewed head**.
+- **Sync exception:** workers' rebases onto `origin/main` (in
+  Implementation, right before each CI wait; in merge preparation) can
+  change the head without a new review. Accept the difference, however many
+  rebases made it, only when the latest handoff's `sync:` lines connect the
+  reviewed commit to the current head. Leave out the `sync: none` and
+  `sync: aborted` lines; then the last line, or the last several lines in a
+  row, must meet all of these, whatever older lines say:
+  - the first one's before SHA equals `review-latest-commit` or the head
     approved with **Merge as is** (Run checkpoint);
-  - its head after the rebase equals the current head;
-  - its resolution is `none` or `mechanical`.
+  - each following one's before SHA equals the after SHA of the line above it;
+  - the last one's after SHA equals the current head;
+  - every one's `resolution` is `none` or `mechanical`.
 
-  A `newly written` resolution never uses this exception: it needs a
-  cross-review after it with no unresolved must findings, so
-  `review-latest-commit` equals the head.
+  A handoff without `sync:` lines connects nothing. Judge from the lines
+  alone: never compare contents yourself (e.g. with `git merge-tree`); merge
+  preparation does that.
+- **Unreviewed head:** never merge it. Take the first case that applies:
+  1. `<count>` in `review-count: <count>/<max>` is below `<max>`: run
+     step 13.
+  2. The limit is reached, and unresolved must findings remain or the latest
+     handoff reports unreviewed commits or an unreviewed resolution as a
+     blocker: follow **Review limit reached** (**Rules**). What an approved
+     **Merge as is** covers does not count here.
+  3. The latest handoff is a Merge preparation one whose CI-verified head is
+     the current head: merge preparation already judged this head, so do not
+     repeat it; follow **Review limit reached** (**Rules**).
+  4. Otherwise only the record is broken: run step 13, whose worker checks
+     whether the content changed. If it reports a blocker, follow
+     **Review limit reached** (**Rules**).
 
 ### Merge sequence
 
@@ -634,13 +650,11 @@ Use these checks in steps 12 and 14, against the current PR head:
       this shortcut.
       An empty check set follows **Pending CI** in
       [Waiting](references/waiting.md), just like exit `8`; do not ask the user.
-    - The **Sync exception** above applies here too: a PR the
-      Implementation worker synced (`none` or `mechanical`) and whose
-      head has not changed since can take this shortcut.
-    - **Unreviewed head:** while `<count>` in `review-count: <count>/<max>`
-      is below `<max>`, do not take this shortcut: run step 13, and state
-      the reviewed commit and the head in its handoff. Once the limit is
-      reached, follow **Review limit reached** (**Rules**) instead.
+    - The **Sync exception** above applies here too: a PR that workers only
+      synced (`none` or `mechanical`) after its latest review, and whose
+      head has not changed since, can take this shortcut.
+    - An **Unreviewed head** never takes this shortcut: do what the case
+      that applies to it above says.
     - **Unresolved must findings** once the limit is reached, without an
       approved **Merge as is**: follow **Review limit reached** (**Rules**)
       too, instead of step 13.
@@ -667,12 +681,16 @@ Use these checks in steps 12 and 14, against the current PR head:
       `follow-up candidates:`, `unmet/unverified acceptance criteria:`,
       `restated acceptance criteria:`, and `declined must findings:`
       from the Implementation handoff.
-    - When the latest cross-review did not see the head (**Unreviewed
-      head** in steps 12 and 14): the reviewed commit and the head, and the
-      task to run cross-review on the unreviewed commits and address its
-      must findings before rebasing. When the user chose **Merge as is** for
-      the head instead: that head, and that the user approved merging it
-      without a further review.
+    - All `sync:` lines of the latest handoff (Implementation or an earlier
+      merge preparation), unchanged and in order.
+    - Only for an **Unreviewed head**: the reviewed commit and the head, and
+      the task to decide before rebasing, in the order implement-review-merge
+      gives for Merge preparation, whether the content changed after the
+      review, and only if it did, to run cross-review and address its must
+      findings.
+    - When the user approved a head with **Merge as is**: that approved head
+      (full SHA), also when a rebase moved the head since, and that the user
+      approved merging it without a further review.
     - The tasks: fetch and rebase onto the latest `origin/main` as needed;
       confirm CI on the synced head, re-running local tests only when the
       rebase resolved conflicts; repeat cross-review per the re-review
@@ -686,27 +704,15 @@ Use these checks in steps 12 and 14, against the current PR head:
         within `MAX_REVIEWS`; if the limit is already reached, report a
         blocker instead of merging (you then follow **Review limit reached**,
         **Rules**).
-    - The `worker_done` report must state, besides the handoff fields,
-      whether the resolution was `none`, `mechanical`, or `newly written`
-      (naming the files), whether cross-review was repeated, and the PR
-      head before the rebase and after it (full SHAs).
+    - The `worker_done` report must state, besides the handoff fields, the
+      `sync:` lines (those of this handoff first, then one for each sync of
+      this phase, in step 7's formats, which give each rebase's before and
+      after SHAs) and the CI-verified head (full SHA) with its CI result.
 14. Independently verify:
     - Recheck **Common verification conditions** above, with only the
       **Sync exception** for the head comparison.
-    - Only if a worker reported a `newly written` resolution (an
-      Implementation `sync:` line or merge preparation): a cross-review
-      ran after it with no unresolved must findings.
-      If that review is missing or has unresolved must findings, block the PR
-      and ask the user; once the limit is reached, follow
-      **Review limit reached** (**Rules**) instead. This check is met without
-      that review when the user approved the head with that resolution with
-      **Merge as is** (Run checkpoint); a resolution `newly written` after
-      the approval still needs one.
-    - A head difference the **Sync exception** does not accept is an
-      **Unreviewed head**: under the limit, start merge preparation
-      (step 13) with the reviewed commit and the head in the handoff; once
-      the limit is reached, follow **Review limit reached** (**Rules**). Do
-      not merge until this check passes.
+    - For an **Unreviewed head**, do what the case that applies to it above
+      says. Do not merge until this check passes.
     - No more than `<max>` cross-reviews on the PR, plus the extra reviews
       the user approved for it: use the same `review_status.sh` output
       from **Common verification conditions** and check its
@@ -1031,8 +1037,8 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
   handoff.
 - **Review limit reached:** when a PR reached the limit (`MAX_REVIEWS` plus
   any approved extra reviews) and still has unresolved must findings, or
-  commits were pushed after its latest cross-review (**Unreviewed head** in
-  steps 12 and 14), block the PR and follow
+  has an **Unreviewed head** whose case in **Common verification conditions**
+  sends you here (not one that goes to step 13 first), block the PR and follow
   [Review limit reached](references/review-limit.md): a worker diagnoses the
   PR, then the user chooses once how to go on.
 - Never edit another skill's config file (e.g. to raise `MAX_REVIEWS`), and

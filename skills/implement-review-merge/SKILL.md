@@ -35,7 +35,7 @@ that is not a section of this file is defined in the file listed with it:
 | When | Read | Defines |
 |---|---|---|
 | Standalone: before step 1 | [standalone.md](references/standalone.md) | step 10, **Standalone post-merge completion**, **Asking the user**, **Review limit reached** (**Merge as is**, **Start over**) |
-| Worker, both phases: before your first step | [worker.md](references/worker.md) | the rules for both phases, **Resumed phase**, **Quota pause** |
+| Worker, both phases: before your first step | [worker.md](references/worker.md) | the rules for both phases, **Sync lines**, **Resumed phase**, **Quota pause** |
 | Worker, Implementation: together with `worker.md` | [worker-implementation.md](references/worker-implementation.md) | **Implementation** |
 | Worker, Merge preparation: together with `worker.md` | [worker-merge-preparation.md](references/worker-merge-preparation.md) | **Merge preparation** |
 | Step 7's **Third review** applies: before fixing anything | [midway-diagnosis.md](references/midway-diagnosis.md) | **Midway diagnosis** |

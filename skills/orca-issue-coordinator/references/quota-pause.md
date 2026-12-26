@@ -44,6 +44,7 @@ Task:
      resent on every call. Release the worker as `SKILL.md` step 11 says.
 2. Record in the checkpoint the Task, dispatch ID, the worker's terminal
    handle (`<worker-terminal>`), worktree, branch, PR URL, review count, unresolved must findings, `declined must findings:`, follow-up candidates, the work left,
+   the `latest-handoff:` line with its `sync:` lines ([Waiting](waiting.md)),
    `context-tokens`, and the chosen resume method.
 3. Run `<quota-check>`. On PAUSED_QUOTA or UNKNOWN, follow
    **On PAUSED_QUOTA or UNKNOWN** (or **While paused** when the Run is
@@ -60,8 +61,9 @@ written to the expired prompt cache again in full. Always use the **fresh
 worker** method:
 
 1. Record in the checkpoint the Task, dispatch ID, the worker's terminal
-   handle, worktree, branch, PR URL (if any), review count, unresolved must findings, `declined must findings:`, follow-up candidates, and the
-   resume method `fresh worker`. The work left is unknown until the branch
+   handle, worktree, branch, PR URL (if any), review count, unresolved must findings, `declined must findings:`, follow-up candidates,
+   the `latest-handoff:` line with its `sync:` lines ([Waiting](waiting.md)),
+   and the resume method `fresh worker`. The work left is unknown until the branch
    and PR are checked (**Handoff to a retried worker**).
 2. Stop the old dispatch, so that it cannot continue beside its successor:
    `<orca> orchestration worker-stop --dispatch <dispatch_id>`, following
@@ -95,6 +97,7 @@ that handoff in the checkpoint. It holds:
 - The review count (the larger of the recorded and printed counts) and the
   unresolved must findings from the latest review, plus
   `declined must findings:` and `follow-up candidates:`.
+- All `sync:` lines of the latest handoff, unchanged and in order.
 - The work left in the phase, any blockers, and any user approvals (an
   extra review, merging a head as is).
 
@@ -110,7 +113,8 @@ first turn ends.
    `checkpoint_dir`: Run ID, the Coordinator's `<surface>` and
    `<coordinator-id>`,
    each Task's phase, dispatch ID, worktree, branch, PR URL, review count,
-   blockers, and pending actions, plus the quota helper path and state directory.
+   blockers, the `latest-handoff:` line with its `sync:` lines ([Waiting](waiting.md)),
+   and pending actions, plus the quota helper path and state directory.
    For each worker asked to stop, record the work left in that phase.
 2. Ask every active worker, through ORCA Orchestration messages sent to its
    Dispatch (`send --to dispatch:<dispatch_id>`, see `SKILL.md`

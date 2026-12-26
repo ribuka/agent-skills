@@ -20,6 +20,7 @@ SKILL_DIR = Path(__file__).resolve().parents[1]
 SKILLS_ROOT = SKILL_DIR.parent
 QUOTA_GUARD_MD = SKILLS_ROOT / "quota-guard" / "SKILL.md"
 IMPLEMENT_MD = SKILLS_ROOT / "implement-review-merge" / "SKILL.md"
+WORKER_MD = IMPLEMENT_MD.parent / "references" / "worker.md"
 
 # `references/<file>.md` named as Orca's own (loaded through the Orca CLI).
 ORCA_REFERENCE = re.compile(r"(?:Orca's `|--reference )references/[\w.-]+\.md")
@@ -122,6 +123,15 @@ def test_documented_script_options_exist() -> None:
                     assert option in defined, (doc.name, call["name"], option)
                 checked += len(options)
     assert checked > 0
+
+
+def test_sync_line_formats_match_the_worker_contract() -> None:
+    # A bare `sync:` names the lines, not a format.
+    formats = set(re.findall(r"`(sync: [^`]+)`", flat(SKILL_DIR / "SKILL.md")))
+    assert any("resolution=" in line for line in formats), formats
+    worker = flat(WORKER_MD)
+    for line in formats:
+        assert f"`{line}`" in worker or f"`{line} " in worker, line
 
 
 def test_docs_do_not_name_quota_guard_storage_paths() -> None:

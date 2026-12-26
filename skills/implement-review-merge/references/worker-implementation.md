@@ -28,26 +28,18 @@ to merge preparation.
 - Local tests follow steps 8–9: none after a rebase without
   conflicts; the full suites once, before the force push, after
   resolving conflicts.
-- Classify a resolution as **mechanical** (only keeps both sides'
-  changes as they are, or only moves lines; no re-review) or **newly
-  written** (writes text or logic no cross-review has seen, e.g.
-  re-applying this PR's change to a file or section `main` added or
-  rewrote): run steps 6–7 on it within `MAX_REVIEWS` before waiting
-  for CI. If the limit is reached, push the synced head, wait for its
-  CI, and report the unreviewed resolution as a blocker.
+- After a **newly written** resolution (**Sync lines**), run steps 6–7 on it
+  within `MAX_REVIEWS` before waiting for CI. If the limit is reached, push
+  the synced head, wait for its CI, and report the unreviewed resolution as
+  a blocker.
 - If a conflict cannot be resolved safely, run `git rebase --abort`,
   wait for CI on the unsynced head, and report it with a
   `sync: aborted` line (not a blocker; merge preparation syncs it).
-- Report every sync of this phase, oldest first, one line each (full
-  SHAs): `sync: none` (already contains `origin/main`),
-  `sync: <before-sha> -> <after-sha> resolution=<none|mechanical|newly written> re-reviewed=<yes|no>`
-  (append ` files=<path>,<path>` for `mechanical` and
-  `newly written`), or `sync: aborted <before-sha> conflicts=<path>,<path>`.
 
 Then report the PR URL, branch, review status, review count (the latest
 `review-count: <count>/<max>` from `pr-cross-review`), latest reviewed
 SHA, findings counts, unresolved must findings, blockers, the
-`sync:` lines, the CI-verified head (full SHA) with its CI result
+`sync:` lines (**Sync lines**), the CI-verified head (full SHA) with its CI result
 (`success` or `failure`, naming failed checks; the synced head when
 you synced), and `follow-up candidates:` (**Follow-up candidates**),
 so a fresh worker can take over. Do not merge.
