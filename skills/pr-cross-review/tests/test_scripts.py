@@ -2195,6 +2195,9 @@ done
 kill -TERM "$script_pid"
 wait "$script_pid"
 echo "status: $?"
+# Well below the `sleep 20` of the fake lookups, whose own end would also close the pipe.
+deadline=$((SECONDS + 10))
+until [ -f "$REVIEW_CAPTURE_FILE.closed" ] || [ "$SECONDS" -ge "$deadline" ]; do sleep 0.1; done
 before=$(cat "$REVIEW_HEARTBEAT_FILE")
 sleep 1.5
 [ "$before" = "$(cat "$REVIEW_HEARTBEAT_FILE")" ] && echo "reviewer stopped"
