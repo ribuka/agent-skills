@@ -705,9 +705,10 @@ Use these checks in steps 12 and 14, against the current PR head:
         blocker instead of merging (you then follow **Review limit reached**,
         **Rules**).
     - The `worker_done` report must state, besides the handoff fields, the
-      `sync:` lines (those of this handoff first, then one for each sync of
-      this phase, in step 7's formats, which give each rebase's before and
-      after SHAs) and the CI-verified head (full SHA) with its CI result.
+      `sync:` lines (those of this handoff first, or, when the worker found
+      the content unchanged by comparing it, the one line that replaces them;
+      then one for each sync of this phase; in step 7's formats, which give
+      each rebase's before and after SHAs) and the CI-verified head (full SHA) with its CI result.
 14. Independently verify:
     - Recheck **Common verification conditions** above, with only the
       **Sync exception** for the head comparison.
