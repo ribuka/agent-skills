@@ -21,13 +21,20 @@ Every candidate states the seconds it removes from the whole CI time
   into several can raise the billed minutes even when the wall time drops.
   State the billed-minute change next to the saving.
 
+## Minimum saving
+
+The minimum saving is the larger of `iqr` on the critical job's `job:` line
+and 30 s. A smaller saving is lost in the usual run-to-run variation, or is
+not worth a change.
+
+When the expected saving is a range, compare its lower end.
+
 ## Drop
 
 Drop a candidate, and say why in the report, when:
 
 - it does not shorten the critical job (the whole CI time stays the same);
-- its expected saving is below the critical job's recent `max - min` (it
-  would be lost in the noise and could not be confirmed);
+- its expected saving is below the minimum saving (one equal to it stays);
 - an open pull request already changes the same workflow or tests;
 - its fingerprint matches an open issue, or a closed one with
   `state_reason` `not_planned`, or it has the same intent as a past issue

@@ -12,7 +12,7 @@ reporting the measurement.
 | `window: <n> runs since <time> (<basis>)` | First-attempt successful runs created at or after the cutoff: the workflow file's last change on the default branch (`workflow-change <sha>`) or `--since`. With 0 runs the block ends here. |
 | `wall: min= median= max=` | Over the recent 20 runs: earliest job start to latest job completion; queue time is not included. This is the whole CI time. |
 | `critical: <job> last=<count>/<n>` | The job that completed last in most recent runs: the job that decides the whole CI time. A job that only collects shard results (named exactly `<name>` in a run that also has a `<name> (<i>/<n>)` job that was not skipped and has start and completion times) is left out here, but keeps its `job:` line and counts in `wall:`. |
-| `job: <job> min= median= max= runs=<k>/<n>` | Each job's own time over the recent runs, longest median first; the job ran in `<k>` of the `<n>` recent runs. |
+| `job: <job> min= median= max= iqr= runs=<k>/<n>` | Each job's own time over the recent runs, longest median first; `iqr` is the 75th minus the 25th percentile (0 for a single run); the job ran in `<k>` of the `<n>` recent runs. |
 | `step: <job> <step> median=` | The critical job's steps in run order; steps sharing a name stay separate lines. |
 | `shards: <group> jobs= spread_median= spread_max=` | Jobs named `<group> (<i>/<n>)`; spread is the longest minus the shortest shard in one run. |
 | `trend: ...` | The critical job's median over the recent 20 runs against the previous 20 runs; `growing=yes` when the recent median exceeds the previous 75th percentile. `skipped (...)` when there are fewer than 40 runs. |
@@ -20,9 +20,13 @@ reporting the measurement.
 | `recent: ...` | The newest 5 runs. |
 | `pytest: <run> <time> tests= seconds=` | With `--pytest-summary <job>`: the pytest summary of that job per run, newest first. |
 
-All seconds are whole seconds. The recent `max - min` of the critical job
-(its `job:` line) is the run-to-run noise: one measurement can differ by
-that much without any change.
+All seconds are whole seconds. Two numbers on the critical job's `job:` line
+show how much its time varies without any change:
+
+- `max - min` is the largest difference between two single runs; one slow run
+  is enough to raise it. Use it for the near timeout signal.
+- `iqr` is the usual variation; one slow run hardly moves it. Use it for the
+  minimum saving of [triage.md](triage.md).
 
 A job with `runs=<k>/<n>` where `k < n / 2` is an **occasional job**: it
 ran in fewer than half of the recent runs (e.g. a trial on one branch, or a

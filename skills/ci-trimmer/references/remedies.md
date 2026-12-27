@@ -39,13 +39,13 @@ the fingerprint kind of [candidate.md](candidate.md).
   not shorten the whole CI time and only add setup and billed minutes.
   When no `N` can (the next job's median is at most the setup, e.g. there
   is no other job), take the largest `N` whose step up from `N - 1` shards
-  still saves at least the larger of the critical job's recent `max - min`
-  and 1 s (the saving is the test step divided by `N - 1` minus the test
-  step divided by `N`). That saving shrinks toward 0 as `N` grows and the
-  bar is at least 1 s, so the `N` is finite even when `max - min` is 0
-  (equal runs, or a single run). When even 2 shards save less than that
-  over 1, there is no `shard` candidate. The new whole CI time is
-  about `max(next job, one shard)`.
+  still saves at least the minimum saving of [triage.md](triage.md) (the
+  saving is the test step divided by `N - 1` minus the test step divided by
+  `N`). That saving shrinks toward 0 as `N` grows and the minimum saving
+  never does, so the `N` is finite even when `iqr` is 0 (equal runs, or a
+  single run). When even 2 shards save less than that over 1, there is no
+  `shard` candidate. The new whole CI time is about
+  `max(next job, one shard)`.
 - **Watch:** how the tests are divided: recorded durations (e.g.
   pytest-split) balance time but need the durations file kept current; the
   remainder of the collection order divided by `N` needs no file but
