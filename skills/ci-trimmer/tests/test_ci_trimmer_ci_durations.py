@@ -93,6 +93,13 @@ class Fixture:
             self.add_run(first_id + count - index, newest - timedelta(hours=index),
                          (50, 60 + index % 3, slowest), branch=f"b{index // 2}")
 
+    def add_summary_jobs(self) -> None:
+        """Add to every run a 3-second `E2E` job that starts after its last shard."""
+        for run_id, jobs in self.jobs.items():
+            last = max(ci_durations.parse_time(job["completedAt"]) for job in jobs
+                       if job["name"].startswith("E2E ("))
+            jobs.append(_job(int(run_id) * 10 + 8, "E2E", last + timedelta(seconds=5), 3))
+
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -232,6 +239,31 @@ def test_forty_runs_judge_the_trend(repo: Path, fake_gh: Fixture,
         "trend: recent_median=130 previous_median=100 previous_p75=100 growing=yes"]
 
 
+def test_summary_job_is_not_critical(repo: Path, fake_gh: Fixture,
+                                     capsys: pytest.CaptureFixture) -> None:
+    fake_gh.add_runs(3)
+    fake_gh.add_summary_jobs()
+    code, out, err = _run(fake_gh, repo, capsys)
+    assert code == 0, err
+    assert _lines(out, "critical: ") == ["critical: E2E (3/3) last=3/3"]
+    assert _lines(out, "step: ") == ["step: E2E (3/3)\tSet up job\tmedian=2",
+                                     "step: E2E (3/3)\tRun tests\tmedian=98"]
+    assert [line.split("\t")[-1] for line in _lines(out, "recent: ")] == [
+        "critical=E2E (3/3)"] * 3
+    assert _lines(out, "job: E2E\t") == ["job: E2E\tmin=3\tmedian=3\tmax=3\truns=3/3"]
+    assert _lines(out, "wall: ") == ["wall: min=108 median=108 max=108"]
+
+
+def test_slower_shard_is_growing_despite_a_summary_job(
+        repo: Path, fake_gh: Fixture, capsys: pytest.CaptureFixture) -> None:
+    fake_gh.add_runs(40, recent_e2e3=130, previous_e2e3=100)
+    fake_gh.add_summary_jobs()
+    code, out, err = _run(fake_gh, repo, capsys)
+    assert code == 0, err
+    assert _lines(out, "trend: ") == [
+        "trend: recent_median=130 previous_median=100 previous_p75=100 growing=yes"]
+
+
 def _measured(fixture: Fixture) -> list[dict]:
     runs = sorted(fixture.runs, key=lambda run: run["createdAt"], reverse=True)
     return [ci_durations.measure_run(run, fixture.jobs[str(run["databaseId"])]) for run in runs]
@@ -334,6 +366,16 @@ def test_measure_run_skips_skipped_and_untimed_jobs() -> None:
     assert measured["wall"] == 25
     assert measured["critical"] == "b"
     assert set(measured["jobs"]) == {"a", "b"}
+
+
+@pytest.mark.parametrize("shard_conclusion", [None, "skipped"])
+def test_job_named_like_a_group_is_critical_without_timed_shards(
+        shard_conclusion: str | None) -> None:
+    jobs = [_job(1, "build", CUTOFF, 30), _job(2, "E2E", CUTOFF, 100)]
+    if shard_conclusion is not None:
+        jobs.append(_job(3, "E2E (1/3)", CUTOFF, 50, conclusion=shard_conclusion))
+    run = {"databaseId": 7, "createdAt": _iso(CUTOFF), "event": "push", "headBranch": "main"}
+    assert ci_durations.measure_run(run, jobs)["critical"] == "E2E"
 
 
 def test_shard_group_and_p75() -> None:

@@ -11,7 +11,7 @@ reporting the measurement.
 | `workflow: <name> (<path>)` | One block per workflow; blocks are separated by a blank line. |
 | `window: <n> runs since <time> (<basis>)` | First-attempt successful runs created at or after the cutoff: the workflow file's last change on the default branch (`workflow-change <sha>`) or `--since`. With 0 runs the block ends here. |
 | `wall: min= median= max=` | Over the recent 20 runs: earliest job start to latest job completion; queue time is not included. This is the whole CI time. |
-| `critical: <job> last=<count>/<n>` | The job that completed last in most recent runs: the job that decides the whole CI time. |
+| `critical: <job> last=<count>/<n>` | The job that completed last in most recent runs: the job that decides the whole CI time. A job that only collects shard results (named exactly `<name>` in a run that also has a `<name> (<i>/<n>)` job that was not skipped and has start and completion times) is left out here, but keeps its `job:` line and counts in `wall:`. |
 | `job: <job> min= median= max= runs=<k>/<n>` | Each job's own time over the recent runs, longest median first; the job ran in `<k>` of the `<n>` recent runs. |
 | `step: <job> <step> median=` | The critical job's steps in run order; steps sharing a name stay separate lines. |
 | `shards: <group> jobs= spread_median= spread_max=` | Jobs named `<group> (<i>/<n>)`; spread is the longest minus the shortest shard in one run. |

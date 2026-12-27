@@ -16,10 +16,12 @@ the first K runs are "recent" and the next K "previous" (K = 20).
 
 Per run, over jobs with `startedAt` and `completedAt` that were not skipped:
 wall is the earliest start to the latest completion (queue time excluded),
-and the critical job is the one that completed last. The workflow's
-`critical` is the job critical in most recent runs. Shards are jobs whose
-names match after dropping a trailing ` (<i>/<n>)`; spread is the longest
-minus the shortest shard in one run. Trend compares the critical job's
+and the critical job is the one that completed last, leaving out summary
+jobs: a job named exactly `<name>` in a run with a timed `<name> (<i>/<n>)`
+job only collects the shards' results. The workflow's `critical` is the job
+critical in most recent runs. Shards are jobs whose names match after
+dropping a trailing ` (<i>/<n>)`; spread is the longest minus the shortest
+shard in one run. Trend compares the critical job's
 median in the recent runs with the previous runs' 75th percentile
 (inclusive method); it is skipped below 2K runs since the cutoff. Per-pr is
 the median number of recent `pull_request` runs per head branch.
@@ -147,7 +149,11 @@ def measure_run(run: dict, jobs: list[dict]) -> dict:
         return result
     result["wall"] = (max(end for _job, (_s, end) in timed)
                       - min(start for _job, (start, _e) in timed)).total_seconds()
-    result["critical"] = max(timed, key=lambda item: item[1][1])[0]["name"]
+    # A job named like a shard group only collects the shards' results. Never empty:
+    # the job with the longest name cannot be another job's group.
+    groups = {shard_group(job["name"]) for job, _span in timed}
+    candidates = [item for item in timed if item[0]["name"] not in groups]
+    result["critical"] = max(candidates, key=lambda item: item[1][1])[0]["name"]
     for job, (start, end) in timed:
         result["jobs"][job["name"]] = (end - start).total_seconds()
         result["job_ids"][job["name"]] = job.get("databaseId")
