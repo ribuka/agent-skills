@@ -161,7 +161,8 @@ def test_auto_selects_pull_request_workflows_and_prints_the_block(
     assert lines[1].startswith("window: 3 runs since 2026-01-01T00:00:00Z (workflow-change ")
     assert lines[2] == "wall: min=100 median=100 max=100"
     assert lines[3] == "critical: E2E (3/3) last=3/3"
-    assert _lines(out, "job: ")[0] == "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\truns=3/3"
+    assert _lines(out, "job: ")[0] == (
+        "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\tiqr=0\truns=3/3")
     assert not any("deploy" in line for line in lines)
     assert _lines(out, "step: ") == ["step: E2E (3/3)\tSet up job\tmedian=2",
                                      "step: E2E (3/3)\tRun tests\tmedian=98"]
@@ -209,15 +210,45 @@ def test_job_lines_count_the_runs_each_job_ran_in(
     code, out, err = _run(fake_gh, repo, capsys)
     assert code == 0, err
     assert _lines(out, "job: ") == [
-        "job: trial\tmin=500\tmedian=500\tmax=500\truns=1/3",
-        "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\truns=3/3",
-        "job: E2E (2/3)\tmin=60\tmedian=60\tmax=60\truns=3/3",
-        "job: E2E (1/3)\tmin=50\tmedian=50\tmax=50\truns=3/3",
-        "job: build\tmin=30\tmedian=30\tmax=30\truns=3/3"]
+        "job: trial\tmin=500\tmedian=500\tmax=500\tiqr=0\truns=1/3",
+        "job: E2E (3/3)\tmin=100\tmedian=100\tmax=100\tiqr=0\truns=3/3",
+        "job: E2E (2/3)\tmin=60\tmedian=60\tmax=60\tiqr=0\truns=3/3",
+        "job: E2E (1/3)\tmin=50\tmedian=50\tmax=50\tiqr=0\truns=3/3",
+        "job: build\tmin=30\tmedian=30\tmax=30\tiqr=0\truns=3/3"]
     code, out, err = _run(fake_gh, repo, capsys, "--json")
     assert code == 0, err
     runs = {row["job"]: row["runs"] for row in json.loads(out)["workflows"][0]["jobs"]}
     assert runs == {"trial": 1, "E2E (3/3)": 3, "E2E (2/3)": 3, "E2E (1/3)": 3, "build": 3}
+
+
+@pytest.mark.parametrize(("seconds", "iqr"), [
+    ((100, 110, 130, 170, 200), 60),  # the exclusive method gives 80
+    ((100, 101, 102, 103), 2),  # 1.5 rounded; rounding each percentile first gives 1
+    ((100, 100, 100, 100), 0),
+    ((100,), 0)])
+def test_iqr_is_the_same_in_text_and_json(
+        repo: Path, fake_gh: Fixture, capsys: pytest.CaptureFixture,
+        seconds: tuple[float, ...], iqr: int) -> None:
+    for run_id, slowest in enumerate(seconds, 1):
+        fake_gh.add_run(run_id, CUTOFF + timedelta(days=run_id), (50, 60, slowest))
+    code, out, err = _run(fake_gh, repo, capsys)
+    assert code == 0, err
+    assert f"\tmax={max(seconds)}\tiqr={iqr}\truns=" in _lines(out, "job: E2E (3/3)")[0]
+    code, out, err = _run(fake_gh, repo, capsys, "--json")
+    assert code == 0, err
+    iqrs = {row["job"]: row["iqr"] for row in json.loads(out)["workflows"][0]["jobs"]}
+    assert iqrs == {"E2E (3/3)": iqr, "E2E (2/3)": 0, "E2E (1/3)": 0, "build": 0}
+
+
+def test_one_slow_run_raises_max_but_hardly_moves_the_iqr() -> None:
+    usual = [100 + index for index in range(19)]
+    fixture = Fixture()
+    for run_id, slowest in enumerate([*usual, 400], 1):
+        fixture.add_run(run_id, CUTOFF + timedelta(days=run_id), (50, 60, slowest))
+    row = ci_durations.summarize(20, _measured(fixture), [])["jobs"][0]
+    assert (row["job"], row["runs"]) == ("E2E (3/3)", 20)
+    assert row["max"] - row["min"] == 300
+    assert 0 < row["iqr"] <= max(usual) - min(usual)
 
 
 def test_per_pr_counts_pull_request_runs_per_branch(
@@ -250,7 +281,7 @@ def test_summary_job_is_not_critical(repo: Path, fake_gh: Fixture,
                                      "step: E2E (3/3)\tRun tests\tmedian=98"]
     assert [line.split("\t")[-1] for line in _lines(out, "recent: ")] == [
         "critical=E2E (3/3)"] * 3
-    assert _lines(out, "job: E2E\t") == ["job: E2E\tmin=3\tmedian=3\tmax=3\truns=3/3"]
+    assert _lines(out, "job: E2E\t") == ["job: E2E\tmin=3\tmedian=3\tmax=3\tiqr=0\truns=3/3"]
     assert _lines(out, "wall: ") == ["wall: min=108 median=108 max=108"]
 
 

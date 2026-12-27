@@ -36,7 +36,7 @@ Start from the remedies in [remedies.md](remedies.md) and judge
 the candidates with [triage.md](triage.md):
 
 - Drop a candidate that does not shorten the critical job, one whose
-  expected saving is below the critical job's recent `max - min`, and one
+  expected saving is below the minimum saving of `triage.md`, and one
   whose workflow or tests an open pull request (`gh pr list`) already
   changes.
 - A candidate that removes what a test verifies is never filed: report it

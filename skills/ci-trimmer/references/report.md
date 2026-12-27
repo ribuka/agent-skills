@@ -28,9 +28,9 @@ One subsection per workflow, from the `ci_durations.py` output:
 | Trend | recent median <s>, previous median <s>, previous p75 <s>, growing <yes/no>, or skipped (<reason>) |
 | Per pull request | <x> runs |
 
-| Job | Min | Median | Max | Runs |
-|-----|-----|--------|-----|------|
-| <job> | <s> | <s> | <s> | <k>/<n> |
+| Job | Min | Median | Max | IQR | Runs |
+|-----|-----|--------|-----|-----|------|
+| <job> | <s> | <s> | <s> | <s> | <k>/<n> |
 
 | Shard group | Jobs | Spread median | Spread max |
 |-------------|------|---------------|------------|
@@ -75,8 +75,8 @@ Every candidate that was dropped or not filed, highest score first:
 | 1 | <title> | `<fingerprint>` | <s> s | <score or -> | <reason> |
 
 Why not filed is one of: does not shorten the critical job, below the
-noise (`max - min` <s> s), open pull request #<number>, matches issue
-#<number>, what is verified would change, beyond `MAX_ISSUES_PER_RUN`,
+minimum saving (<s> s; IQR <s> s), open pull request #<number>, matches
+issue #<number>, what is verified would change, beyond `MAX_ISSUES_PER_RUN`,
 rejected at confirmation, refine-issue did not file it (<its reason>), or
 `--dry-run`.
 

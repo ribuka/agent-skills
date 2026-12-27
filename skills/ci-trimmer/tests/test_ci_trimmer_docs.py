@@ -72,7 +72,8 @@ def test_rules_keep_steps_1_to_8_read_only() -> None:
     assert "never edit, format, or commit files, push, or create a branch or pull request" in rules
     assert "Code changes happen only in step 9, and only when `IMPLEMENT_FILED_ISSUES` is `true`" \
         in rules
-    assert "Use no time threshold" in rules
+    assert "Judge the signals of step 4 without any fixed number of seconds" in rules
+    assert "drop a candidate that saves less than the minimum saving of [triage.md]" in rules
 
 
 def test_step_4_stops_without_a_signal_before_local_tests() -> None:
@@ -142,7 +143,7 @@ def test_candidate_kinds_and_marker() -> None:
 
 def test_signals_leave_out_occasional_jobs_and_flag_a_long_critical_job_alone() -> None:
     signals = _flat(REFERENCES / "signals.md")
-    assert "| `job: <job> min= median= max= runs=<k>/<n>` |" in signals
+    assert "| `job: <job> min= median= max= iqr= runs=<k>/<n>` |" in signals
     assert "A job with `runs=<k>/<n>` where `k < n / 2` is an **occasional job**" in signals
     assert "leave it out of every signal and every estimate" in signals
     assert "- **Long critical job alone:**" in signals
@@ -155,16 +156,16 @@ def test_shard_count_is_finite_even_when_no_shard_gets_below_the_next_job() -> N
     assert "Take the smallest `N` that brings one shard below the next job's median" in remedies
     assert ("When no `N` can (the next job's median is at most the setup, e.g. there is no "
             "other job), take the largest `N` whose step up from `N - 1` shards still saves at "
-            "least the larger of the critical job's recent `max - min` and 1 s") in remedies
-    assert "the `N` is finite even when `max - min` is 0" in remedies
+            "least the minimum saving of [triage.md](triage.md)") in remedies
+    assert "the `N` is finite even when `iqr` is 0" in remedies
     assert "When even 2 shards save less than that over 1, there is no `shard` candidate" \
         in remedies
 
 
-def test_report_shows_the_runs_of_each_job() -> None:
+def test_report_shows_the_iqr_and_the_runs_of_each_job() -> None:
     report = _flat(REFERENCES / "report.md")
-    assert "| Job | Min | Median | Max | Runs |" in report
-    assert "| <job> | <s> | <s> | <s> | <k>/<n> |" in report
+    assert "| Job | Min | Median | Max | IQR | Runs |" in report
+    assert "| <job> | <s> | <s> | <s> | <s> | <k>/<n> |" in report
 
 
 def test_triage_keeps_the_estimate_rules() -> None:
@@ -173,6 +174,14 @@ def test_triage_keeps_the_estimate_rules() -> None:
     assert "Shortening a job that is not critical saves nothing" in triage
     assert "GitHub bills each job rounded up to whole minutes" in triage
     assert "`score = benefit * 2 - cost - risk`" in triage
+
+
+def test_candidates_are_dropped_below_the_minimum_saving() -> None:
+    assert ("The minimum saving is the larger of `iqr` on the critical job's `job:` line and "
+            "30 s") in _flat(REFERENCES / "triage.md")
+    with_max_min = {path.name for path in SKILL_DIR.rglob("*.md")
+                    if "max - min" in _flat(path)}
+    assert with_max_min == {"signals.md", "report.md"}
 
 
 def test_every_reference_is_linked_from_skill_md() -> None:

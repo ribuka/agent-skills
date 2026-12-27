@@ -20,8 +20,10 @@ measurement; schedule it outside this skill.
   and only when `IMPLEMENT_FILED_ISSUES` is `true`.
 - File at most `MAX_ISSUES_PER_RUN` candidates per run. Filing nothing is a
   valid outcome.
-- Use no time threshold. Decide by the signals of step 4 and by benefit
-  against cost and risk in step 6.
+- Judge the signals of step 4 without any fixed number of seconds. In step 6,
+  drop a candidate that saves less than the minimum saving of
+  [triage.md](references/triage.md), and decide on the rest by benefit
+  against cost and risk.
 - Every candidate needs evidence (`ci_durations.py` output, CI logs,
   `pytest_durations.py` output) and an estimate of the seconds it saves.
 
