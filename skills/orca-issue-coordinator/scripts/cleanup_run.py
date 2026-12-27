@@ -33,7 +33,10 @@ TIMEOUT_SECONDS = 30
 
 def repo_root() -> Path:
     """Return the git top level of the current directory."""
-    proc = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+    git = shutil.which("git")
+    if not git:
+        raise ValueError("git not found")
+    proc = subprocess.run([git, "rev-parse", "--show-toplevel"], capture_output=True,
                           text=True, encoding="utf-8", errors="replace",
                           timeout=TIMEOUT_SECONDS)
     if proc.returncode != 0:

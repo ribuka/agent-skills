@@ -135,6 +135,16 @@ def test_script_refuses_outside_git_repository(tmp_path: Path) -> None:
     assert json.loads(proc.stdout)["status"] == "refused"
 
 
+def test_refuses_when_git_is_missing(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cleanup_run.shutil, "which", lambda name: None)
+    monkeypatch.setattr(cleanup_run.subprocess, "run",
+                        lambda *args, **kwargs: pytest.fail("must not run without git"))
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "--run-id", "run_x"])
+    assert cleanup_run.main() == 2
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "refused", "path": None, "reason": "git not found"}
+
+
 def test_script_reports_failure_with_exit_1(tmp_path: Path, monkeypatch) -> None:
     target = make_run_dir(tmp_path)
 

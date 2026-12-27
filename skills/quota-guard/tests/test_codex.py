@@ -147,7 +147,9 @@ sys.stdin.read()
         processes.append(process)
         return process
 
-    monkeypatch.setattr(guard.shutil, "which", lambda _: sys.executable)
+    real_which = guard.shutil.which
+    monkeypatch.setattr(guard.shutil, "which",
+                        lambda name: sys.executable if name == "codex" else real_which(name))
     transport = SimpleNamespace(**vars(subprocess))
     transport.Popen = start
     monkeypatch.setattr(guard, "subprocess", transport)
@@ -202,6 +204,31 @@ def test_cleanup_skips_locked_pipe_and_tolerates_exited_group(monkeypatch, error
     assert guard.read_codex_limits() == {}
     assert events == ["kill", "wait"]
     assert process.stdin.closed
+
+
+@pytest.mark.parametrize("taskkill", ["C:/fake/taskkill.exe", None])
+def test_windows_cleanup_resolves_taskkill_or_only_kills(monkeypatch, taskkill):
+    messages = guard.queue.Queue()
+    for request_id in (1, 2):
+        messages.put(json.dumps({"id": request_id, "result": {}}))
+    events = []
+    process = SimpleNamespace(
+        pid=123, stdin=io.StringIO(), stdout=io.StringIO(), poll=lambda: None,
+        kill=lambda: events.append("kill"), wait=lambda **_: events.append("wait"))
+    reader = SimpleNamespace(start=lambda: None, join=lambda **_: None, is_alive=lambda: False)
+    transport = SimpleNamespace(**vars(subprocess))
+    transport.CREATE_NO_WINDOW = 0  # Defined only on Windows.
+    transport.Popen = lambda *_, **__: process
+    transport.run = lambda command, **_: events.append(command)
+    monkeypatch.setattr(guard, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(guard, "subprocess", transport)
+    monkeypatch.setattr(guard, "threading", SimpleNamespace(Thread=lambda **_: reader))
+    monkeypatch.setattr(guard, "queue", SimpleNamespace(Queue=lambda: messages))
+    monkeypatch.setattr(guard.shutil, "which",
+                        {"codex": "fake-codex", "taskkill": taskkill}.get)
+    assert guard.read_codex_limits() == {}
+    tree_kill = [[taskkill, "/PID", "123", "/T", "/F"]] if taskkill else []
+    assert events == [*tree_kill, "kill", "wait"]
 
 
 @pytest.mark.parametrize("state,code", [("READY", 0), ("PAUSED_QUOTA", 10), ("UNKNOWN", 20)])

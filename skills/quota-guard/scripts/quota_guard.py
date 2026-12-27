@@ -451,9 +451,11 @@ def read_codex_limits(timeout: float = 20.0) -> dict:
                 except (ProcessLookupError, PermissionError):
                     pass
             elif process.poll() is None:
-                subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
+                taskkill = shutil.which("taskkill")
+                if taskkill:
+                    subprocess.run([taskkill, "/PID", str(process.pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=5, creationflags=subprocess.CREATE_NO_WINDOW)
         finally:
             if process.poll() is None:
                 process.kill()

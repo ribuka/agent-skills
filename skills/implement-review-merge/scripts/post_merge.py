@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -26,8 +27,11 @@ def main(argv: list[str] | None = None) -> int:
         if not read_config(SKILL_DIR)["SYNC_LOCAL_MAIN_AFTER_MERGE"]:
             print("local-main-sync: skipped (disabled)")
             return 0
+        uv = shutil.which("uv")
+        if not uv:
+            raise FileNotFoundError("uv not found")
         script = Path.home() / ".agents/skills/fast-forward-local-branch/scripts/fast_forward.py"
-        proc = subprocess.run(["uv", "run", "--no-project", str(script),
+        proc = subprocess.run([uv, "run", "--no-project", str(script),
                                "--repo", args.repo, "--branch", "main"],
                               capture_output=True, text=True, encoding="utf-8",
                               errors="replace")
