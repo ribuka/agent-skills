@@ -14,8 +14,10 @@ import datetime
 import email.message
 import http.client
 import json
+import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -48,6 +50,7 @@ HEADINGS = {"header-one": 1, "header-two": 2, "header-three": 3,
 OEMBED_INCOMPLETE = "opening only; no images, quotes, articles, or thread"
 ARTICLE_INCOMPLETE = "article preview only"
 POST_INCOMPLETE = "some posts could not be read"
+PART_INCOMPLETE = "some parts are not supported"
 
 
 class BadInput(Exception):
@@ -80,6 +83,8 @@ def parse_post_id(value: str) -> str:
 
 def parse_inputs(values: list[str]) -> tuple[list[str], list[str]]:
     """Return the unique post IDs in order, and an error line for each bad input."""
+    if not values:
+        return [], [f"error: bad-input: no input: pass 1 to {MAX_INPUTS} post links or IDs"]
     if len(values) > MAX_INPUTS:
         return [], [f"error: bad-input: {len(values)} inputs: pass at most {MAX_INPUTS}"]
     ids: dict[str, None] = {}
@@ -180,11 +185,6 @@ def quoted(text: str) -> list[str]:
     return [f"| {line}" for line in clean_lines(text)]
 
 
-def unsupported(kind: str, data: Any) -> str:
-    dumped = json.dumps(data, ensure_ascii=False)[:MAX_UNSUPPORTED_CHARS]
-    return f"| [unsupported {one_line(kind) or 'item'}: {one_line(dumped)}]"
-
-
 # --- images ------------------------------------------------------------------
 
 def is_image_url(url: str) -> bool:
@@ -217,31 +217,46 @@ def fetch_image(url: str) -> tuple[bytes, str]:
     raise FetchError("too many redirects")
 
 
+def write_replacing(path: Path, body: bytes) -> None:
+    """Write a file by replacing its name, so that a link there never redirects the write."""
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(descriptor, "wb") as file:
+            file.write(body)
+        os.replace(temporary, path)
+    except OSError:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
 class ImageSaver:
     """Save the images of one requested post, when a directory is given."""
 
     def __init__(self, post_id: str, directory: Path | None) -> None:
         self.post_id = post_id
         self.directory = directory
-        self.saved: dict[str, Path] = {}
+        self.results: dict[str, str] = {}  # one line per image tried, also the failed ones
 
     def lines(self, url: str) -> list[str]:
         """The `image:` line, and what became of saving it."""
         lines = [f"image: {one_line(url)}"]
         if self.directory is None:
             return lines
-        if url not in self.saved:
-            if len(self.saved) >= MAX_IMAGES:
+        if url not in self.results:
+            if len(self.results) >= MAX_IMAGES:
                 return [*lines, f"not-saved: more than {MAX_IMAGES} images"]
-            try:
-                body, extension = fetch_image(url)
-                self.directory.mkdir(parents=True, exist_ok=True)
-                path = self.directory.resolve() / f"{self.post_id}-{len(self.saved) + 1:02d}.{extension}"
-                path.write_bytes(body)
-            except (FetchError, OSError) as exc:
-                return [*lines, f"not-saved: {one_line(str(exc))}"]
-            self.saved[url] = path
-        return [*lines, f"saved: {self.saved[url]}"]
+            self.results[url] = self.save(url, self.directory, len(self.results) + 1)
+        return [*lines, self.results[url]]
+
+    def save(self, url: str, directory: Path, number: int) -> str:
+        try:
+            body, extension = fetch_image(url)
+            directory.mkdir(parents=True, exist_ok=True)
+            path = directory.resolve() / f"{self.post_id}-{number:02d}.{extension}"
+            write_replacing(path, body)
+        except (FetchError, OSError) as exc:
+            return f"not-saved: {one_line(str(exc))}"
+        return f"saved: {path}"
 
 
 # --- rendering ---------------------------------------------------------------
@@ -256,6 +271,13 @@ class Renderer:
     def mark_incomplete(self, reason: str) -> None:
         if reason not in self.incomplete:
             self.incomplete.append(reason)
+
+    def unsupported(self, kind: str, data: Any) -> str:
+        """Show that something was left out, and mark the output as incomplete."""
+        if kind != "DIVIDER":  # a ruled line carries no content
+            self.mark_incomplete(PART_INCOMPLETE)
+        dumped = json.dumps(data, ensure_ascii=False)[:MAX_UNSUPPORTED_CHARS]
+        return f"| [unsupported {one_line(kind) or 'item'}: {one_line(dumped)}]"
 
     def thread(self, posts: list[Any], linked_id: str) -> list[str]:
         lines = []
@@ -294,7 +316,7 @@ class Renderer:
         elif kind in ("video", "gif") and url:
             lines = [f"video: {one_line(url)}"]
         else:
-            return [unsupported(kind, item)]
+            return [self.unsupported(kind, item)]
         alt = as_str(item.get("altText"))
         return [*lines, "alt:", *quoted(alt)] if alt else lines
 
@@ -320,7 +342,7 @@ class Renderer:
         used = [entities.get(str(as_dict(r).get("key")), {}) for r in as_list(block.get("entityRanges"))]
         if kind == "atomic":
             if not used:
-                return [unsupported(kind, block)]
+                return [self.unsupported(kind, block)]
             return [line for entity in used for line in self.entity(entity, pictures)]
         if kind in HEADINGS:
             lines = quoted(f"{'#' * HEADINGS[kind]} {one_line(text)}")
@@ -343,9 +365,9 @@ class Renderer:
             lines = []
             for item in items:
                 url = pictures.get(str(as_dict(item).get("mediaId")))
-                lines += self.images.lines(url) if url else [unsupported(kind, item)]
+                lines += self.images.lines(url) if url else [self.unsupported(kind, item)]
             return lines
-        return [unsupported(kind, entity.get("data"))]
+        return [self.unsupported(kind, entity.get("data"))]
 
 
 def header_lines(post: dict) -> list[str]:
@@ -477,7 +499,7 @@ def read_post(post_id: str, directory: Path | None) -> tuple[bool, list[str]]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
-    parser.add_argument("posts", nargs="+", metavar="URL-or-ID", help=f"links or IDs of posts (at most {MAX_INPUTS})")
+    parser.add_argument("posts", nargs="*", metavar="URL-or-ID", help=f"links or IDs of 1 to {MAX_INPUTS} posts")
     parser.add_argument("--save-images", type=Path, metavar="DIR", help="also save the images into this directory")
     return parser
 

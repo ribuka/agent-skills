@@ -9,6 +9,7 @@ import email.message
 import importlib.util
 import io
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -117,7 +118,8 @@ def atomic(key: int) -> dict:
     return {"type": "atomic", "text": " ", "entityRanges": [{"key": key, "offset": 0, "length": 1}]}
 
 
-def full_article() -> dict:
+def full_article(kind: str = "DIVIDER", data: dict | None = None) -> dict:
+    """An article with every kind of block; `kind` and `data` are those of its unsupported one."""
     return {
         "title": "How it works", "preview_text": "Only the preview",
         "cover_media": picture("900"), "media_entities": [picture("901")],
@@ -129,7 +131,7 @@ def full_article() -> dict:
                 {"type": "blockquote", "text": "said so", "entityRanges": []},
             ],
             "entityMap": [  # deliberately not in the order of the keys
-                {"key": "3", "value": {"type": "TABLE", "data": {"rows": "x" * 500}}},
+                {"key": "3", "value": {"type": kind, "data": data or {}}},
                 {"key": "1", "value": {"type": "MEDIA", "data": {"mediaItems": [{"mediaId": "901"}]}}},
                 {"key": "0", "value": {"type": "MARKDOWN", "data": {"markdown": "```\nfirst line\n\nlast line\n```"}}},
                 {"key": "2", "value": {"type": "LINK", "data": {"url": "https://example.com/docs"}}},
@@ -170,6 +172,13 @@ def test_bad_input_stops_before_any_request(rx, capsys, value: str) -> None:
 def test_article_link_says_what_to_pass_instead(rx, capsys) -> None:
     assert rx.main([f"https://x.com/i/article/{A}"]) == 2
     assert "link of the post that carries the article" in capsys.readouterr().err
+
+
+def test_no_input(rx, capsys, tmp_path: Path) -> None:
+    for argv in ([], ["--save-images", str(tmp_path)]):
+        assert rx.main(argv) == 2
+        assert capsys.readouterr().err.startswith("error: bad-input: no input")
+    assert rx.web.requests == []
 
 
 def test_too_many_inputs(rx, capsys) -> None:
@@ -229,10 +238,11 @@ def test_media_quote_and_nested_quote(rx, capsys) -> None:
     assert [line for line in lines if line in wanted] == wanted
     assert any(line.startswith("| [unsupported hologram: ") for line in lines)
     assert "| too deep" not in lines
+    assert "complete: no (some parts are not supported)" in lines
 
 
 def test_article_blocks_are_printed_in_place(rx, capsys) -> None:
-    serve(rx, A, post(A, article=full_article()))
+    serve(rx, A, post(A, article=full_article("TABLE", {"rows": "x" * 500})))
     assert rx.main([A]) == 0
     out = capsys.readouterr().out
     lines = out.splitlines()
@@ -242,8 +252,15 @@ def test_article_blocks_are_printed_in_place(rx, capsys) -> None:
                     "link: https://example.com/docs", "| ```", "| first line", "| ", "| last line", "| ```",
                     "image: https://pbs.twimg.com/media/901.jpg", "| > said so"]
     assert unsupported.startswith('| [unsupported TABLE: {"rows": "xxx') and len(unsupported) < 350
-    assert "complete: yes" in lines and "Only the preview" not in out
+    assert "complete: no (some parts are not supported)" in lines and "Only the preview" not in out
     assert rx.web.urls == [thread_url(A)]
+
+
+def test_ruled_line_does_not_make_an_article_incomplete(rx, capsys) -> None:
+    serve(rx, A, post(A, article=full_article("DIVIDER")))
+    assert rx.main([A]) == 0
+    out = capsys.readouterr().out
+    assert "complete: yes" in out and "| [unsupported DIVIDER: {}]" in out
 
 
 def test_atomic_block_that_cannot_be_resolved_is_shown(rx, capsys) -> None:
@@ -251,7 +268,8 @@ def test_atomic_block_that_cannot_be_resolved_is_shown(rx, capsys) -> None:
     article["content"] = {"blocks": [atomic(7), {"type": "atomic", "text": " "}], "entityMap": []}
     serve(rx, A, post(A, article=article))
     assert rx.main([A]) == 0
-    assert capsys.readouterr().out.count("| [unsupported ") == 2
+    out = capsys.readouterr().out
+    assert out.count("| [unsupported ") == 2 and "complete: no (some parts are not supported)" in out
 
 
 # --- incomplete content ------------------------------------------------------
@@ -369,7 +387,8 @@ def test_poster_text_cannot_look_like_a_field_line(rx, capsys, newline: str) -> 
     out = capsys.readouterr().out
     lines = re.split(r"[\n\r\v\f\x1c-\x1e\x85\u2028\u2029]", out)
     assert [line for line in lines if line.startswith("===")] == [f"=== {A}"]
-    assert [line for line in lines if line.startswith("complete:")] == ["complete: no (article preview only)"]
+    assert [line for line in lines if line.startswith("complete:")] == [
+        "complete: no (some parts are not supported; article preview only)"]
     assert [line for line in lines if line.startswith("---")] == ["--- post 1/1 (linked)", "--- quoted by post 1/1"]
     assert "\x1b" not in out
 
@@ -469,6 +488,42 @@ def test_wrong_type_too_large_or_missing_image(rx, capsys, tmp_path: Path, monke
         "not-saved: not an image (text/html)", "not-saved: not an image (image/svg+xml)",
         "not-saved: larger than 1 MB", "not-saved: HTTP 404"]
     assert list(tmp_path.iterdir()) == []
+
+
+def test_failed_images_count_toward_the_limit(rx, capsys, tmp_path: Path) -> None:
+    names = [f"p{n}" for n in range(21)]
+    for name in names[1:]:  # the first one answers 404
+        rx.web.add(f"https://pbs.twimg.com/media/{name}.jpg?name=orig", JPEG, Content_Type="image/jpeg")
+    lines = run_with_images(rx, capsys, tmp_path, *map(photo, [*names, "p0"]))
+    results = [line for line in lines if line.startswith(("saved: ", "not-saved: "))]
+    assert results[0] == results[-1] == "not-saved: HTTP 404"  # a repeated image is not requested again
+    assert results[-2] == "not-saved: more than 20 images"
+    assert len(list(tmp_path.iterdir())) == 19 and len(rx.web.urls) == 21
+
+
+def test_saving_never_writes_through_a_link(rx, capsys, tmp_path: Path) -> None:
+    outside, target = tmp_path / "outside.jpg", tmp_path / "images"
+    outside.write_bytes(b"precious")
+    target.mkdir()
+    # A hard link stands in for a symbolic link, which needs a privilege on Windows.
+    os.link(outside, target / f"{A}-01.jpg")
+    try:
+        os.symlink(outside, target / f"{A}-02.jpg")
+    except OSError:
+        pass
+    for name in ("one", "two"):
+        rx.web.add(f"https://pbs.twimg.com/media/{name}.jpg?name=orig", JPEG, Content_Type="image/jpeg")
+    run_with_images(rx, capsys, target, photo("one"), photo("two"))
+    assert outside.read_bytes() == b"precious"
+    assert {p.name: p.read_bytes() for p in target.iterdir()} == {f"{A}-01.jpg": JPEG, f"{A}-02.jpg": JPEG}
+
+
+def test_failed_write_leaves_no_temporary_file(rx, capsys, tmp_path: Path) -> None:
+    (tmp_path / f"{A}-01.jpg").mkdir()  # a directory cannot be replaced by a file
+    rx.web.add("https://pbs.twimg.com/media/one.jpg?name=orig", JPEG, Content_Type="image/jpeg")
+    lines = run_with_images(rx, capsys, tmp_path, photo("one"))
+    assert lines[-1].startswith("not-saved: ")
+    assert [p.name for p in tmp_path.iterdir()] == [f"{A}-01.jpg"]
 
 
 def test_only_twenty_images_are_saved(rx, capsys, tmp_path: Path) -> None:
