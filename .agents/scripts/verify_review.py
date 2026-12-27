@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ("run-reviewer", "local-cross-review")
@@ -35,6 +36,7 @@ SKILLS = ("run-reviewer", "local-cross-review")
 AUTHORS = {"codex": "claude", "claude": "codex"}
 CASES = ("first-review", "re-review")
 CASE_TIMEOUT_SECONDS = 300
+GIT_TIMEOUT_SECONDS = 60
 TAIL_LINES = 40
 EXIT_UNVERIFIED = 75
 EXIT_INTERRUPTED = 130
@@ -116,7 +118,8 @@ class ProcessTree:
 
     CREATE_SUSPENDED = 0x00000004
 
-    def __init__(self, command: list[str], workspace: Workspace, stdout: Path, stderr: Path) -> None:
+    def __init__(self, command: list[str], cwd: Path, env: dict[str, str] | None,
+                 stdout: int | IO[bytes], stderr: int | IO[bytes]) -> None:
         self._kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
         self._kernel32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
         self._kernel32.CreateJobObjectW.restype = wintypes.HANDLE
@@ -130,10 +133,9 @@ class ProcessTree:
         if not self._job:
             raise ctypes.WinError(ctypes.get_last_error())
         try:
-            with stdout.open("wb") as out, stderr.open("wb") as err:
-                # Suspended, so that it cannot start a child before it is in the job.
-                self.process = subprocess.Popen(command, cwd=workspace.repo, env=workspace.env, stdin=subprocess.DEVNULL,
-                                                stdout=out, stderr=err, creationflags=self.CREATE_SUSPENDED)
+            # Suspended, so that it cannot start a child before it is in the job.
+            self.process = subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+                                            stderr=stderr, creationflags=self.CREATE_SUSPENDED)
             handle = int(self.process._handle)
             if not self._kernel32.AssignProcessToJobObject(self._job, handle):
                 error = ctypes.WinError(ctypes.get_last_error())
@@ -159,34 +161,42 @@ class ProcessTree:
 
 
 class Runner:
-    """Starts the review commands and stops all of them on Ctrl+C."""
+    """Starts every external command and stops all of them on Ctrl+C."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._running: list[ProcessTree] = []
         self.interrupted = False
 
-    def run(self, command: list[str], workspace: Workspace, stdout: Path, stderr: Path) -> int | None:
-        """Run the command and return its exit code, or None when it was stopped at the time limit."""
+    def run(self, command: list[str], cwd: Path, timeout: int, env: dict[str, str] | None = None,
+            stdout: int | IO[bytes] = subprocess.PIPE,
+            stderr: int | IO[bytes] = subprocess.PIPE) -> subprocess.CompletedProcess[bytes]:
+        """Run the command to its end; at the time limit, stop it and raise TimeoutExpired."""
         with self._lock:
             if self.interrupted:
                 raise Interrupted
-            tree = ProcessTree(command, workspace, stdout, stderr)
+            tree = ProcessTree(command, cwd, env, stdout, stderr)
             self._running.append(tree)
         try:
             try:
-                code = tree.process.wait(timeout=CASE_TIMEOUT_SECONDS)
+                out, err = tree.process.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 tree.stop()
-                tree.process.wait()
-                code = None
+                tree.process.communicate()
+                raise
         finally:
             with self._lock:
                 self._running.remove(tree)
                 tree.close()
-        if self.interrupted:
-            raise Interrupted
-        return code
+            if self.interrupted:
+                raise Interrupted
+        return subprocess.CompletedProcess(command, tree.process.returncode, out, err)
+
+    def git(self, git: str, cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
+        """Run git and return its stdout; raise CalledProcessError when it fails."""
+        result = self.run([git, *args], cwd, GIT_TIMEOUT_SECONDS, env)
+        result.check_returncode()
+        return result.stdout.decode("utf-8", errors="replace")
 
     def interrupt(self) -> None:
         """Stop every running command and refuse to start more."""
@@ -196,21 +206,14 @@ class Runner:
                 tree.stop()
 
 
-def run_git(git: str, cwd: Path, *args: str, env: dict[str, str] | None = None) -> str:
-    """Run git and return its stdout; raise CalledProcessError when it fails."""
-    result = subprocess.run([git, *args], cwd=cwd, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-                            encoding="utf-8", errors="replace", check=True)
-    return result.stdout
-
-
 def describe(error: Exception) -> str:
     """Return the error with what git printed."""
     if isinstance(error, subprocess.CalledProcessError):
-        return f"{error}\n{(error.stderr or '').strip()}"
+        return f"{error}\n{(error.stderr or b'').decode('utf-8', errors='replace').strip()}"
     return str(error)
 
 
-def find_tools(reviewers: list[str]) -> Tools:
+def find_tools(runner: Runner, reviewers: list[str]) -> Tools:
     """Resolve every command the check needs, or raise PreparationError."""
     if sys.platform != "win32":
         raise PreparationError("this check runs only on Windows")
@@ -219,7 +222,7 @@ def find_tools(reviewers: list[str]) -> Tools:
         raise PreparationError("git not found in PATH")
     # <root>/mingw64/libexec/git-core. Not `which("bash")`, which can find the
     # bash.exe of WSL in System32.
-    exec_path = Path(run_git(git, ROOT, "--exec-path").strip())
+    exec_path = Path(runner.git(git, ROOT, "--exec-path").strip())
     bash = shutil.which(str(exec_path.parents[2] / "bin" / "bash.exe")) if len(exec_path.parents) > 2 else None
     if not bash:
         raise PreparationError("bash of Git for Windows not found next to git")
@@ -249,7 +252,7 @@ def write_calc(repo: Path, content: str) -> None:
     (repo / "calc.py").write_text(content, encoding="utf-8", newline="\n")
 
 
-def prepare_workspace(tools: Tools, run_dir: Path, reviewer: str) -> Workspace:
+def prepare_workspace(tools: Tools, runner: Runner, run_dir: Path, reviewer: str) -> Workspace:
     """Create the temporary HOME with the skills, and the repository to review."""
     base = run_dir / reviewer
     workspace = Workspace(reviewer, base / "home", base / "repo", base / "logs")
@@ -260,12 +263,14 @@ def prepare_workspace(tools: Tools, run_dir: Path, reviewer: str) -> Workspace:
     workspace.logs.mkdir()
 
     def git(*args: str) -> None:
-        run_git(tools.git, workspace.repo, *args, env=workspace.env)
+        runner.git(tools.git, workspace.repo, *args, env=workspace.env)
 
     # Without the template, whose sample hooks would only add files to clean up.
     git("init", "--quiet", "--initial-branch=main", "--template=")
     git("config", "user.name", "verify-review")
     git("config", "user.email", "verify-review@example.invalid")
+    # The user's settings may sign every commit, which can ask for a passphrase.
+    git("config", "commit.gpgSign", "false")
     write_calc(workspace.repo, CALC_MAIN)
     git("add", "calc.py")
     git("commit", "--quiet", "-m", "Add mean")
@@ -276,19 +281,17 @@ def prepare_workspace(tools: Tools, run_dir: Path, reviewer: str) -> Workspace:
 
 
 def read_frontmatter(path: Path) -> dict[str, str]:
-    """Return the `key: value` lines between the first two `---` lines."""
+    """Return the `key: value` lines between the first two `---` lines, or nothing when one is missing."""
     lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
     fields: dict[str, str] = {}
-    if lines[:1] == ["---"]:
-        for line in lines[1:]:
-            if line == "---":
-                break
+    if lines[:1] == ["---"] and "---" in lines[1:]:
+        for line in lines[1:lines.index("---", 1)]:
             key, _, value = line.partition(":")
             fields[key] = value.strip()
     return fields
 
 
-def unmet_conditions(tools: Tools, workspace: Workspace, number: int, stdout: Path) -> list[str]:
+def unmet_conditions(tools: Tools, runner: Runner, workspace: Workspace, number: int, stdout: Path) -> list[str]:
     """Return the pass conditions that review <number> does not meet, without absolute paths."""
     review = f"docs/reviews/feature/review-{number}.md"
     lines = stdout.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -301,23 +304,23 @@ def unmet_conditions(tools: Tools, workspace: Workspace, number: int, stdout: Pa
         fields = read_frontmatter(workspace.repo / review)
         if fields.get("reviewer") != workspace.reviewer:
             unmet.append(f"reviewer in {review} is not {workspace.reviewer}")
-        head = run_git(tools.git, workspace.repo, "rev-parse", "HEAD", env=workspace.env).strip()
+        head = runner.git(tools.git, workspace.repo, "rev-parse", "HEAD", env=workspace.env).strip()
         if fields.get("reviewed_commit") != head:
             unmet.append(f"reviewed_commit in {review} is not HEAD")
     else:
         unmet.append(f"{review} was not saved")
 
-    status = run_git(tools.git, workspace.repo, "status", "--porcelain", "--untracked-files=all", env=workspace.env)
+    status = runner.git(tools.git, workspace.repo, "status", "--porcelain", "--untracked-files=all", env=workspace.env)
     if status.splitlines() != [f"?? {review}"]:
         unmet.append(f"git status does not show {review} as the only change")
     return unmet
 
 
-def commit_fix(tools: Tools, workspace: Workspace) -> None:
+def commit_fix(tools: Tools, runner: Runner, workspace: Workspace) -> None:
     """Commit the fix together with the first review, as an author does before a re-review."""
     write_calc(workspace.repo, CALC_FIXED)
-    run_git(tools.git, workspace.repo, "add", "calc.py", "docs/reviews", env=workspace.env)
-    run_git(tools.git, workspace.repo, "commit", "--quiet", "-m", "Handle an empty list again", env=workspace.env)
+    runner.git(tools.git, workspace.repo, "add", "calc.py", "docs/reviews", env=workspace.env)
+    runner.git(tools.git, workspace.repo, "commit", "--quiet", "-m", "Handle an empty list again", env=workspace.env)
 
 
 def print_tails(name: str, *logs: Path) -> None:
@@ -341,9 +344,13 @@ def run_case(tools: Tools, runner: Runner, workspace: Workspace, number: int) ->
     seconds = 0
     try:
         if number > 1:
-            commit_fix(tools, workspace)
+            commit_fix(tools, runner, workspace)
         start = time.monotonic()
-        code = runner.run(command, workspace, stdout, stderr)
+        with stdout.open("wb") as out, stderr.open("wb") as err:
+            try:
+                code = runner.run(command, workspace.repo, CASE_TIMEOUT_SECONDS, workspace.env, out, err).returncode
+            except subprocess.TimeoutExpired:
+                code = None
         seconds = round(time.monotonic() - start)
         if code == EXIT_UNVERIFIED:
             return CaseResult(name, "unverified", seconds, "the reviewer reached its usage limit")
@@ -352,10 +359,8 @@ def run_case(tools: Tools, runner: Runner, workspace: Workspace, number: int) ->
         elif code != 0:
             reason = f"exit code {code}"
         else:
-            reason = "; ".join(unmet_conditions(tools, workspace, number, stdout))
-    except (OSError, subprocess.CalledProcessError) as error:
-        if runner.interrupted:
-            raise Interrupted from error
+            reason = "; ".join(unmet_conditions(tools, runner, workspace, number, stdout))
+    except (OSError, subprocess.SubprocessError) as error:
         # The details can hold absolute paths, which must not reach stdout.
         print(f"error: {name}: {describe(error)}", file=sys.stderr, flush=True)
         reason = "the check itself failed (see stderr)"
@@ -405,25 +410,21 @@ def verify(reviewers: list[str], runner: Runner, run_dirs: list[Path]) -> int:
     The directory of this run is added to run_dirs as soon as it exists.
     """
     try:
-        tools = find_tools(reviewers)
-        commit = run_git(tools.git, ROOT, "rev-parse", "HEAD").strip()
-        dirty = run_git(tools.git, ROOT, "status", "--porcelain", "--untracked-files=all", "--",
-                        *(f"skills/{skill}" for skill in SKILLS)).strip()
+        tools = find_tools(runner, reviewers)
+        # Such as GIT_DIR, which would point every git command at another repository.
+        for name in runner.git(tools.git, ROOT, "rev-parse", "--local-env-vars").split():
+            os.environ.pop(name, None)
+        commit = runner.git(tools.git, ROOT, "rev-parse", "HEAD").strip()
+        dirty = runner.git(tools.git, ROOT, "status", "--porcelain", "--untracked-files=all", "--",
+                           *(f"skills/{skill}" for skill in SKILLS)).strip()
         run_dirs.append(create_run_dir())
-        workspaces = [prepare_workspace(tools, run_dirs[0], reviewer) for reviewer in reviewers]
-    except (PreparationError, OSError, subprocess.CalledProcessError) as error:
+        workspaces = [prepare_workspace(tools, runner, run_dirs[0], reviewer) for reviewer in reviewers]
+    except (PreparationError, OSError, subprocess.SubprocessError) as error:
         print(f"error: {describe(error)}", file=sys.stderr)
         return 1
 
     with ThreadPoolExecutor() as executor:
-        try:
-            futures = [executor.submit(run_reviewer_cases, tools, runner, workspace) for workspace in workspaces]
-            # A wait without a timeout would keep Ctrl+C from arriving on Windows.
-            while wait(futures, timeout=0.2).not_done:
-                pass
-        except KeyboardInterrupt:
-            runner.interrupt()
-            raise
+        futures = [executor.submit(run_reviewer_cases, tools, runner, workspace) for workspace in workspaces]
     results = [result for future in futures for result in future.result()]
 
     print(f"verify-commit: {commit}{' [dirty]' if dirty else ''}")
@@ -435,6 +436,20 @@ def verify(reviewers: list[str], runner: Runner, run_dirs: list[Path]) -> int:
     return EXIT_UNVERIFIED if "unverified" in statuses else 0
 
 
+def run_interruptibly(runner: Runner, function: Callable[[], int]) -> int:
+    """Run the function in a thread; on Ctrl+C, stop its commands and let KeyboardInterrupt through."""
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(function)
+        try:
+            # A wait without a timeout would keep Ctrl+C from arriving on Windows.
+            while wait([future], timeout=0.2).not_done:
+                pass
+        except KeyboardInterrupt:
+            runner.interrupt()
+            raise
+    return future.result()
+
+
 def main() -> int:
     """Run the check and clean up."""
     parser = argparse.ArgumentParser(description="Check run-reviewer and local-cross-review with the real CLIs.")
@@ -444,9 +459,11 @@ def main() -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
 
+    reviewers = [args.reviewer] if args.reviewer else list(AUTHORS)
+    runner = Runner()
     run_dirs: list[Path] = []
     try:
-        code = verify([args.reviewer] if args.reviewer else list(AUTHORS), Runner(), run_dirs)
+        code = run_interruptibly(runner, lambda: verify(reviewers, runner, run_dirs))
         sys.stdout.flush()
         if code == 0 and not args.keep:
             remove_run_dir(run_dirs[0])
