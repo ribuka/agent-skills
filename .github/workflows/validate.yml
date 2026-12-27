@@ -18,6 +18,7 @@ jobs:
           python-version: "3.12"
       - run: pip install pyyaml
       - run: python .github/scripts/validate_skills.py
+      - run: python .github/scripts/check_code_rules.py
 
   pytest:
     runs-on: ubuntu-latest
@@ -34,7 +35,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: shellcheck
-        run: find skills -name '*.sh' -print0 | xargs -0 -r shellcheck -x -P SCRIPTDIR --severity=warning
+        shell: bash  # Adds pipefail, so a failing git does not pass as no files.
+        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -x -P SCRIPTDIR --severity=warning
       - name: PSScriptAnalyzer
         shell: pwsh
         run: |

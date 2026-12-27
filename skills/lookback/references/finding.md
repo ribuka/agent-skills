@@ -29,11 +29,14 @@ scripts let it happen.
 
 ## Proposed change
 
-The change to the skill in a few sentences, and which situation it covers.
+The change to the skill in a few sentences, which situation it covers, and the
+means chosen (structure, check, or instruction).
 
 ## Not doing
 
 Alternatives considered and why not (e.g. "add a rule to every caller").
+When recurrence is 2 or 3 and the means is instruction: why neither a
+structure nor a check fits.
 ```
 
 ## Fingerprint marker
