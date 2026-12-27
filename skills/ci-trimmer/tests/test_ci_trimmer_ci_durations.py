@@ -248,7 +248,8 @@ def test_summary_job_is_not_critical(repo: Path, fake_gh: Fixture,
     assert _lines(out, "critical: ") == ["critical: E2E (3/3) last=3/3"]
     assert _lines(out, "step: ") == ["step: E2E (3/3)\tSet up job\tmedian=2",
                                      "step: E2E (3/3)\tRun tests\tmedian=98"]
-    assert all(line.endswith("\tcritical=E2E (3/3)") for line in _lines(out, "recent: "))
+    assert [line.split("\t")[-1] for line in _lines(out, "recent: ")] == [
+        "critical=E2E (3/3)"] * 3
     assert _lines(out, "job: E2E\t") == ["job: E2E\tmin=3\tmedian=3\tmax=3\truns=3/3"]
     assert _lines(out, "wall: ") == ["wall: min=108 median=108 max=108"]
 

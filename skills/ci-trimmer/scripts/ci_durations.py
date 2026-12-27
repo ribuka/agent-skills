@@ -17,7 +17,7 @@ the first K runs are "recent" and the next K "previous" (K = 20).
 Per run, over jobs with `startedAt` and `completedAt` that were not skipped:
 wall is the earliest start to the latest completion (queue time excluded),
 and the critical job is the one that completed last, leaving out summary
-jobs: a job named exactly `<name>` in a run that also has a `<name> (<i>/<n>)`
+jobs: a job named exactly `<name>` in a run with a timed `<name> (<i>/<n>)`
 job only collects the shards' results. The workflow's `critical` is the job
 critical in most recent runs. Shards are jobs whose names match after
 dropping a trailing ` (<i>/<n>)`; spread is the longest minus the shortest
