@@ -107,6 +107,8 @@ BRING_IN = [
     "bash -c 'git fetch origin pull/{n}/head'",
     "bash <<'EOF'\ngh pr checkout {n}\nEOF",
     "bash -lc 'gh pr checkout {n}'",
+    "bash --norc -c -e -- 'gh pr checkout {n}' _ x",
+    "bash --rcfile x +o history -O extglob -lc 'gh pr checkout {n}'",
     'bash -euo pipefail -c "echo $(date); gh pr checkout {n}"',
     "for x in 1; do gh pr checkout {n}; done",
     "timeout -vk 1s 30s gh pr checkout {n}",
@@ -178,6 +180,8 @@ NOT_BRINGING_IN = [
     "xargs gh pr checkout --help",
     'cd "$UNKNOWN" && git status',
     "echo 'unclosed",
+    "bash -c 'printf \"%s\" \"$@\"' _ -lc 'gh pr checkout'",
+    "bash script.sh -c 'gh pr checkout 13'",
 ]
 
 

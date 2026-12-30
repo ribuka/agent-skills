@@ -577,6 +577,36 @@ def strip_prefix(
     return command, wrapped, chdir
 
 
+def shell_script(args: list[str]) -> list[str]:
+    """Find the command string a shell runs.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after `bash`, `sh` and the like.
+
+    Returns
+    -------
+    list[str]
+        The string given with `-c` (also in a cluster such as ``-lc``), or an
+        empty list. The words after it are only its positional parameters.
+    """
+    runs_string = False
+    i = 0
+    while i < len(args) and len(args[i]) > 1 and args[i][0] in "-+":
+        option = args[i]
+        i += 1
+        if option == "--":
+            break
+        if option in ("--rcfile", "--init-file"):
+            i += 1
+        elif not option.startswith("--"):
+            runs_string |= option[0] == "-" and "c" in option
+            # Each -o or -O takes the name of a shell option.
+            i += option.lower().count("o")
+    return args[i : i + 1] if runs_string else []
+
+
 def split_git(args: list[str]) -> tuple[str, list[str]]:
     """Skip git's global options and split off the subcommand.
 
@@ -661,9 +691,12 @@ def check_command(
     checks.command(name, args, cwd, wrapped)
 
     if name in SHELLS:
-        for i, arg in enumerate(args[:-1]):
-            if arg == "-c" or (checks.exact and re.fullmatch(r"-[a-zA-Z]*c", arg)):
-                check_shell(args[i + 1], cwd, found.heredocs, checks)
+        if checks.exact:
+            scripts = shell_script(args)
+        else:
+            scripts = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-c"]
+        for script in scripts:
+            check_shell(script, cwd, found.heredocs, checks)
     if name in INTERPRETERS:
         checks.code(" ".join(args))
         if name in ("pwsh", "powershell"):
