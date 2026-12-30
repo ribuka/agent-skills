@@ -107,6 +107,10 @@ gh() {
         "pr view")
             case "$*" in
                 *"--json headRefOid "*) context_lookup head || return 4; printf '%s\n' "$REVIEW_HEAD_COMMIT" ;;
+                *"--json headRefOid,baseRefName "*)
+                    context_lookup head || return 4
+                    printf '%s main\n' "$REVIEW_HEAD_COMMIT"
+                    ;;
                 *"--json title "*) context_lookup pr-title && printf '%s\n' "$REVIEW_PR_TITLE" ;;
                 *"--json body "*)
                     context_lookup pr-body || return 1
@@ -814,6 +818,8 @@ def test_review_status_without_review(tmp_path: Path) -> None:
         "review-latest: none\n"
         "review-latest-commit: none\n"
         "review-latest-findings: none\n"
+        f"review-head: {HEAD_COMMIT}\n"
+        "review-head-content: none\n"
     )
 
 
@@ -829,14 +835,40 @@ def test_review_status_reports_api_failure(tmp_path: Path) -> None:
     assert "review-count:" not in result.stdout
 
 
-def test_review_status_rejects_extra_arguments(tmp_path: Path) -> None:
-    """The status script takes exactly one PR number."""
-    result = run_review_script(
-        tmp_path, "review_status.sh", post_comment=False, extra_args=("--model", "x")
-    )
+@pytest.mark.parametrize(
+    ("extra_args", "error"),
+    [
+        (("--model", "x"), "usage:"),
+        (("extra",), "usage:"),
+        (("--from",), "usage:"),
+        (("--mechanical",), "usage:"),
+        (("--from", "abc1234"), "--from needs a full 40-character SHA"),
+        (("--from", HEAD_COMMIT, "--from", HEAD_COMMIT), "--from can be given only once"),
+        (("--mechanical", HEAD_COMMIT), "--mechanical needs <before>..<after>"),
+        (("--mechanical", f"{HEAD_COMMIT}..abc1234"), "--mechanical needs <before>..<after>"),
+    ],
+)
+def test_review_status_rejects_bad_arguments(tmp_path: Path, extra_args: tuple[str, ...], error: str) -> None:
+    """A bad argument exits 1 before any GitHub lookup."""
+    result = run_review_script(tmp_path, "review_status.sh", post_comment=False, extra_args=extra_args)
 
     assert result.returncode == 1
-    assert "usage:" in result.stderr
+    assert "error: " in result.stderr
+    assert error in result.stderr
+    assert "review-count:" not in result.stdout
+    assert not (tmp_path / "repo-lookup").exists()
+
+
+def test_review_status_reports_head_lookup_failure(tmp_path: Path) -> None:
+    """A failed lookup of the head exits 2 without printing a status."""
+    result = run_review_script(
+        tmp_path, "review_status.sh", post_comment=False,
+        existing_review_commits=(HEAD_COMMIT,), context_fail="head",
+    )
+
+    assert result.returncode == 2
+    assert "error: failed to query the head of PR #123" in result.stderr
+    assert "review-count:" not in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
@@ -1978,6 +2010,189 @@ def test_rereview_range_excludes_base_changes(tmp_path: Path, sync: str) -> None
             result.stdout, f"{base}..{head}",
             "the branch took in changes of main after the previous review",
         )
+
+
+class PullRequest:
+    """A real repository, its own `origin`, with a PR branch `feature` whose first commit was reviewed."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        run_git(path, "init", "-q", "-b", "main")
+        run_git(path, "remote", "add", "origin", ".")
+        self.write("shared.txt", "one\ntwo\nthree\n")
+        run_git(path, "switch", "-q", "-c", "feature")
+        self.reviewed = self.write("code.py", "if x:\n    a()\n    b()\n")
+
+    def write(self, name: str, text: str) -> str:
+        """Commit a file with the text on the current branch and return the commit."""
+        (self.path / name).write_text(text, encoding="utf-8", newline="\n")
+        run_git(self.path, "add", name)
+        run_git(self.path, "commit", "-q", "-m", name)
+        return self.head()
+
+    def head(self) -> str:
+        return run_git(self.path, "rev-parse", "HEAD")
+
+    def advance_main(self, name: str, text: str = "main\n") -> None:
+        """Commit a file on main, and return to the PR branch."""
+        run_git(self.path, "switch", "-q", "main")
+        self.write(name, text)
+        run_git(self.path, "switch", "-q", "feature")
+
+    def rebase(self) -> str:
+        run_git(self.path, "rebase", "-q", "main")
+        return self.head()
+
+    def rebase_with_conflict(self) -> str:
+        """Rebase over a change of main to shared.txt, keeping both sides' lines."""
+        self.advance_main("shared.txt", "one\ntwo\nthree\nmain\n")
+        with pytest.raises(subprocess.CalledProcessError):
+            self.rebase()
+        (self.path / "shared.txt").write_text("one\ntwo\nthree\nmain\npr\n", encoding="utf-8", newline="\n")
+        run_git(self.path, "add", "shared.txt")
+        run_git(self.path, "-c", "core.editor=true", "rebase", "--continue")
+        return self.head()
+
+    def content(self, *extra_args: str, reviewed: str | None = None, head: str | None = None) -> str:
+        """Run review_status.sh on the head and return its review-head-content."""
+        head = head or self.head()
+        refs = run_git(self.path, "for-each-ref")
+        result = run_review_script(
+            self.path, "review_status.sh", post_comment=False, head_commit=head,
+            existing_review_commits=(reviewed or self.reviewed,), real_git_base=self.reviewed,
+            extra_args=extra_args,
+        )
+        assert result.returncode == 0, result.stderr
+        assert f"\nreview-head: {head}\n" in result.stdout
+        assert run_git(self.path, "for-each-ref") == refs
+        return result.stdout.split("review-head-content: ", 1)[1].splitlines()[0]
+
+
+@pytest.fixture
+def pull_request(tmp_path: Path) -> PullRequest:
+    return PullRequest(tmp_path)
+
+
+def test_same_head_is_reviewed_without_git(tmp_path: Path) -> None:
+    """The reviewed commit itself needs no fetch and no comparison."""
+    result = run_review_script(
+        tmp_path, "review_status.sh", post_comment=False, existing_review_commits=(HEAD_COMMIT,)
+    )
+    assert result.stdout.split("review-head-content: ", 1)[1].startswith("same\n")
+    assert not (tmp_path / "git-fetch").exists()
+
+
+def test_head_that_did_not_move_is_the_same(pull_request: PullRequest) -> None:
+    pull_request.advance_main("main-one.txt")
+    assert pull_request.content() == "same"
+
+
+@pytest.mark.parametrize("sync", ["rebase", "two rebases", "merge"])
+def test_head_that_only_took_in_main_is_a_clean_sync(pull_request: PullRequest, sync: str) -> None:
+    pull_request.advance_main("main-one.txt")
+    if sync == "merge":
+        run_git(pull_request.path, "merge", "-q", "--no-edit", "main")
+    else:
+        pull_request.rebase()
+    if sync == "two rebases":
+        pull_request.advance_main("main-two.txt")
+        pull_request.rebase()
+    assert pull_request.head() != pull_request.reviewed
+    assert pull_request.content() == "clean-sync"
+
+
+@pytest.mark.parametrize("change", ["commit", "indentation", "binary", "merge commit", "conflict"])
+def test_head_with_unreviewed_content_is_changed(pull_request: PullRequest, change: str) -> None:
+    if change == "conflict":
+        pull_request.reviewed = pull_request.write("shared.txt", "one\ntwo\nthree\npr\n")
+        pull_request.rebase_with_conflict()
+    elif change == "binary":
+        (pull_request.path / "image.bin").write_bytes(b"\x00\x01")
+        run_git(pull_request.path, "add", "image.bin")
+        run_git(pull_request.path, "commit", "-q", "-m", "image")
+        pull_request.reviewed = pull_request.head()
+        pull_request.advance_main("main-one.txt")
+        pull_request.rebase()
+        (pull_request.path / "image.bin").write_bytes(b"\x00\x02")
+        run_git(pull_request.path, "commit", "-q", "-a", "--amend", "--no-edit")
+    else:
+        pull_request.advance_main("main-one.txt")
+        if change == "merge commit":
+            run_git(pull_request.path, "merge", "-q", "--no-edit", "main")
+            (pull_request.path / "extra.txt").write_text("extra\n", encoding="utf-8")
+            run_git(pull_request.path, "add", "extra.txt")
+            run_git(pull_request.path, "commit", "-q", "--amend", "--no-edit")
+        else:
+            pull_request.rebase()
+            text = "if x:\n    a()\nb()\n" if change == "indentation" else "if y:\n    a()\n    b()\n"
+            pull_request.write("code.py", text)
+    assert pull_request.content() == "changed"
+
+
+@pytest.mark.parametrize("unreviewed", [False, True])
+def test_mechanical_resolution_needs_reviewed_content_before_it(
+    pull_request: PullRequest, unreviewed: bool
+) -> None:
+    """A mechanical resolution between clean rebases is accepted only over reviewed content."""
+    pull_request.reviewed = pull_request.write("shared.txt", "one\ntwo\nthree\npr\n")
+    pull_request.advance_main("main-one.txt")
+    before = pull_request.rebase()
+    if unreviewed:
+        before = pull_request.write("unreviewed.txt", "x\n")
+    after = pull_request.rebase_with_conflict()
+    pull_request.advance_main("main-two.txt")
+    pull_request.rebase()
+
+    assert pull_request.content() == "changed"
+    expected = "changed" if unreviewed else "clean-sync"
+    assert pull_request.content("--mechanical", f"{before}..{after}") == expected
+
+
+def test_from_replaces_the_reviewed_commit(pull_request: PullRequest) -> None:
+    """A head the user approved is the start in place of the reviewed commit."""
+    approved = pull_request.write("fix.txt", "fix\n")
+    pull_request.advance_main("main-one.txt")
+    pull_request.rebase()
+    assert pull_request.content() == "changed"
+    assert pull_request.content("--from", approved.upper()) == "clean-sync"
+    assert pull_request.content("--from", approved, head=pull_request.reviewed) == "changed"
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("missing commit", f"cannot get the commit {PREVIOUS_COMMIT}"),
+        ("no base branch", "cannot fetch the base branch"),
+        ("base contains the head", "the base branch already contains "),
+    ],
+)
+def test_content_that_cannot_be_judged_is_unknown(pull_request: PullRequest, case: str, reason: str) -> None:
+    pull_request.write("unreviewed.txt", "x\n")
+    if case == "no base branch":
+        run_git(pull_request.path, "remote", "remove", "origin")
+    elif case == "base contains the head":
+        run_git(pull_request.path, "branch", "-f", "main", "feature")
+    content = pull_request.content(reviewed=PREVIOUS_COMMIT if case == "missing commit" else None)
+    assert content.startswith(f"unknown ({reason}")
+
+
+def test_missing_commits_are_fetched_from_origin(tmp_path: Path) -> None:
+    """A checkout without the PR's commits judges them after fetching them by SHA."""
+    remote = tmp_path / "remote"
+    remote.mkdir()
+    source = PullRequest(remote)
+    source.advance_main("main-one.txt")
+    head = source.rebase()
+    local = tmp_path / "local"
+    local.mkdir()
+    run_git(local, "init", "-q")
+    run_git(local, "remote", "add", "origin", "../remote")
+    result = run_review_script(
+        local, "review_status.sh", post_comment=False, head_commit=head,
+        existing_review_commits=(source.reviewed,), real_git_base=head,
+    )
+    assert result.stdout.split("review-head-content: ", 1)[1].startswith("clean-sync\n"), result.stdout
+    assert run_git(local, "for-each-ref") == ""
 
 
 @pytest.mark.parametrize(

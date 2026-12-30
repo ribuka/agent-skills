@@ -70,7 +70,7 @@ To get the review count and the latest review without running a review (for
 example when resuming work on a PR), run:
 
 ```
-bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr-number>
+bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr-number> [--from <sha>] [--mechanical <before-sha>..<after-sha>]...
 ```
 
 It prints `review-count: <count>/<max>`, `review-extra: <count>` (reviews
@@ -80,11 +80,29 @@ beyond `<max>`, see below), `review-latest: <comment-url>`, and
 `review-latest-findings: must=<n> optional=<n>`. Without a review the latter
 is `review-latest-findings: none`; historical reviews without counts report
 `review-latest-findings: unknown`. It exits 0 (other exit codes are in
-references/options.md). Read the latest review the same way as above. To
-check whether the latest review saw the PR's current head, compare
-`review-latest-commit` with
-`gh pr view <pr-number> --json headRefOid --jq .headRefOid`; there is no
-need to read the review comment.
+references/options.md). Read the latest review the same way as above.
+
+Two more lines tell whether the PR's current head has reviewed content; there
+is no need to read the review comment or to compare commits yourself:
+`review-head: <sha>` (the head that was judged) and
+`review-head-content: <value>`.
+
+| `<value>` | Meaning |
+|---|---|
+| `same` | The head is the reviewed commit |
+| `clean-sync` | The head has the reviewed content, and only took in the base branch without conflicts (any number of rebases or merges) |
+| `changed` | The head has content that no review saw |
+| `unknown (<reason>)` | It cannot be judged, e.g. a commit cannot be fetched, or the base branch already contains the head |
+| `none` | The PR has no cross-review, and `--from` was not given |
+
+- `--from <sha>`: judge from this commit instead of `review-latest-commit`,
+  e.g. a head the user approved without a review.
+- `--mechanical <before-sha>..<after-sha>`: the heads before and after a rebase
+  whose conflicts were resolved without writing anything new. The comparison
+  alone calls such a head `changed`; with this option, `<after-sha>` counts as
+  reviewed when `<before-sha>` does. Repeat it for several rebases, oldest
+  first.
+- Every SHA is a full 40-character one.
 
 ## Rules the scripts enforce
 

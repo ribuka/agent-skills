@@ -2,8 +2,7 @@
 
 Read this when a PR reached the review limit (`MAX_REVIEWS` plus any extra
 reviews the user approved) and still has unresolved must findings, or has an
-**Unreviewed head** whose case in `SKILL.md` **Common verification conditions**
-sends you here (not one that goes to merge preparation first). `<agent>`,
+**Unreviewed head** (`SKILL.md` **Common verification conditions**). `<agent>`,
 `<run-id>`, `<impl-model>`, and `<impl-effort>` mean the same as in `SKILL.md`.
 
 The PR stays blocked until this ends. Never read the review bodies yourself:
@@ -28,17 +27,22 @@ The handoff names the repository and the PR, and tells the worker to:
   (no Issue, PR, or code);
 - write the body of its `worker_done` to a file outside the worktree and send
   it with `--body-file`: the whole diagnosis, unshortened, starting with the
-  `review-diagnosis:` line.
+  `review-diagnosis:` line, and as its last line `diagnosed-head: <full SHA>`,
+  the `headRefOid` that the diagnosis read.
 
 Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
 your file-writing tool, and record the `review-limit:` line in the
-checkpoint. If the worker fails or its report does not start with a
-`review-diagnosis: mode=limit pr=<pr>` line, start one new diagnosis worker.
+checkpoint, with the `diagnosed-head:` SHA as its `head=`. If the worker fails,
+or its report does not start with a `review-diagnosis: mode=limit pr=<pr>` line
+or has no `diagnosed-head:` line, start one new diagnosis worker.
 If that fails too, do not ask the question below: keep the PR blocked, report
 the failure to the user, and start another diagnosis worker only when the user
 says so. Ask only once a diagnosis is saved.
 
 ## 2. Question
+
+When the PR's current head (`gh pr view <pr> --json headRefOid --jq .headRefOid`)
+is not `head=`, the diagnosis does not cover it: do not ask, and repeat **1. Diagnosis** for the new head.
 
 Ask as `SKILL.md` **Asking the user** says, with the whole diagnosis in the
 message. Give these four options, the one for the diagnosis's `recommend=`
@@ -90,10 +94,12 @@ Record the answer in the `review-limit:` line, then follow it.
 
 ### そのままマージ
 
-This is **Merge as is** in `SKILL.md`. Record the approved head (full SHA) in
-the checkpoint and continue merging; the latest commits stay unreviewed. The
-approval covers only that head and what the **Sync exception** accepts from it
-(steps 12 and 14). If merge preparation is needed, its handoff names that head,
+This is **Merge as is** in `SKILL.md`. The approved head is `head=` of the
+`review-limit:` line, which the user saw the diagnosis of; never the PR's head at
+the time of the answer. Record it as approved in the checkpoint and continue
+merging; the latest commits stay unreviewed. The
+approval covers only that head and what **Reviewed head** (`SKILL.md` **Common
+verification conditions**) accepts with it as `--from`. If merge preparation is needed, its handoff names that head,
 also when a rebase moved the head since, and states that the user approved
 merging it without a further review. Record the diagnosis's `outside-diff` must
 findings in the checkpoint; [Run completion](run-completion.md) lists them

@@ -108,7 +108,7 @@ ending every turn and right after every
   `restated acceptance criteria:`,
   `latest-handoff: <implementation|merge-preparation> ci-head=<full SHA|none>`
   (the phase whose worker sent the latest handoff, and the CI-verified head it
-  reported) followed by all that handoff's `sync:` lines, unchanged and in
+  reported) followed by any `sync:` lines of that handoff, unchanged and in
   order, any draft comment for remaining criteria (comment URL, criteria,
   reasons, and merge-target head as a full SHA), any head approved with **Merge as is**,
   `declined must findings:` and `follow-up candidates:` from each handoff,
@@ -119,7 +119,7 @@ ending every turn and right after every
   ([Unfound terminal](unfound-terminal.md)), and the IDs
   of the messages already processed.
 - Per PR that reached the review limit ([Review limit reached](review-limit.md)):
-  `review-limit: #<pr> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
+  `review-limit: #<pr> head=<full SHA> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
   and for **Merge as is** its `outside-diff` must findings with their
   review comment URLs.
 - Pending CI: PR, head SHA, and absolute deadline.

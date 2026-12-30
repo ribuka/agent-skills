@@ -114,7 +114,8 @@ each cut to 300 characters and marked `... [truncated <n> chars]` when cut.
 
 ## review_status.sh
 
-`review_status.sh <pr-number>` takes no options. It reads the effective
+`review_status.sh <pr-number>` takes `--from <sha>` and any number of
+`--mechanical <before-sha>..<after-sha>` (`SKILL.md` **Review status**). It reads the effective
 `MAX_REVIEWS` and prints `review-count: <count>/<max>`,
 `review-extra: <count>` (cross-reviews beyond `<max>`, which only
 `--extra-review` runs can add; `0` otherwise), and
@@ -123,8 +124,18 @@ each cut to 300 characters and marked `... [truncated <n> chars]` when cut.
 review's `Reviewed commit:` footer; `none` without a cross-review), followed
 on the next line by `review-latest-findings: must=<n> optional=<n>`.
 It reports `review-latest-findings: none` without a review, or
-`review-latest-findings: unknown` for a historical review without counts. Exit codes:
-0 success, 1 usage/config error, 2 GitHub lookup failed.
+`review-latest-findings: unknown` for a historical review without counts.
+`review-head: <sha>` and `review-head-content: <value>` follow. Exit codes:
+0 success (also with `review-head-content: unknown (<reason>)`), 1 usage/config
+error, 2 GitHub lookup failed.
+
+To judge the head, it compares git trees: the head is a `clean-sync` when its
+tree is the one that `git merge-tree` gives for the reviewed commit and the
+merge base of the head and the base branch. It fetches the base branch, and the
+commits missing locally, from `origin`, only when the head is not the reviewed
+commit, and updates no branch. A rebase that git finished without conflicts can
+still be `changed`, when taking in the base branch at once conflicts or gives
+another result; git older than 2.38 gives `unknown`.
 
 ## Exit codes of run_review.sh
 
