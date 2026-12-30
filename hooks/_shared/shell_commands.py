@@ -137,8 +137,9 @@ class Checks:
     Attributes
     ----------
     exact : bool
-        True to read line continuations, `#` inside a word, and the options of
-        wrappers (clustered, abbreviated, sudo's long ones) as the programs do. False keeps the decisions that
+        True to read line continuations, `#` inside a word, `X+=value`, `bash -lc`,
+        and the options of wrappers (clustered, abbreviated, sudo's long ones) as
+        the programs do. False keeps the decisions that
         block-destructive-commands made before the parser was shared.
     """
 
@@ -543,7 +544,9 @@ def strip_prefix(
     wrapped, chdir = False, None
     while command:
         name = os.path.basename(command[0]).lower()
-        if command[0] in KEYWORDS or re.match(r"^\w+=", command[0]):
+        if command[0] in KEYWORDS or re.match(
+            r"^\w+\+?=" if exact else r"^\w+=", command[0]
+        ):
             command = command[1:]
             continue
         if name not in PREFIXES:
@@ -628,6 +631,8 @@ def check_command(
                     check_shell(inner, cwd, found.heredocs, checks)
             continue
         for index in re.findall(SUBST_MARKER, word):
+            if checks.exact and int(index) >= len(found.substitutions):
+                continue  # From the text around a `bash -c`, and checked with it.
             check_shell(
                 found.substitutions[int(index)], cwd, found.heredocs, checks
             )
@@ -657,7 +662,7 @@ def check_command(
 
     if name in SHELLS:
         for i, arg in enumerate(args[:-1]):
-            if arg == "-c":
+            if arg == "-c" or (checks.exact and re.fullmatch(r"-[a-zA-Z]*c", arg)):
                 check_shell(args[i + 1], cwd, found.heredocs, checks)
     if name in INTERPRETERS:
         checks.code(" ".join(args))

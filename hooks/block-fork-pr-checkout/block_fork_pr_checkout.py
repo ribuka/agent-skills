@@ -83,7 +83,17 @@ REPOSITORY_VARIABLE = re.compile(
 )
 # `env -i` and the like.
 EMPTY_ENVIRONMENT = re.compile(r"-|-[0v]*i\w*|--i[a-z-]*")
-ENVIRONMENT_BUILTINS = {"export", "unset", "declare", "typeset", "readonly", "local"}
+ENVIRONMENT_BUILTINS = {
+    "export",
+    "unset",
+    "declare",
+    "typeset",
+    "readonly",
+    "local",
+    "read",
+    "for",
+    "select",
+}
 # Settings that decide which repository git and gh read from.
 REPOSITORY_SETTINGS = ("url.", "remote.", "include")
 PULL_REF = re.compile(r"(?:refs/)?pull/(\d+)/(?:head|merge)")
@@ -316,18 +326,11 @@ def github_repo(url: str) -> str | None:
 
 
 class PullRequestChecks(Checks):
-    """Deny commands that bring in a pull request from a repository not allowed.
-
-    Parameters
-    ----------
-    text : str
-        The whole command text.
-    """
+    """Deny commands that bring in a pull request from a repository not allowed."""
 
     exact = True
 
-    def __init__(self, text: str) -> None:
-        self.text = text
+    def __init__(self) -> None:
         self.deadline = time.monotonic() + QUERY_SECONDS
         self.owners: list[str] | None = None
         self.checked: set[tuple[str, str | None, str | None]] = set()
@@ -335,6 +338,9 @@ class PullRequestChecks(Checks):
         self.settings_change = False
         # The word that changed the environment, if any.
         self.environment_change = ""
+        # True while checking what xargs runs.
+        self.under_xargs = False
+        self.heredocs: list[tuple[str, str, bool]] = []
 
     def prefix(self, words: list[str]) -> None:
         """Remember a change of the environment before a program."""
@@ -351,9 +357,9 @@ class PullRequestChecks(Checks):
         elif name == "git":
             self.check_git(args, cwd)
         elif name == "xargs":
-            self.check_xargs(args)
+            self.check_xargs(args, cwd)
         elif name in ENVIRONMENT_BUILTINS:
-            for word in args:
+            for word in args[:1] if name in ("for", "select") else args:
                 if REPOSITORY_VARIABLE.fullmatch(word):
                     self.environment_change = word
         elif name in ("pushd", "popd"):
@@ -368,35 +374,29 @@ class PullRequestChecks(Checks):
                 " in a pull request. Split the command and run it again."
             )
 
-    def check_xargs(self, args: list[str]) -> None:
+    def check_xargs(self, args: list[str], cwd: str | None) -> None:
         """Deny `xargs` when a command that brings in a pull request follows.
 
-        What xargs adds or replaces is unknown, so nothing is looked up, and its
-        options are not read: the command counts wherever it is.
+        The usual checks run on every program among the arguments, except that no
+        pull request is looked up: what xargs adds or replaces is unknown. The
+        options of xargs are not read, so a program counts wherever it is.
 
         Parameters
         ----------
         args : list[str]
             Arguments after `xargs`.
+        cwd : str or None
+            Working directory, or None when it is unknown.
         """
+        outer, self.under_xargs = self.under_xargs, True
         for i, arg in enumerate(args):
             name = os.path.basename(arg).lower().removesuffix(".exe")
-            rest = args[i + 1 :]
-            if name == "gh":
-                checkout = parse_gh_checkout(rest)
-                found = checkout is not None and not checkout.asks_help
-            elif name == "git":
-                found = split_git(rest)[0] in ("fetch", "pull", "config") and any(
-                    pull_request_of(word) is not None or "refs/pull/" in word
-                    for word in rest
-                )
-            else:
-                found = name in shell_commands.SHELLS and any(map(may_bring_in, rest))
-            if found:
-                stop(
-                    "xargs hides which pull request is brought in, so it is not"
-                    " allowed. Run the command without xargs."
-                )
+            if name in ("gh", "git"):
+                self.command(name, args[i + 1 :], cwd, False)
+            elif name in shell_commands.SHELLS | {"pwsh", "powershell"}:
+                for script in args[i + 1 :]:
+                    shell_commands.check_shell(script, cwd, self.heredocs, self)
+        self.under_xargs = outer
 
     def check_gh(self, args: list[str], cwd: str | None) -> None:
         """Check a `gh` command.
@@ -413,12 +413,12 @@ class PullRequestChecks(Checks):
         checkout = parse_gh_checkout(args)
         if checkout is None or checkout.asks_help:
             return
+        self.require_known_command()
         if not checkout.selectors:
             stop(
                 "gh pr checkout without a pull request cannot be checked,"
                 " so it is not allowed. Pass the pull request number."
             )
-        self.require_same_environment()
         for selector in checkout.selectors:
             self.check_pull_request(selector, checkout.repo, cwd)
 
@@ -461,7 +461,7 @@ class PullRequestChecks(Checks):
                     f"Cannot tell which pull requests this brings in ({refspec})."
                     " Write one pull request number literally."
                 )
-            self.require_same_environment()
+            self.require_known_command()
             repo = self.remote_repo(words[0], options, cwd)
             self.check_pull_request(number, repo, None)
 
@@ -520,8 +520,13 @@ class PullRequestChecks(Checks):
             stop(f"The remote {remote} is not a repository on github.com.")
         return repo
 
-    def require_same_environment(self) -> None:
-        """Deny when the command changes variables that choose the repository."""
+    def require_known_command(self) -> None:
+        """Deny when a query could not see the pull request the command brings in."""
+        if self.under_xargs:
+            stop(
+                "xargs hides which pull request is brought in, so it is not"
+                " allowed. Run the command without xargs."
+            )
         if self.environment_change:
             stop(
                 f"This command changes the environment ({self.environment_change}),"
@@ -699,12 +704,13 @@ def may_bring_in(text: str) -> bool:
     Returns
     -------
     bool
-        True when it names a checkout by `gh`, or `git` together with ``pull/``.
+        True when it names a checkout by `gh`, or `git` together with ``pull/`` or
+        ``refs/*``.
     """
-    text = text.replace("\\\n", " ")
+    text = text.replace("\\\n", "")
     return bool(
         re.search(r"\bgh\b[^\n;|&]*\b(checkout|co)\b", text, re.IGNORECASE)
-        or (re.search(r"\bgit\b", text, re.IGNORECASE) and "pull/" in text)
+        or (re.search(r"\bgit\b", text, re.IGNORECASE) and re.search(r"pull/|refs/\*", text))
     )
 
 
@@ -718,7 +724,8 @@ def check_shell(text: str, cwd: str | None) -> None:
     cwd : str or None
         Working directory, or None when it is unknown.
     """
-    shell_commands.check_shell(text, cwd, [], PullRequestChecks(text))
+    checks = PullRequestChecks()
+    shell_commands.check_shell(text, cwd, checks.heredocs, checks)
 
 
 def main() -> None:
