@@ -2082,6 +2082,11 @@ def test_same_head_is_reviewed_without_git(tmp_path: Path) -> None:
     assert not (tmp_path / "git-fetch").exists()
 
 
+def test_head_that_did_not_move_is_the_same(pull_request: PullRequest) -> None:
+    pull_request.advance_main("main-one.txt")
+    assert pull_request.content() == "same"
+
+
 @pytest.mark.parametrize("sync", ["rebase", "two rebases", "merge"])
 def test_head_that_only_took_in_main_is_a_clean_sync(pull_request: PullRequest, sync: str) -> None:
     pull_request.advance_main("main-one.txt")

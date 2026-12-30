@@ -110,7 +110,8 @@ ending every turn and right after every
   (the phase whose worker sent the latest handoff, and the CI-verified head it
   reported) followed by any `sync:` lines of that handoff, unchanged and in
   order, any draft comment for remaining criteria (comment URL, criteria,
-  reasons, and merge-target head as a full SHA), any head approved with **Merge as is**,
+  reasons, and merge-target head as a full SHA), any head approved with **Merge as is** and the
+  `review-latest:` URL at that approval,
   `declined must findings:` and `follow-up candidates:` from each handoff,
   unchanged, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
