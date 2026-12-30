@@ -144,6 +144,15 @@ class Checks:
 
     exact = False
 
+    def prefix(self, words: list[str]) -> None:
+        """Check the words before a program, also when no program follows.
+
+        Parameters
+        ----------
+        words : list[str]
+            Keywords, variable assignments, and wrappers with their options.
+        """
+
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
     ) -> None:
@@ -478,7 +487,9 @@ def resolve_dir(path: str, cwd: str | None) -> str | None:
     return os.path.normpath(target) if os.path.isdir(target) else None
 
 
-def split_option(option: str, takes_value: set[str]) -> tuple[str, str | None, bool]:
+def split_option(
+    option: str, takes_value: set[str], optional: str = ""
+) -> tuple[str, str | None, bool]:
     """Read one option word the way getopt does.
 
     Parameters
@@ -487,6 +498,8 @@ def split_option(option: str, takes_value: set[str]) -> tuple[str, str | None, b
         Word such as ``-rn``, ``-n1``, ``--max-args=1`` or ``--max-args``.
     takes_value : set[str]
         Options that take a value, such as ``-n`` and ``--max-args``.
+    optional : str
+        Letters of short options whose value is optional, and so always attached.
 
     Returns
     -------
@@ -501,6 +514,8 @@ def split_option(option: str, takes_value: set[str]) -> tuple[str, str | None, b
         name = name if name in takes_value or len(full) != 1 else full[0]
         return name, value if has_value else None, bool(full) and not has_value
     for i, letter in enumerate(option[1:], 2):
+        if letter in optional:
+            break
         if "-" + letter in takes_value:
             return "-" + letter, option[i:] or None, i == len(option)
     return option, None, False
@@ -538,7 +553,8 @@ def strip_prefix(
         takes_value = PREFIX_OPTIONS.get(name, set())
         if exact and name == "sudo":
             takes_value = takes_value | SUDO_LONG_OPTIONS
-        while command and command[0].startswith("-") and command[0] != "-":
+        # `env -` empties the environment, like `env -i`.
+        while command and command[0].startswith("-") and (exact or command[0] != "-"):
             option = command[0]
             command = command[1:]
             if option == "--":
@@ -619,6 +635,7 @@ def check_command(
             words.append(word)
 
     command, wrapped, chdir = strip_prefix(words, checks.exact)
+    checks.prefix(words[: len(words) - len(command)])
     after = cwd
     if chdir is not None:
         cwd = resolve_dir(chdir, cwd)

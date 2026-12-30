@@ -13,10 +13,11 @@ A pull request is allowed when its branch is in a repository owned by an
 | --- | --- |
 | `gh pr checkout <pull request>` (also `gh pr co`, `gh co`) | asks GitHub for the owner; allow or deny |
 | `git fetch` / `git pull` of `pull/<number>/head` or `pull/<number>/merge` | asks GitHub for the owner; allow or deny |
-| `gh pr checkout` without a pull request, or run by `xargs` | deny |
+| `gh pr checkout` without a pull request | deny |
+| Any of the above in the arguments of `xargs` | deny |
 | `git fetch` / `git pull` of `refs/pull/*`, `refs/*`, or `pull/$PR/head` | deny |
 | `git config` or `git -c` that sets `refs/pull/` | deny |
-| One of the above, but the owner cannot be confirmed (GitHub, `gh`, remote, working directory, or settings) | deny |
+| One of the above, but the owner cannot be confirmed (GitHub, `gh`, remote, working directory, or settings; or the same command changes an environment variable, a remote, or a setting that decides them) | deny |
 | Anything else | allow, no output, no query |
 
 - One query takes about 0.6 seconds. All queries of one call stop after 20

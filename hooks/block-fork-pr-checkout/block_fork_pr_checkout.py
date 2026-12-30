@@ -43,7 +43,6 @@ from shell_commands import (  # noqa: E402
     resolve_dir,
     split_git,
     split_option,
-    strip_prefix,
     to_native,
 )
 
@@ -74,33 +73,17 @@ FETCH_VALUE_OPTIONS = {
     "-s",
     "-X",
 }
-# Options of xargs that take a separate value.
-XARGS_VALUE_OPTIONS = {
-    "-a",
-    "-d",
-    "-E",
-    "-I",
-    "-L",
-    "-n",
-    "-P",
-    "-s",
-    "--arg-file",
-    "--delimiter",
-    "--max-args",
-    "--max-chars",
-    "--max-procs",
-    "--process-slot-var",
-}
-# Stands for the text xargs puts in place of its replacement string.
-XARGS_INPUT = "$XARGS_INPUT"
-# Changes to the environment that make git or gh read another repository than the
-# hook's query does: a variable set or unset, or an emptied environment.
-ENVIRONMENT_CHANGE = re.compile(
-    r"(?<![\w${])(?:GH_REPO|GH_HOST|GIT_DIR|GIT_COMMON_DIR|GIT_CONFIG\w*)\b"
-    r"|(?<![\w${])(?:HOME|XDG_CONFIG_HOME)="
-    r"|\benv\s[^\n;|&]*?(?<=\s)(?:-(?=\s)|-[a-zA-Z]*i|--i[a-z-]*)"
-    r"|\benv\s[^\n;|&]*?(?:-[a-zA-Z]*u|--u[a-z]*)[\s=]*(?:HOME|XDG_CONFIG_HOME)\b"
+# Variables that make git or gh read another repository than the hook's query does,
+# as a word that sets or unsets one: X, X=value, -uX, --unset=X.
+REPOSITORY_VARIABLE = re.compile(
+    r"(?:-\w*u|--u[a-z]*=)?"
+    r"(?:GH_REPO|GH_HOST|GIT_DIR|GIT_COMMON_DIR|GIT_CONFIG\w*|HOME|XDG_CONFIG_HOME)"
+    r"(?:\+?=.*)?",
+    re.DOTALL,
 )
+# `env -i` and the like.
+EMPTY_ENVIRONMENT = re.compile(r"-|-[0v]*i\w*|--i[a-z-]*")
+ENVIRONMENT_BUILTINS = {"export", "unset", "declare", "typeset", "readonly", "local"}
 # Settings that decide which repository git and gh read from.
 REPOSITORY_SETTINGS = ("url.", "remote.", "include")
 PULL_REF = re.compile(r"(?:refs/)?pull/(\d+)/(?:head|merge)")
@@ -274,7 +257,7 @@ def parse_fetch(args: list[str]) -> list[str]:
         if args[i] == "--":
             return words + args[i + 1 :]
         if args[i].startswith("-"):
-            i += 2 if split_option(args[i], FETCH_VALUE_OPTIONS)[2] else 1
+            i += 2 if split_option(args[i], FETCH_VALUE_OPTIONS, "rS")[2] else 1
             continue
         words.append(args[i])
         i += 1
@@ -350,6 +333,14 @@ class PullRequestChecks(Checks):
         self.checked: set[tuple[str, str | None, str | None]] = set()
         # An earlier command on this line changes what a query would answer.
         self.settings_change = False
+        # The word that changed the environment, if any.
+        self.environment_change = ""
+
+    def prefix(self, words: list[str]) -> None:
+        """Remember a change of the environment before a program."""
+        for word in words:
+            if REPOSITORY_VARIABLE.fullmatch(word) or EMPTY_ENVIRONMENT.fullmatch(word):
+                self.environment_change = word
 
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
@@ -360,7 +351,11 @@ class PullRequestChecks(Checks):
         elif name == "git":
             self.check_git(args, cwd)
         elif name == "xargs":
-            self.check_xargs(args, cwd)
+            self.check_xargs(args)
+        elif name in ENVIRONMENT_BUILTINS:
+            for word in args:
+                if REPOSITORY_VARIABLE.fullmatch(word):
+                    self.environment_change = word
         elif name in ("pushd", "popd"):
             # The parser follows only cd.
             self.settings_change = True
@@ -373,55 +368,35 @@ class PullRequestChecks(Checks):
                 " in a pull request. Split the command and run it again."
             )
 
-    def check_xargs(self, args: list[str], cwd: str | None) -> None:
-        """Check the program `xargs` runs.
+    def check_xargs(self, args: list[str]) -> None:
+        """Deny `xargs` when a command that brings in a pull request follows.
+
+        What xargs adds or replaces is unknown, so nothing is looked up, and its
+        options are not read: the command counts wherever it is.
 
         Parameters
         ----------
         args : list[str]
             Arguments after `xargs`.
-        cwd : str or None
-            Working directory, or None when it is unknown.
         """
-        i, replaced = 0, ""
-        while i < len(args) and args[i].startswith("-"):
-            word = args[i]
-            i += 1
-            if word == "--":
-                break
-            option, value, takes_next = split_option(word, XARGS_VALUE_OPTIONS)
-            if takes_next:
-                value = args[i] if i < len(args) else ""
-                i += 1
-            if option == "-I":
-                replaced = value or ""
-            elif option.startswith("--rep"):
-                replaced = word.partition("=")[2] or "{}"
-            elif re.match(r"-[a-zA-Z0]*i", option):
-                replaced = option.split("i", 1)[1] or "{}"
-        words = args[i:]
-        if replaced:
-            # What xargs puts there is unknown, like a variable's value.
-            words = [word.replace(replaced, XARGS_INPUT) for word in words]
-        command, _, chdir = strip_prefix(words, self.exact)
-        if chdir is not None:
-            cwd = resolve_dir(chdir, cwd)
-        if not command:
-            return
-        name = os.path.basename(command[0]).lower().removesuffix(".exe")
-        if name == "gh":
-            checkout = parse_gh_checkout(command[1:])
-            if checkout and not checkout.asks_help:
-                stop(
-                    "xargs hides which pull request gh checks out,"
-                    " so it is not allowed."
+        for i, arg in enumerate(args):
+            name = os.path.basename(arg).lower().removesuffix(".exe")
+            rest = args[i + 1 :]
+            if name == "gh":
+                checkout = parse_gh_checkout(rest)
+                found = checkout is not None and not checkout.asks_help
+            elif name == "git":
+                found = split_git(rest)[0] in ("fetch", "pull", "config") and any(
+                    pull_request_of(word) is not None or "refs/pull/" in word
+                    for word in rest
                 )
-        elif name in shell_commands.SHELLS:
-            for option, script in zip(command[1:], command[2:]):
-                if option == "-c":
-                    shell_commands.check_shell(script, cwd, [], self)
-        else:
-            self.command(name, command[1:], cwd, False)
+            else:
+                found = name in shell_commands.SHELLS and any(map(may_bring_in, rest))
+            if found:
+                stop(
+                    "xargs hides which pull request is brought in, so it is not"
+                    " allowed. Run the command without xargs."
+                )
 
     def check_gh(self, args: list[str], cwd: str | None) -> None:
         """Check a `gh` command.
@@ -547,12 +522,11 @@ class PullRequestChecks(Checks):
 
     def require_same_environment(self) -> None:
         """Deny when the command changes variables that choose the repository."""
-        change = ENVIRONMENT_CHANGE.search(self.text)
-        if change:
+        if self.environment_change:
             stop(
-                f"This command changes the environment ({change.group()}), which can"
-                " change the repository the pull request is read from. Remove the"
-                " change, and pass -R OWNER/REPO to gh if needed."
+                f"This command changes the environment ({self.environment_change}),"
+                " which can change the repository the pull request is read from."
+                " Remove the change, and pass -R OWNER/REPO to gh if needed."
             )
 
     def require_settled(self) -> None:
