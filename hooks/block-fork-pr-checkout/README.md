@@ -76,9 +76,18 @@ Add to `~/.codex/hooks.json` `hooks.PreToolUse`, using the Codex installed path:
 }
 ```
 
-Then trust the hook in the Codex CLI with `/hooks`. Codex does not run an
-untrusted hook, nor one whose content changed since it was trusted: trust it
-again after every change to the script or the registration.
+Then trust the hook in the Codex CLI with `/hooks`, and check there that its
+`Trust` is `Trusted`. Until then Codex skips the hook, and tool calls go
+through without its check.
+
+Trust covers the registration, not the script (as of codex-cli 0.180.0):
+
+- After changing the registration (e.g. `matcher`, `command`, or `timeout`),
+  trust the hook again. Changes to the script or `config.conf` take effect
+  without it.
+- Trust is recorded by position in `hooks.json`, so add new entries at the end
+  of `PreToolUse`. After inserting, removing, or reordering entries, trust
+  again every hook whose position changed.
 
 ## Test
 
