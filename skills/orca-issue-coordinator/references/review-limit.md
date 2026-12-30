@@ -21,30 +21,28 @@ preparation handoff: do not ask it for the handoff fields.
 
 ## 1. Diagnosis
 
-First write the PR's current head
-(`gh pr view <pr> --json headRefOid --jq .headRefOid`) as `head=` into the
-`review-limit:` line of the checkpoint.
-
 The handoff names the repository and the PR, and tells the worker to:
 
 - run the `review-reset` skill in its `limit <pr>` mode, and change nothing
   (no Issue, PR, or code);
 - write the body of its `worker_done` to a file outside the worktree and send
   it with `--body-file`: the whole diagnosis, unshortened, starting with the
-  `review-diagnosis:` line.
+  `review-diagnosis:` line, and as its last line `diagnosed-head: <full SHA>`,
+  the `headRefOid` that the diagnosis read.
 
 Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
-your file-writing tool, and record its path in the `review-limit:` line of the
-checkpoint. If the worker fails or its report does not start with a
-`review-diagnosis: mode=limit pr=<pr>` line, start one new diagnosis worker.
+your file-writing tool, and record the `review-limit:` line in the
+checkpoint, with the `diagnosed-head:` SHA as its `head=`. If the worker fails,
+or its report does not start with a `review-diagnosis: mode=limit pr=<pr>` line
+or has no `diagnosed-head:` line, start one new diagnosis worker.
 If that fails too, do not ask the question below: keep the PR blocked, report
 the failure to the user, and start another diagnosis worker only when the user
 says so. Ask only once a diagnosis is saved.
 
 ## 2. Question
 
-When the PR's head is no longer `head=`, the diagnosis may not cover it: do not
-ask, and repeat **1. Diagnosis** for the new head.
+When the PR's current head (`gh pr view <pr> --json headRefOid --jq .headRefOid`)
+is not `head=`, the diagnosis does not cover it: do not ask, and repeat **1. Diagnosis** for the new head.
 
 Ask as `SKILL.md` **Asking the user** says, with the whole diagnosis in the
 message. Give these four options, the one for the diagnosis's `recommend=`
