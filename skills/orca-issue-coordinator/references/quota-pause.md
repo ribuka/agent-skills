@@ -99,7 +99,8 @@ that handoff in the checkpoint. It holds:
   `declined must findings:` and `follow-up candidates:`.
 - Any `sync:` lines of the latest handoff, unchanged and in order.
 - The work left in the phase, any blockers, and any user approvals (an
-  extra review, merging a head as is, with that head and the `review-latest:` URL recorded with it).
+  extra review, merging a head as is, with that head and the `review-latest:`
+  URL recorded with it).
 
 For an Implementation worker, when its `question` arrives, reply with the
 recorded handoff
