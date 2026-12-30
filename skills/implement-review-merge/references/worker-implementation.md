@@ -33,12 +33,12 @@ to merge preparation.
   the synced head, wait for its CI, and report the unreviewed resolution as
   a blocker.
 - If a conflict cannot be resolved safely, run `git rebase --abort`,
-  wait for CI on the unsynced head, and report it with a
-  `sync: aborted` line (not a blocker; merge preparation syncs it).
+  wait for CI on the unsynced head, and report that you aborted the sync,
+  with the conflicting files (not a blocker; merge preparation syncs it).
 
 Then report the PR URL, branch, review status, review count (the latest
 `review-count: <count>/<max>` from `pr-cross-review`), latest reviewed
-SHA, findings counts, unresolved must findings, blockers, the
+SHA, findings counts, unresolved must findings, blockers, any
 `sync:` lines (**Sync lines**), the CI-verified head (full SHA) with its CI result
 (`success` or `failure`, naming failed checks; the synced head when
 you synced), and `follow-up candidates:` (**Follow-up candidates**),

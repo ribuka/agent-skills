@@ -246,6 +246,117 @@ find_new_review_comments() {
     return "$found"
 }
 
+# fetch_base_commit <branch> -- print the latest commit of the branch on origin,
+# without updating any local or remote-tracking branch.
+fetch_base_commit() {
+    git fetch --no-tags --quiet --refmap= origin "refs/heads/$1" >/dev/null 2>&1 || return 1
+    git rev-parse --verify --quiet FETCH_HEAD
+}
+
+# have_commit <sha> -- whether the commit is available locally, after fetching
+# it from origin when it is not.
+have_commit() {
+    git cat-file -e "$1^{commit}" 2>/dev/null && return 0
+    git fetch --no-tags --quiet origin "$1" >/dev/null 2>&1 || return 1
+    git cat-file -e "$1^{commit}" 2>/dev/null
+}
+
+# compare_content <base-commit> <accepted> <commit> -- print what <commit> is to
+# the commit <accepted>:
+#   same              the same commit
+#   clean-sync        its tree is the one that taking the base branch into
+#                     <accepted> without conflicts gives, by rebase or by merge
+#   changed           anything else
+#   unknown (<why>)   cannot be judged; an empty <base-commit> gives this too
+# <base-commit> is the latest commit of the base branch. A patch ID is no
+# substitute for the trees: it ignores whitespace, so also indentation.
+compare_content() {
+    local base=$1
+    local accepted=$2
+    local commit=$3
+    local sha merge_base merged tree
+    local status=0
+
+    if [ "$accepted" = "$commit" ]; then
+        echo "same"
+        return
+    fi
+    if [ -z "$base" ]; then
+        echo "unknown (cannot fetch the base branch)"
+        return
+    fi
+    for sha in "$accepted" "$commit"; do
+        if ! have_commit "$sha"; then
+            echo "unknown (cannot get the commit ${sha})"
+            return
+        fi
+    done
+    if ! merge_base=$(git merge-base "$base" "$commit" 2>/dev/null); then
+        echo "unknown (cannot find the merge base of the base branch and ${commit})"
+        return
+    fi
+    # Taking <commit> into <accepted> would give its own tree, whatever it adds.
+    if [ "$merge_base" = "$commit" ]; then
+        echo "unknown (the base branch already contains ${commit})"
+        return
+    fi
+    merged=$(git merge-tree --write-tree "$merge_base" "$accepted" 2>/dev/null) || status=$?
+    # 1: conflicts, other: e.g. git older than 2.38.
+    if [ "$status" -gt 1 ]; then
+        echo "unknown (git merge-tree failed with exit code ${status})"
+        return
+    fi
+    if ! tree=$(git rev-parse --verify --quiet "${commit}^{tree}"); then
+        echo "unknown (cannot read the tree of ${commit})"
+        return
+    fi
+    if [ "$status" -eq 0 ] && [ "${merged%%$'\n'*}" = "$tree" ]; then
+        echo "clean-sync"
+    else
+        echo "changed"
+    fi
+}
+
+# judge_head_content <base-branch> <head> <start> [<before>..<after>]... -- print
+# what compare_content says of <head> and the accepted commits: <start>, and each
+# <after> whose <before> is itself `same` or `clean-sync` to one accepted earlier.
+judge_head_content() {
+    local base_name=$1
+    local head=$2
+    local accepted=("$3")
+    shift 3
+    local base pair commit accepted_commit result
+    local best=""
+    local unknown=""
+
+    if [ "$head" = "${accepted[0]}" ]; then
+        echo "same"
+        return
+    fi
+    base=$(fetch_base_commit "$base_name") || base=""
+    # The head comes last, judged like every <before>.
+    for pair in "$@" "${head}..${head}"; do
+        commit=${pair%%..*}
+        best="changed"
+        for accepted_commit in "${accepted[@]}"; do
+            result=$(compare_content "$base" "$accepted_commit" "$commit")
+            case "$result" in
+                same)
+                    best=$result
+                    break
+                    ;;
+                clean-sync) best=$result ;;
+                unknown*) unknown=${unknown:-$result} ;;
+            esac
+        done
+        [ "$best" = "changed" ] || accepted+=("${pair#*..}")
+    done
+    if [ "$best" = "changed" ] && [ -n "$unknown" ]; then
+        best=$unknown
+    fi
+    printf '%s\n' "$best"
+}
+
 # prepare_review_context <repo> <pr-number> <agent> <extra-review: true|false>
 # Sets REVIEW_HEAD_COMMIT, REVIEW_COUNT, PREVIOUS_REVIEW_COMMIT,
 # PREVIOUS_REVIEW_COMMENT_ID, PREVIOUS_REVIEW_URL (the latest cross-review of

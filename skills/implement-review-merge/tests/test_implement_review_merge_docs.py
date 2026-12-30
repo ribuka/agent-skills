@@ -279,8 +279,7 @@ def test_implementation_syncs_with_main_right_before_each_ci_wait() -> None:
                    "Sync at no other time", "do not recheck `main` after CI completes",
                    "**newly written**", "run steps 6–7 on it within `MAX_REVIEWS`",
                    "report the unreviewed resolution as a blocker",
-                   "`git rebase --abort`",
-                   "the `sync:` lines"):
+                   "`git rebase --abort`"):
         assert phrase in impl
     assert impl.index("**Sync before each CI wait:**") < impl.index("Then report the PR URL")
 

@@ -108,7 +108,7 @@ ending every turn and right after every
   `restated acceptance criteria:`,
   `latest-handoff: <implementation|merge-preparation> ci-head=<full SHA|none>`
   (the phase whose worker sent the latest handoff, and the CI-verified head it
-  reported) followed by all that handoff's `sync:` lines, unchanged and in
+  reported) followed by any `sync:` lines of that handoff, unchanged and in
   order, any draft comment for remaining criteria (comment URL, criteria,
   reasons, and merge-target head as a full SHA), any head approved with **Merge as is**,
   `declined must findings:` and `follow-up candidates:` from each handoff,

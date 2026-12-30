@@ -2,8 +2,7 @@
 
 Read this when a PR reached the review limit (`MAX_REVIEWS` plus any extra
 reviews the user approved) and still has unresolved must findings, or has an
-**Unreviewed head** whose case in `SKILL.md` **Common verification conditions**
-sends you here (not one that goes to merge preparation first). `<agent>`,
+**Unreviewed head** (`SKILL.md` **Common verification conditions**). `<agent>`,
 `<run-id>`, `<impl-model>`, and `<impl-effort>` mean the same as in `SKILL.md`.
 
 The PR stays blocked until this ends. Never read the review bodies yourself:
@@ -92,8 +91,8 @@ Record the answer in the `review-limit:` line, then follow it.
 
 This is **Merge as is** in `SKILL.md`. Record the approved head (full SHA) in
 the checkpoint and continue merging; the latest commits stay unreviewed. The
-approval covers only that head and what the **Sync exception** accepts from it
-(steps 12 and 14). If merge preparation is needed, its handoff names that head,
+approval covers only that head and what **Reviewed head** (`SKILL.md` **Common
+verification conditions**) accepts with it as `--from`. If merge preparation is needed, its handoff names that head,
 also when a rebase moved the head since, and states that the user approved
 merging it without a further review. Record the diagnosis's `outside-diff` must
 findings in the checkpoint; [Run completion](run-completion.md) lists them

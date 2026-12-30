@@ -128,7 +128,7 @@ def test_documented_script_options_exist() -> None:
 def test_sync_line_formats_match_the_worker_contract() -> None:
     # A bare `sync:` names the lines, not a format.
     formats = set(re.findall(r"`(sync: [^`]+)`", flat(SKILL_DIR / "SKILL.md")))
-    assert any("resolution=" in line for line in formats), formats
+    assert formats
     worker = flat(WORKER_MD)
     for line in formats:
         assert f"`{line}`" in worker or f"`{line} " in worker, line
