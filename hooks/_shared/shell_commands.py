@@ -37,6 +37,19 @@ PREFIX_OPTIONS = {
     "exec": {"-a"},
     "time": {"-f", "-o", "--format", "--output"},
 }
+# Long options of sudo that take a value, understood only with `Checks.exact`.
+SUDO_LONG_OPTIONS = {
+    "--user",
+    "--group",
+    "--close-from",
+    "--chdir",
+    "--host",
+    "--prompt",
+    "--role",
+    "--type",
+    "--command-timeout",
+    "--other-user",
+}
 PREFIX_POSITIONALS = {"timeout": 1}
 CHDIR_OPTIONS = {"env": {"-C", "--chdir"}, "sudo": {"-D", "--chdir"}}
 BLOCK_OPENERS = {"if", "while", "until", "for", "case", "select"}
@@ -119,7 +132,17 @@ class Found(NamedTuple):
 
 
 class Checks:
-    """What a hook checks while `check_shell` walks a command line."""
+    """What a hook checks while `check_shell` walks a command line.
+
+    Attributes
+    ----------
+    exact : bool
+        True to read line continuations, `#` inside a word, and sudo's long
+        options as Bash and sudo do. False keeps the decisions that
+        block-destructive-commands made before the parser was shared.
+    """
+
+    exact = False
 
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
@@ -241,7 +264,9 @@ def split_heredocs(text: str, heredocs: list[tuple[str, str, bool]]) -> str:
     return "\n".join(kept)
 
 
-def mark_substitutions(text: str, quotes: bool = True) -> tuple[str, list[str]]:
+def mark_substitutions(
+    text: str, quotes: bool = True, exact: bool = False
+) -> tuple[str, list[str]]:
     """Replace each command substitution the shell runs with a marker word.
 
     ``$(...)`` and backquotes run unless they are inside single quotes or a
@@ -254,6 +279,8 @@ def mark_substitutions(text: str, quotes: bool = True) -> tuple[str, list[str]]:
         Shell command text.
     quotes : bool
         False for a heredoc body, where quotes are literal characters.
+    exact : bool
+        See `Checks`.
 
     Returns
     -------
@@ -270,7 +297,8 @@ def mark_substitutions(text: str, quotes: bool = True) -> tuple[str, list[str]]:
             out.append(c)
             i += 1
         elif c == "\\":
-            out.append(text[i : i + 2])
+            if not (exact and text.startswith("\\\n", i)):
+                out.append(text[i : i + 2])
             i += 2
         elif quotes and c == "'" and not double:
             single = True
@@ -284,7 +312,11 @@ def mark_substitutions(text: str, quotes: bool = True) -> tuple[str, list[str]]:
             quotes
             and c == "#"
             and not double
-            and (i == 0 or text[i - 1] in " \t\n;&|()")
+            and (
+                (not out or out[-1][-1] in " \t\n;&|()")
+                if exact
+                else (i == 0 or text[i - 1] in " \t\n;&|()")
+            )
         ):
             end = text.find("\n", i)
             i = len(text) if end < 0 else end
@@ -329,13 +361,15 @@ def split_operators(token: str) -> list[str]:
     return operators
 
 
-def tokenize(text: str) -> list[str]:
+def tokenize(text: str, exact: bool = False) -> list[str]:
     """Split shell text into words and operators (newline is an operator).
 
     Parameters
     ----------
     text : str
         Shell command text without heredoc bodies.
+    exact : bool
+        See `Checks`.
 
     Returns
     -------
@@ -350,6 +384,9 @@ def tokenize(text: str) -> list[str]:
     lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    if exact:
+        # Comments are already removed; any `#` left belongs to a word.
+        lexer.commenters = ""
     tokens = []
     for token in lexer:
         if token and all(c in PUNCTUATION for c in token):
@@ -441,13 +478,17 @@ def resolve_dir(path: str, cwd: str | None) -> str | None:
     return os.path.normpath(target) if os.path.isdir(target) else None
 
 
-def strip_prefix(command: list[str]) -> tuple[list[str], bool, str | None]:
+def strip_prefix(
+    command: list[str], exact: bool = False
+) -> tuple[list[str], bool, str | None]:
     """Remove keywords, variable assignments and wrappers such as `sudo` and `timeout`.
 
     Parameters
     ----------
     command : list[str]
         Simple command.
+    exact : bool
+        See `Checks`.
 
     Returns
     -------
@@ -467,6 +508,8 @@ def strip_prefix(command: list[str]) -> tuple[list[str], bool, str | None]:
         wrapped = True
         command = command[1:]
         takes_value = PREFIX_OPTIONS.get(name, set())
+        if exact and name == "sudo":
+            takes_value = takes_value | SUDO_LONG_OPTIONS
         while command and command[0].startswith("-") and command[0] != "-":
             option = command[0]
             command = command[1:]
@@ -533,7 +576,7 @@ def check_command(
             receiver, body, expands = found.heredocs[int(heredoc.group(1))]
             heredocs.append((receiver, body))
             if expands:
-                for inner in mark_substitutions(body, quotes=False)[1]:
+                for inner in mark_substitutions(body, False, checks.exact)[1]:
                     check_shell(inner, cwd, found.heredocs, checks)
             continue
         for index in re.findall(SUBST_MARKER, word):
@@ -543,7 +586,7 @@ def check_command(
         if not word.startswith(REDIRECT):
             words.append(word)
 
-    command, wrapped, chdir = strip_prefix(words)
+    command, wrapped, chdir = strip_prefix(words, checks.exact)
     after = cwd
     if chdir is not None:
         cwd = resolve_dir(chdir, cwd)
@@ -597,10 +640,10 @@ def check_shell(
         Checks of the calling hook.
     """
     stripped = split_heredocs(text, heredocs)
-    marked, substitutions = mark_substitutions(stripped)
+    marked, substitutions = mark_substitutions(stripped, exact=checks.exact)
     found = Found(substitutions, heredocs)
     try:
-        tokens = tokenize(marked)
+        tokens = tokenize(marked, checks.exact)
     except ValueError:
         checks.unparsed(stripped)
         check_command(re.findall(r"\$__HOOK_\w+", marked), cwd, found, checks)

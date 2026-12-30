@@ -31,7 +31,7 @@ OTHER = "https://github.com/other/project"
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch) -> SimpleNamespace:
-    """Settings, two repositories, and stand-ins for `gh pr view` and `git remote get-url`."""
+    """Settings, two repositories, and stand-ins for `gh pr view` and `git ls-remote --get-url`."""
     config = tmp_path / "config.conf"
     config.write_text("# comment\n\nALLOW_OWNER = ribuka\n", encoding="utf-8")
     monkeypatch.setattr(hook, "CONFIG", config)
@@ -45,9 +45,7 @@ def world(tmp_path: Path, monkeypatch) -> SimpleNamespace:
     def query(self, command: list[str], cwd: str | None) -> str:
         calls.append((command, cwd))
         if command[0] == "git":
-            if command[-1] not in remotes:
-                raise hook.QueryError("git failed: no such remote")
-            return remotes[command[-1]] + "\n"
+            return remotes.get(command[-1], command[-1]) + "\n"
         selector = command[3].rsplit("/", 1)[-1]
         if selector not in OWNERS:
             raise hook.QueryError("gh failed: no pull request")
@@ -58,8 +56,8 @@ def world(tmp_path: Path, monkeypatch) -> SimpleNamespace:
     return SimpleNamespace(root=root, config=config, calls=calls)
 
 
-def run_hook(monkeypatch, capsys, command: str, cwd: Path, **extra) -> str:
-    data = {"tool_input": {"command": command}, "cwd": cwd.as_posix(), **extra}
+def run_hook(monkeypatch, capsys, command: str, root: Path, **extra) -> str:
+    data = {"tool_input": {"command": command}, "cwd": root.as_posix()} | extra
     stdin = SimpleNamespace(buffer=io.BytesIO(json.dumps(data).encode("utf-8")))
     monkeypatch.setattr(hook.sys, "stdin", stdin)
     hook.main()
@@ -103,12 +101,20 @@ BRING_IN = [
     "if true; then gh pr checkout {n}; fi",
     "env FOO=1 gh pr checkout {n}",
     "timeout -s KILL 60 gh pr checkout {n}",
-    "sudo --unknown x gh pr checkout {n}",
-    "sudo --unknown x git fetch origin pull/{n}/head",
+    "sudo --user root gh pr checkout {n}",
+    "sudo --user root git fetch origin pull/{n}/head",
     'echo "$(gh pr checkout {n})"',
     "bash -c 'git fetch origin pull/{n}/head'",
     "bash <<'EOF'\ngh pr checkout {n}\nEOF",
     "xargs git fetch origin pull/{n}/head",
+    "xargs -n 1 env FOO=1 git fetch origin pull/{n}/head",
+    "xargs -0 sh -c 'gh pr checkout {n}'",
+    "gh pr checkout \\\n  {n}",
+    "gh pr check\\\nout {n} \\\n  --detach",
+    "git -c core.pager=cat fetch origin pull/{n}/head",
+    "git config user.name x && gh pr checkout {n}",
+    "git remote -v; git config --get remote.origin.url; gh pr checkout {n}",
+    f"git remote set-url origin {OTHER}; gh pr checkout {{n}} -R o/r",
 ]
 
 
@@ -149,6 +155,10 @@ NOT_BRINGING_IN = [
     "echo 'git fetch origin pull/13/head'",
     "echo ok # gh pr checkout 13",
     "orca worktree create --name x --pr 13",
+    "env echo gh pr checkout 13",
+    "timeout 5 echo git fetch origin pull/13/head",
+    "xargs echo gh pr checkout",
+    "xargs gh pr checkout --help",
     'cd "$UNKNOWN" && git status',
     "echo 'unclosed",
 ]
@@ -186,6 +196,15 @@ UNKNOWN = [
     ("GH_REPO=other/project gh pr checkout 12", "-R OWNER/REPO"),
     ("export GH_HOST=example.com; gh pr checkout 12", "-R OWNER/REPO"),
     ("cd missing; gh pr checkout 12", "-R OWNER/REPO"),
+    ("echo 12 | xargs -I {} sh -c 'gh pr checkout {}'", "unexpected characters"),
+    ("GIT_DIR=../x/.git git fetch origin pull/12/head", "GIT_DIR"),
+    ("GIT_CONFIG_COUNT=1 git fetch origin pull/12/head", "GIT_CONFIG"),
+    ("git --config-env=url.x.insteadOf=Y fetch origin pull/12/head", "--config-env"),
+    ("git -c url.$X.insteadOf=y fetch origin pull/12/head", "Write it literally"),
+    (f"git remote set-url origin {OTHER} && git fetch origin pull/12/head", "alone first"),
+    (f"git config url.{OTHER}.insteadOf {MINE}; git fetch {MINE} pull/12/head", "alone first"),
+    ("gh repo set-default other/project; gh pr checkout 12", "alone first"),
+    ('cd "$DIR" && git fetch https://github.com/ribuka/x pull/12/head', "Run cd alone first"),
     ('cd "$DIR" && git fetch origin pull/12/head', "Run cd alone first"),
     ("git -C missing fetch origin pull/12/head", "Run cd alone first"),
     ("gh pr checkout 12 'unclosed", "could not be parsed"),
@@ -204,7 +223,7 @@ def test_undeterminable_target_is_denied(world, monkeypatch, capsys, command, pa
 @pytest.mark.parametrize(("command", "part"), [
     ("gh pr checkout 99", "no pull request"),
     ("gh pr checkout 15", "no longer exists"),
-    ("git fetch missing pull/12/head", "no such remote"),
+    ("git fetch missing pull/12/head", "not a repository on github.com"),
     ("git fetch lab pull/12/head", "not a repository on github.com"),
     ("git fetch local pull/12/head", "not a repository on github.com"),
     ("git fetch https://github.com.example.com/ribuka/x pull/12/head",
@@ -238,12 +257,37 @@ def test_branch_selector_is_queried_in_the_working_directory(world, monkeypatch,
 
 
 def test_fetch_queries_the_repository_of_the_remote(world, monkeypatch, capsys):
-    command = "git -C sub fetch other pull/12/head"
+    command = "git -C sub -c a.b=c fetch other pull/12/head"
     assert run_hook(monkeypatch, capsys, command, world.root) == ""
     (git, cwd), (gh, _) = world.calls
-    assert git == ["git", "remote", "get-url", "other"]
+    assert git == ["git", "-c", "a.b=c", "ls-remote", "--get-url", "--", "other"]
     assert Path(cwd) == world.root / "sub"
     assert gh[-2:] == ["-R", "github.com/other/project"]
+
+
+@pytest.mark.parametrize("command", [
+    "gh pr checkout topic#13",
+    "gh pr checkout 'topic#13'",
+    "gh pr checkout topic\\\n#13",
+])
+def test_hash_inside_a_word_is_part_of_the_branch(world, monkeypatch, capsys, command):
+    monkeypatch.setitem(OWNERS, "topic", "ribuka")
+    monkeypatch.setitem(OWNERS, "topic#13", "stranger")
+    assert "topic#13" in denial(run_hook(monkeypatch, capsys, command, world.root))
+
+
+@pytest.mark.parametrize(("command", "allowed"), [
+    ("gh pr checkout 12", False),
+    ("git fetch origin pull/12/head", False),
+    ("gh pr checkout 12 -R o/r", True),
+    ("git status", True),
+])
+def test_input_without_cwd(world, monkeypatch, capsys, command, allowed):
+    out = run_hook(monkeypatch, capsys, command, world.root, cwd=None)
+    if allowed:
+        assert out == ""
+    else:
+        assert "working directory is unknown" in denial(out)
 
 
 def test_repeated_pull_request_is_queried_once(world, monkeypatch, capsys):
@@ -347,6 +391,26 @@ def test_slow_query_is_denied_in_time(world, real_query, fake_gh, monkeypatch, c
     out = run_hook(monkeypatch, capsys, "gh pr checkout 12", world.root)
     assert "did not answer within" in denial(out)
     assert time.monotonic() - start < 5
+
+
+def test_rewritten_url_is_resolved_by_git(world, real_query, fake_gh, monkeypatch, capsys):
+    out = run_hook(
+        monkeypatch, capsys,
+        "git -c url.https://example.com/.insteadOf=https://github.com/"
+        " fetch https://github.com/ribuka/keyrein pull/12/head", world.root)
+    assert "not a repository on github.com" in denial(out)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="batch shims exist only on Windows")
+def test_batch_shim_gets_no_special_characters(
+    world, real_query, fake_gh, tmp_path, monkeypatch, capsys
+):
+    (tmp_path / "bin" / "git.cmd").write_text(f'@echo ran> "{tmp_path / "ran"}"\n')
+    monkeypatch.setenv("PATHEXT", ".CMD;.EXE")
+    out = run_hook(
+        monkeypatch, capsys, "git fetch 'a&calc' pull/12/head", world.root)
+    assert "cannot pass this safely" in denial(out)
+    assert not (tmp_path / "ran").exists()
 
 
 def test_missing_gh_is_denied(world, real_query, monkeypatch, capsys):

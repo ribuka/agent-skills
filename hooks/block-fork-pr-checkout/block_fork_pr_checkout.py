@@ -42,6 +42,7 @@ from shell_commands import (  # noqa: E402
     print_denial,
     resolve_dir,
     split_git,
+    strip_prefix,
     to_native,
 )
 
@@ -72,6 +73,25 @@ FETCH_VALUE_OPTIONS = {
     "-s",
     "-X",
 }
+# Options of xargs that take a separate value.
+XARGS_VALUE_OPTIONS = {
+    "-a",
+    "-d",
+    "-E",
+    "-I",
+    "-L",
+    "-n",
+    "-P",
+    "-s",
+    "--arg-file",
+    "--delimiter",
+    "--max-args",
+    "--max-chars",
+    "--max-procs",
+    "--process-slot-var",
+}
+# Settings that decide which repository git and gh read from.
+REPOSITORY_SETTINGS = ("url.", "remote.", "include")
 PULL_REF = re.compile(r"(?:refs/)?pull/(\d+)/(?:head|merge)")
 # Refs that tell whether a wildcard also matches pull requests.
 SAMPLE_REFS = ("refs/pull/1/head", "refs/pull/1/merge")
@@ -310,11 +330,15 @@ class PullRequestChecks(Checks):
         The whole command text.
     """
 
+    exact = True
+
     def __init__(self, text: str) -> None:
         self.text = text
         self.deadline = time.monotonic() + QUERY_SECONDS
         self.owners: list[str] | None = None
         self.checked: set[tuple[str, str | None, str | None]] = set()
+        # An earlier command on this line changes what a query would answer.
+        self.settings_change = False
 
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
@@ -324,20 +348,8 @@ class PullRequestChecks(Checks):
             self.check_gh(args, cwd)
         elif name == "git":
             self.check_git(args, cwd)
-        elif wrapped or name == "xargs":
-            # The program these run is somewhere among the arguments.
-            for i, arg in enumerate(args):
-                program = os.path.basename(arg).lower().removesuffix(".exe")
-                if program == "gh":
-                    checkout = parse_gh_checkout(args[i + 1 :])
-                    if name == "xargs" and checkout and not checkout.asks_help:
-                        stop(
-                            "xargs hides which pull request gh checks out,"
-                            " so it is not allowed."
-                        )
-                    self.check_gh(args[i + 1 :], cwd)
-                elif program == "git":
-                    self.check_git(args[i + 1 :], cwd)
+        elif name == "xargs":
+            self.check_xargs(args, cwd)
 
     def unparsed(self, text: str) -> None:
         """Check a command line that could not be split into words."""
@@ -346,6 +358,39 @@ class PullRequestChecks(Checks):
                 "Stopped because the command could not be parsed and it may bring"
                 " in a pull request. Split the command and run it again."
             )
+
+    def check_xargs(self, args: list[str], cwd: str | None) -> None:
+        """Check the program `xargs` runs.
+
+        Parameters
+        ----------
+        args : list[str]
+            Arguments after `xargs`.
+        cwd : str or None
+            Working directory, or None when it is unknown.
+        """
+        i = 0
+        while i < len(args) and args[i].startswith("-"):
+            i += 2 if args[i] in XARGS_VALUE_OPTIONS else 1
+        command, _, chdir = strip_prefix(args[i:], self.exact)
+        if chdir is not None:
+            cwd = resolve_dir(chdir, cwd)
+        if not command:
+            return
+        name = os.path.basename(command[0]).lower().removesuffix(".exe")
+        if name == "gh":
+            checkout = parse_gh_checkout(command[1:])
+            if checkout and not checkout.asks_help:
+                stop(
+                    "xargs hides which pull request gh checks out,"
+                    " so it is not allowed."
+                )
+        elif name in shell_commands.SHELLS:
+            for option, script in zip(command[1:], command[2:]):
+                if option == "-c":
+                    shell_commands.check_shell(script, cwd, [], self)
+        else:
+            self.command(name, command[1:], cwd, False)
 
     def check_gh(self, args: list[str], cwd: str | None) -> None:
         """Check a `gh` command.
@@ -357,6 +402,8 @@ class PullRequestChecks(Checks):
         cwd : str or None
             Working directory, or None when it is unknown.
         """
+        if args[:2] == ["repo", "set-default"]:
+            self.settings_change = True
         checkout = parse_gh_checkout(args)
         if checkout is None or checkout.asks_help:
             return
@@ -393,6 +440,8 @@ class PullRequestChecks(Checks):
                     "Setting refs/pull/ in the git config makes a later git fetch"
                     " bring in every pull request."
                 )
+        if subcommand in ("config", "remote") and changes_repository(subcommand, rest):
+            self.settings_change = True
         if subcommand not in ("fetch", "pull"):
             return
         words = parse_fetch(rest)
@@ -425,39 +474,56 @@ class PullRequestChecks(Checks):
         str
             ``github.com/owner/repo``.
         """
-        if "$" in remote or "`" in remote:
-            stop(f"Cannot check the remote ({remote}). Write it literally.")
-        url = remote
-        if ":" not in remote:
-            git_dir = []
-            i = 0
-            while i < len(options):
-                option, has_value, value = options[i].partition("=")
+        # The options that decide the URL, passed on so that git resolves the same one.
+        same = []
+        i = 0
+        while i < len(options):
+            option, has_value, value = options[i].partition("=")
+            i += 1
+            if option in shell_commands.GIT_VALUE_OPTIONS and not has_value:
+                value = options[i] if i < len(options) else ""
                 i += 1
-                if option in shell_commands.GIT_VALUE_OPTIONS and not has_value:
-                    value = options[i] if i < len(options) else ""
-                    i += 1
-                if option == "-C":
-                    cwd = resolve_dir(value, cwd)
-                elif option == "--git-dir":
-                    if "$" in value or "`" in value:
-                        stop(f"Cannot check --git-dir ({value}). Write it literally.")
-                    git_dir = ["--git-dir", to_native(value)]
-            if cwd is None:
-                stop(
-                    "The working directory is unknown, so the repository of the"
-                    " pull request cannot be checked. Run cd alone first."
-                )
-            try:
-                url = self.query(
-                    ["git", *git_dir, "remote", "get-url", remote], cwd
-                ).strip()
-            except QueryError as error:
-                stop(f"Cannot find the URL of the remote {remote} ({error}).")
+            if option == "-C":
+                cwd = resolve_dir(value, cwd)
+            elif option == "--git-dir":
+                same += ["--git-dir", to_native(value)]
+            elif option == "-c":
+                same += ["-c", value]
+            elif option == "--config-env":
+                stop("git --config-env hides the settings. Remove it.")
+        for word in (remote, *same):
+            if "$" in word or "`" in word:
+                stop(f"Cannot check the remote ({word}). Write it literally.")
+        if re.search(r"\bGIT_(DIR|COMMON_DIR|CONFIG\w*)\s*=", self.text):
+            stop(
+                "Setting GIT_DIR or GIT_CONFIG hides which repository git fetches"
+                " from. Remove it."
+            )
+        # Even a URL needs the directory: its git config may rewrite the URL.
+        if cwd is None:
+            stop(
+                "The working directory is unknown, so the repository of the"
+                " pull request cannot be checked. Run cd alone first."
+            )
+        self.require_settled()
+        try:
+            url = self.query(
+                ["git", *same, "ls-remote", "--get-url", "--", remote], cwd
+            ).strip()
+        except QueryError as error:
+            stop(f"Cannot find the URL of the remote {remote} ({error}).")
         repo = github_repo(url)
         if repo is None:
             stop(f"The remote {remote} is not a repository on github.com.")
         return repo
+
+    def require_settled(self) -> None:
+        """Deny when an earlier command on this line changes the repository settings."""
+        if self.settings_change:
+            stop(
+                "An earlier command here changes which repository is read, so the"
+                " pull request cannot be checked yet. Run that command alone first."
+            )
 
     def check_pull_request(
         self, selector: str, repo: str | None, cwd: str | None
@@ -491,6 +557,8 @@ class PullRequestChecks(Checks):
                 "The working directory is unknown, so the pull request cannot be"
                 " checked. Pass -R OWNER/REPO."
             )
+        else:
+            self.require_settled()
         target = (selector, repo, cwd)
         if target in self.checked:
             return
@@ -554,6 +622,11 @@ class PullRequestChecks(Checks):
         program = shutil.which(name)
         if not program:
             raise QueryError(f"{name} not found")
+        # cmd.exe, which runs a shim, would interpret characters such as & and %.
+        if program.lower().endswith((".cmd", ".bat")):
+            for word in command[1:]:
+                if re.search(r"[^\w./\\:#@+=, ~-]", word):
+                    raise QueryError(f"cannot pass this safely to {program}: {word}")
         # Files, not pipes: after a timeout, a child the shim started may keep a pipe
         # open, and reading it would wait past the deadline.
         with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -582,6 +655,32 @@ class PullRequestChecks(Checks):
             return out.read().decode("utf-8", "replace")
 
 
+def changes_repository(subcommand: str, args: list[str]) -> bool:
+    """Tell whether `git config` or `git remote` changes which repository is read.
+
+    Parameters
+    ----------
+    subcommand : str
+        ``"config"`` or ``"remote"``.
+    args : list[str]
+        Arguments after the subcommand.
+
+    Returns
+    -------
+    bool
+        True for a change of a remote or of a setting that affects its URL.
+    """
+    words = [arg for arg in args if not arg.startswith("-")]
+    if subcommand == "remote":
+        return words[:1] in (["add"], ["set-url"], ["rename"], ["remove"], ["rm"])
+    reads = words[:1] in (["get"], ["list"]) or any(
+        arg.startswith(("--get", "--list")) or arg == "-l" for arg in args
+    )
+    return not reads and any(
+        word.lower().startswith(REPOSITORY_SETTINGS) for word in words
+    )
+
+
 def may_bring_in(text: str) -> bool:
     """Tell whether text that was not parsed may bring in a pull request.
 
@@ -595,21 +694,22 @@ def may_bring_in(text: str) -> bool:
     bool
         True when it names a checkout by `gh`, or `git` together with ``pull/``.
     """
+    text = text.replace("\\\n", " ")
     return bool(
         re.search(r"\bgh\b[^\n;|&]*\b(checkout|co)\b", text, re.IGNORECASE)
         or (re.search(r"\bgit\b", text, re.IGNORECASE) and "pull/" in text)
     )
 
 
-def check_shell(text: str, cwd: str) -> None:
+def check_shell(text: str, cwd: str | None) -> None:
     """Check a whole shell command line.
 
     Parameters
     ----------
     text : str
         Command text as given to the Bash tool.
-    cwd : str
-        Working directory.
+    cwd : str or None
+        Working directory, or None when it is unknown.
     """
     shell_commands.check_shell(text, cwd, [], PullRequestChecks(text))
 
@@ -622,7 +722,7 @@ def main() -> None:
         return
     command = (data.get("tool_input") or {}).get("command") or ""
     try:
-        check_shell(command, data.get("cwd") or os.getcwd())
+        check_shell(command, data.get("cwd") or None)
     except DeniedError as e:
         print_denial(str(e))
     except Exception as e:  # noqa: BLE001 - fail closed only for commands that may bring in a pull request
