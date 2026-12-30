@@ -312,13 +312,25 @@ def test_changed_search_is_not_continued(
     assert values(lines, "query-not-run-as-given") == ["1"]
 
 
-def test_too_many_calls_seen_only_after_the_end_are_reported(
+def test_too_many_calls_seen_only_after_the_end_stop_the_extra_run(
         fake: Fake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
-    searches = fake.queries("a | Top | 1 | x\n")
-    fake.runs(good_run(searches * 5, listing_text({1: []})))
-    # Never look at the calls while Grok is running.
-    monkeypatch.setattr(run_grok, "x_call_count", lambda events: 0)
-    assert "Grok made 5 X calls for 1 searches" in values(output(capsys, 0), "warning")
+    searches = fake.queries("a | Latest | 1 | x\n")
+    fake.runs(good_run(searches * 5, listing_text({1: full(START + 1000)})))
+    # Grok is over before the first look at its calls.
+    popen = run_grok.subprocess.Popen
+
+    def finished(*args: object, **kwargs: object) -> object:
+        process = popen(*args, **kwargs)
+        process.wait()
+        return process
+
+    monkeypatch.setattr(run_grok.subprocess, "Popen", finished)
+    lines = output(capsys, 0)
+    assert len(fake.seen()) == 1
+    assert len(values(lines, "candidate")) == 10
+    assert values(lines, "warning") == [
+        "no extra searches were run, because the first run made too many",
+        "Grok made 5 X calls for 1 searches"]
 
 
 def test_failed_extra_run_keeps_the_first_result(

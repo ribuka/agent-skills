@@ -125,6 +125,9 @@ class RunResult:
     text: str = ""
     calls: list[tuple[str, dict[str, str]]] = dataclasses.field(default_factory=list)
     compacted: bool = False
+    # Set when the run ended before it could be stopped for too many X calls. Its
+    # posts are kept, since the quota is already spent.
+    excess: str = ""
 
 
 @dataclasses.dataclass
@@ -324,6 +327,14 @@ def x_calls(events: list[dict]) -> list[tuple[str, dict[str, str]]]:
     return calls
 
 
+def excess_calls(events: list[dict], planned: int) -> str:
+    """Return a message when Grok made more X calls than a run may, or an empty string."""
+    count = max(x_call_count(events), len(x_calls(events)))
+    if count <= planned + SPARE_CALLS:
+        return ""
+    return f"Grok made {count} X calls for {planned} searches"
+
+
 def one_line(text: str) -> str:
     return " ".join(text.split())[:MAX_REASON_CHARS]
 
@@ -372,10 +383,9 @@ def run_grok(command: list[str], prompt: str, work_dir: Path, planned: int,
             while process.poll() is None:
                 if time.monotonic() >= deadline:
                     raise RunError("timeout", "Grok did not finish within TIMEOUT_SECONDS")
-                started = x_call_count(parse_events(stream_path.read_bytes()))
-                if started > planned + SPARE_CALLS:
-                    raise RunError("too-many-searches",
-                                   f"Grok started {started} X calls for {planned} searches")
+                excess = excess_calls(parse_events(stream_path.read_bytes()), planned)
+                if excess:
+                    raise RunError("too-many-searches", excess)
                 time.sleep(POLL_SECONDS)
         finally:
             if process.poll() is None:
@@ -389,6 +399,7 @@ def run_grok(command: list[str], prompt: str, work_dir: Path, planned: int,
         text="".join(str(event.get("data") or "") for event in events
                      if event.get("type") == "text"),
         calls=x_calls(events),
+        excess=excess_calls(events, planned),
         compacted=any(str(event.get("type")).startswith("auto_compact") for event in events))
 
 
@@ -499,8 +510,7 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
         elif number in listing.counts and listing.counts[number] != listed_here:
             lines.append(f"warning: search {number} returned {listing.counts[number]} posts "
                          f"but {listed_here} were listed")
-    if len(calls) > len(searches) + SPARE_CALLS:
-        lines.append(f"warning: Grok made {len(calls)} X calls for {len(searches)} searches")
+    lines += [f"warning: {result.excess}" for result in results if result.excess]
     if any(result.compacted for result in results):
         lines.append("warning: Grok compacted its context; the list may be incomplete")
     lines.append(f"posts: listed={listed} duplicates={listed - len(found)} "
@@ -538,6 +548,9 @@ def collect(searches: list[Search], template: str, config: dict[str, str],
     listing = parse_listing(first.text)
     if not listing.posts and not listing.counts:
         raise RunError("bad-output", "Grok ran the searches but listed no posts")
+    if first.excess:
+        return searches, listing, [first], [
+            "warning: no extra searches were run, because the first run made too many"]
     # The oldest post of a changed query says nothing about what the given one missed.
     changed, _ = compare_calls(searches, first.calls)
     more = extra_searches(searches, listing, changed, int(config["EXTRA_SEARCHES"]))

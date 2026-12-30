@@ -87,16 +87,18 @@ Read every `read:` line, and the `sample:` line, with one call per line:
 uv run --no-project ~/.agents/skills/read-x-post/scripts/read_x_post.py <ID>...
 ```
 
-This costs no Grok quota. Exit 0 does not mean that every post is whole: look at
-each post's `complete:` line. When it is `no`, use the post only if what is
-missing does not matter to the judgement (e.g. a divider that is not supported);
-otherwise leave it out of the selection and count it as unread. Articles make the output very long, so save each
-call's output to a file in the place the repository's rules name for temporary
-files, or else the system temp directory, and delete it at the end. A post whose
-opening plainly fails the criteria of step 3 can be dropped there; read every
-other one to its end before you judge it. Exit 1 means that some posts could not be read; go on
-with the others and count the unread ones for the report. When a promising
-post's content is in its images, follow the `read-x-post` skill to look at them.
+This costs no Grok quota. Exit 0 does not mean that every post is whole: look
+at each post's `complete:` line. When it is `no`, use the post only if what is
+missing does not matter to the judgement (e.g. a divider that is not
+supported); otherwise leave it out of the selection. Either way, the report
+names the post and which part of it was read. Articles make the output very
+long, so save each call's output to a file in the place the repository's rules
+name for temporary files, or else the system temp directory, and delete it at
+the end. A post whose opening plainly fails the criteria of step 3 can be
+dropped there; read every other one to its end before you judge it. Exit 1
+means that some posts could not be read; go on with the others and count the
+unread ones for the report. When a promising post's content is in its images,
+follow the `read-x-post` skill to look at them.
 
 ### 3. Select
 
@@ -137,10 +139,11 @@ before the question of step 6 in the same turn:
    file) / verdict.
 3. **Proposal:** at most `MAX_PROPOSALS`, each with what would change, the
    benefit, and the cost; or "none" and why.
-4. **Collection:** candidates, posts read and unread, posts outside the window,
-   full searches and how much of the window the Latest searches really saw,
-   whether all queries ran unchanged, warnings, and how many of
-   the sampled out-of-scope posts were wrongly excluded.
+4. **Collection:** candidates, posts read and unread, partly read posts with
+   the part that was read, posts outside the window, full searches and how much
+   of the window the Latest searches really saw, whether all queries ran
+   unchanged, warnings, and how many of the sampled out-of-scope posts were
+   wrongly excluded.
 
 ### 6. The user decides
 
