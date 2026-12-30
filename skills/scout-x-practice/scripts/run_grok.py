@@ -4,8 +4,8 @@
 
 Builds complete search queries from queries.conf (time range and limit filled
 in), has Grok run them unchanged, and reads the post IDs and provisional marks
-that Grok lists. Searches that came back full are continued once, in a second,
-short Grok run with an older end time. Post times are computed from the IDs, so
+that Grok lists. Searches that came back full are repeated once, in a second,
+short Grok run that ends in the middle of the time they did not see. Post times are computed from the IDs, so
 duplicates and posts outside the window are dropped here, not by Grok.
 
 Settings come from config.conf, overridden per key by config.local.conf
@@ -425,9 +425,11 @@ def post_time(post_id: int) -> float:
 
 def extra_searches(searches: list[Search], listing: Listing, changed: list[Search],
                    limit: int) -> list[Search]:
-    """Return the full Latest searches continued from their oldest post, longest rest first.
+    """Return the full Latest searches again for the time they did not see, longest rest first.
 
-    Searches that were not run as given (changed) are left out.
+    A repeated search ends in the middle of that time. It sees no more posts than
+    one that goes on from the oldest post, but posts of another time of day: on a
+    busy topic, going on would add only the few minutes before. Searches that were not run as given (changed) are left out.
     """
     rest = []
     for search in searches:
@@ -440,8 +442,8 @@ def extra_searches(searches: list[Search], listing: Listing, changed: list[Searc
         if oldest > search.since:
             rest.append((search, oldest))
     rest.sort(key=lambda item: item[0].since - item[1])
-    return [dataclasses.replace(search, number=len(searches) + index, until=oldest,
-                                name=f"{search.name}-older")
+    return [dataclasses.replace(search, number=len(searches) + index,
+                                until=(search.since + oldest) // 2, name=f"{search.name}-older")
             for index, (search, oldest) in enumerate(rest[:limit], 1)]
 
 
@@ -592,7 +594,7 @@ def main(arguments: list[str] | None = None) -> int:
         print(build_prompt(template, searches))
         return 0
 
-    work_dir = Path(tempfile.mkdtemp(prefix="frontier-scout-"))
+    work_dir = Path(tempfile.mkdtemp(prefix="scout-x-practice-"))
     keep = options.keep_log
     try:
         searches, listing, results, warnings = collect(searches, template, config, work_dir)

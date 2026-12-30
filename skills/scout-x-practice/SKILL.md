@@ -1,10 +1,10 @@
 ---
-name: frontier-scout
-description: Find how people actually use AI coding agents (Claude Code, Codex, Grok Build, and others) at the front line on X in the last 24 hours - the local Grok CLI collects candidates, you read them in full, pick the best few, compare them with the repository that is open, and propose at most one improvement, which becomes a GitHub issue only when the user adopts it. Use only when the user asks for it, because each run uses their weekly Grok quota, e.g. "frontier-scout", "AI最前線やって", "X で AI エージェントの最前線の使い方を探して".
+name: scout-x-practice
+description: Find how people actually use AI coding agents (Claude Code, Codex, Grok Build, and others) at the front line on X in the last 24 hours - the local Grok CLI collects candidates, you read them in full, pick the best few, compare them with the repository that is open, and propose at most one improvement, which becomes a GitHub issue only when the user adopts it. Use only when the user asks for it, because each run uses their weekly Grok quota, e.g. "scout-x-practice", "AI最前線やって", "X で AI エージェントの最前線の使い方を探して".
 disable-model-invocation: false
 ---
 
-# Frontier scout
+# Scout X practice
 
 Turn what practitioners posted on X into a few examples worth knowing, and at
 most a small improvement to the open repository. Grok only collects; reading,
@@ -31,7 +31,7 @@ selecting, and comparing are your work.
 ### 1. Collect
 
 ```bash
-uv run --no-project ~/.agents/skills/frontier-scout/scripts/run_grok.py
+uv run --no-project ~/.agents/skills/scout-x-practice/scripts/run_grok.py
 ```
 
 Run it once, outside any sandbox that blocks the network. It takes several
@@ -69,14 +69,14 @@ config files yourself), then:
 | `MAX_COMMENTARY` | Upper bound on commentary posts among the picks |
 | `MAX_PROPOSALS` | Upper bound on improvements proposed per run |
 | `WINDOW_HOURS` | How many hours back to search |
-| `EXTRA_SEARCHES` | Upper bound on searches that continue the ones that came back full |
+| `EXTRA_SEARCHES` | Upper bound on searches that repeat the ones that came back full, for another time of day that they did not see |
 | `TIMEOUT_SECONDS` | Time limit for Grok |
 | `GROK_MODEL`, `GROK_EFFORT` | Model and reasoning effort of Grok |
 | `ISSUE_LABEL` | Label put on every issue; also used to find past ones |
 
 When the user wants to change the queries, edit `queries.conf` beside the
 settings by the rules in its comments, and check the result with
-`uv run --no-project ~/.agents/skills/frontier-scout/scripts/run_grok.py --plan`,
+`uv run --no-project ~/.agents/skills/scout-x-practice/scripts/run_grok.py --plan`,
 which does not run Grok.
 
 ### 2. Read
@@ -154,7 +154,7 @@ itself. Only the user's answer decides; without one, file nothing.
 
 When the repository is not on GitHub, only report the decision. Otherwise ensure
 that the label exists
-(`gh label create <ISSUE_LABEL> --description "Found by frontier-scout" --force`),
+(`gh label create <ISSUE_LABEL> --description "Found by scout-x-practice" --force`),
 then:
 
 - **Adopted:** run the `refine-issue` skill on the proposal, with the link of the

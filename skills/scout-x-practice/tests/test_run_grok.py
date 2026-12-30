@@ -1,4 +1,4 @@
-"""Tests for frontier-scout's run_grok.py with a fake Grok and made-up posts.
+"""Tests for scout-x-practice's run_grok.py with a fake Grok and made-up posts.
 
 Run with: uv run --no-project --with pytest -m pytest <skill-dir>/tests
 """
@@ -214,7 +214,7 @@ def test_collects_and_reports(fake: Fake, capsys: pytest.CaptureFixture[str]) ->
     fake.runs(good_run(searches, "Here is the list.\n" + listing_text({
         1: [(early, "?"), (noise, "X")], 2: [(late, "B")], 3: [(early, "A"), (old, "A")]})))
     lines = output(capsys, 0)
-    assert "PICK_COUNT=3" in lines and "ISSUE_LABEL=frontier-scout" in lines
+    assert "PICK_COUNT=3" in lines and "ISSUE_LABEL=scout-x-practice" in lines
     assert values(lines, "window") == ["2027-01-15T08:00Z..2027-01-16T08:00Z"]
     assert values(lines, "queries") == ["given=3 run=3 unchanged=3"]
     assert values(lines, "posts") == [
@@ -278,15 +278,15 @@ def full(start: float) -> list[tuple[int, str]]:
     return [(post_id(start + index), "A") for index in range(10)]
 
 
-def test_full_searches_are_continued_from_their_oldest_post(
+def test_full_searches_are_repeated_from_the_middle_of_the_unseen_time(
         fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
     fake.local("EXTRA_SEARCHES=2\n")
     searches = fake.queries("a | Latest | 1 | x\nb | Latest | 1 | y\nc | Latest | 1 | z\n"
                             "top | Top | 1 | t\nd | Latest | 1 | w\n")
     first = {1: full(START + 1000), 2: full(START + 9000), 3: full(START + 5000),
              4: full(START + 20000), 5: full(START + 30000)[:7]}
-    more = [run_grok.dataclasses.replace(searches[1], number=6, until=START + 9000),
-            run_grok.dataclasses.replace(searches[2], number=7, until=START + 5000)]
+    more = [run_grok.dataclasses.replace(searches[1], number=6, until=START + 4500),
+            run_grok.dataclasses.replace(searches[2], number=7, until=START + 2500)]
     fake.runs(good_run(searches, listing_text(first)),
               good_run(more, listing_text({6: [(post_id(START + 5), "A")], 7: []})))
     lines = output(capsys, 0)
@@ -414,7 +414,7 @@ def test_linked_references_exist() -> None:
 
 def test_documented_calls_and_settings_exist() -> None:
     text = "\n".join(doc.read_text(encoding="utf-8") for doc in DOCS)
-    own = re.findall(r"([^\n]*)~/\.agents/skills/frontier-scout/scripts/run_grok\.py([^\n`]*)", text)
+    own = re.findall(r"([^\n]*)~/\.agents/skills/scout-x-practice/scripts/run_grok\.py([^\n`]*)", text)
     assert own
     for before, after in own:
         assert before.rstrip().endswith("uv run --no-project")
