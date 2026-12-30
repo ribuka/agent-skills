@@ -606,8 +606,8 @@ Use these checks in steps 12 and 14, against the current PR head:
   adding `--mechanical <before-sha>..<after-sha>` for each `sync:` line of the
   latest worker handoff, in the same order, and
   `--from <sha>` with the head approved with **Merge as is** (Run checkpoint),
-  only while `review-latest:` is still the URL recorded with that approval: a
-  newer review ends the approval. Its `review-head:` must be
+  only while that is the user's latest answer about this PR's review limit: any
+  other answer, e.g. an extra review, ends the approval. Its `review-head:` must be
   the current head; otherwise run it again. Do not read review comment bodies
   or compare commits yourself. Go by its `review-head-content:`:
   - `same` or `clean-sync`: accepted, however many rebases onto `origin/main`
@@ -662,8 +662,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     - Only for an **Unreviewed head**: that the head has unreviewed content,
       and the task to run cross-review on it before rebasing and address its
       must findings.
-    - When the user approved a head with **Merge as is**: that approved head
-      (full SHA) and the `review-latest:` URL recorded with it, also when a rebase moved the head since, and that the user
+    - While an approval with **Merge as is** holds: that approved head
+      (full SHA), also when a rebase moved the head since, and that the user
       approved merging it without a further review.
     - The tasks: fetch and rebase onto the latest `origin/main` as needed;
       confirm CI on the synced head, re-running local tests only when the

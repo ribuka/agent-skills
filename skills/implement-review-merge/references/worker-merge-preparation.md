@@ -16,8 +16,7 @@ Run that script with these options when the handoff has what they need:
 - `--mechanical <before-sha>..<after-sha>` for each `sync:` line (**Sync
   lines** in [worker.md](worker.md)), in the same order.
 - `--from <sha>` for a head the user approved merging without a further
-  review, only while `review-latest:` is still the URL the handoff gives with
-  that approval: a newer review ends the approval.
+  review.
 
 Its `review-head-content:` line decides, before step 8, whether the head needs
 a re-review:

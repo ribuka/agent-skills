@@ -21,12 +21,6 @@ preparation handoff: do not ask it for the handoff fields.
 
 ## 1. Diagnosis
 
-Before starting the diagnosis worker, run `review_status.sh <pr>` (the
-`pr-cross-review` skill) and write its `review-head:` and `review-latest:`
-values into a new `review-limit:` line in the checkpoint. They are what the
-diagnosis and the user's answer are about: never update them afterwards, also
-when a new diagnosis worker is started because one failed.
-
 The handoff names the repository and the PR, and tells the worker to:
 
 - run the `review-reset` skill in its `limit <pr>` mode, and change nothing
@@ -36,8 +30,8 @@ The handoff names the repository and the PR, and tells the worker to:
   `review-diagnosis:` line.
 
 Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
-your file-writing tool, and record its path and `recommend=` in the
-`review-limit:` line. If the worker fails or its report does not start with a
+your file-writing tool, and record the `review-limit:` line in the
+checkpoint. If the worker fails or its report does not start with a
 `review-diagnosis: mode=limit pr=<pr>` line, start one new diagnosis worker.
 If that fails too, do not ask the question below: keep the PR blocked, report
 the failure to the user, and start another diagnosis worker only when the user
@@ -95,13 +89,11 @@ Record the answer in the `review-limit:` line, then follow it.
 
 ### そのままマージ
 
-This is **Merge as is** in `SKILL.md`. The approved head is `head=` of the
-`review-limit:` line, and the URL recorded with the approval is its
-`review-latest=`; never take either from a later `review_status.sh` run.
-Continue merging; the latest commits stay unreviewed. The approval covers only
-that head and what **Reviewed head** (`SKILL.md` **Common verification
-conditions**) accepts with it as `--from`. If merge preparation is needed, its
-handoff names that head and URL, also when a rebase moved the head since, and states that the user approved
+This is **Merge as is** in `SKILL.md`. Record the approved head (full SHA) in
+the checkpoint and continue merging; the latest commits stay unreviewed. The
+approval covers only that head and what **Reviewed head** (`SKILL.md` **Common
+verification conditions**) accepts with it as `--from`. If merge preparation is needed, its handoff names that head,
+also when a rebase moved the head since, and states that the user approved
 merging it without a further review. Record the diagnosis's `outside-diff` must
 findings in the checkpoint; [Run completion](run-completion.md) lists them
 under **起票候補**.
