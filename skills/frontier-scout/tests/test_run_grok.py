@@ -300,6 +300,27 @@ def test_full_searches_are_continued_from_their_oldest_post(
     assert f"{post_id(START + 5)} 2027-01-15T08:00Z practice searches=6" in values(lines, "candidate")
 
 
+def test_changed_search_is_not_continued(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    searches = fake.queries("a | Latest | 1 | x\n")
+    run = good_run([], listing_text({1: full(START + 1000)}))
+    run["events"] = [*call_events("x_keyword_search", {**searches[0].arguments(), "query": "y"}),
+                     *run["events"]]
+    fake.runs(run)
+    lines = output(capsys, 0)
+    assert len(fake.seen()) == 1
+    assert values(lines, "query-not-run-as-given") == ["1"]
+
+
+def test_too_many_calls_seen_only_after_the_end_are_reported(
+        fake: Fake, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
+    searches = fake.queries("a | Top | 1 | x\n")
+    fake.runs(good_run(searches * 5, listing_text({1: []})))
+    # Never look at the calls while Grok is running.
+    monkeypatch.setattr(run_grok, "x_call_count", lambda events: 0)
+    assert "Grok made 5 X calls for 1 searches" in values(output(capsys, 0), "warning")
+
+
 def test_failed_extra_run_keeps_the_first_result(
         fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
     searches = fake.queries("a | Latest | 1 | x\n")

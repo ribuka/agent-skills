@@ -412,11 +412,16 @@ def post_time(post_id: int) -> float:
     return ((post_id >> 22) + SNOWFLAKE_EPOCH_MS) / 1000
 
 
-def extra_searches(searches: list[Search], listing: Listing, limit: int) -> list[Search]:
-    """Return the full Latest searches continued from their oldest post, longest rest first."""
+def extra_searches(searches: list[Search], listing: Listing, changed: list[Search],
+                   limit: int) -> list[Search]:
+    """Return the full Latest searches continued from their oldest post, longest rest first.
+
+    Searches that were not run as given (changed) are left out.
+    """
     rest = []
     for search in searches:
-        if search.mode != "Latest" or not listing.full(search.number):
+        if (search.mode != "Latest" or search in changed
+                or not listing.full(search.number)):
             continue
         times = [int(post_time(post)) for post in listing.posts.get(search.number, {})]
         oldest = min((moment for moment in times if search.since <= moment < search.until),
@@ -494,6 +499,8 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
         elif number in listing.counts and listing.counts[number] != listed_here:
             lines.append(f"warning: search {number} returned {listing.counts[number]} posts "
                          f"but {listed_here} were listed")
+    if len(calls) > len(searches) + SPARE_CALLS:
+        lines.append(f"warning: Grok made {len(calls)} X calls for {len(searches)} searches")
     if any(result.compacted for result in results):
         lines.append("warning: Grok compacted its context; the list may be incomplete")
     lines.append(f"posts: listed={listed} duplicates={listed - len(found)} "
@@ -531,7 +538,9 @@ def collect(searches: list[Search], template: str, config: dict[str, str],
     listing = parse_listing(first.text)
     if not listing.posts and not listing.counts:
         raise RunError("bad-output", "Grok ran the searches but listed no posts")
-    more = extra_searches(searches, listing, int(config["EXTRA_SEARCHES"]))
+    # The oldest post of a changed query says nothing about what the given one missed.
+    changed, _ = compare_calls(searches, first.calls)
+    more = extra_searches(searches, listing, changed, int(config["EXTRA_SEARCHES"]))
     if not more:
         return searches, listing, [first], []
     try:

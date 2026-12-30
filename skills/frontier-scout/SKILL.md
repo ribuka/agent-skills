@@ -81,13 +81,16 @@ which does not run Grok.
 
 ### 2. Read
 
-Read every `read:` line, and the `sample:` line, in full with one call per line:
+Read every `read:` line, and the `sample:` line, with one call per line:
 
 ```bash
 uv run --no-project ~/.agents/skills/read-x-post/scripts/read_x_post.py <ID>...
 ```
 
-This costs no Grok quota. Articles make the output very long, so save each
+This costs no Grok quota. Exit 0 does not mean that every post is whole: look at
+each post's `complete:` line. When it is `no`, use the post only if what is
+missing does not matter to the judgement (e.g. a divider that is not supported);
+otherwise leave it out of the selection and count it as unread. Articles make the output very long, so save each
 call's output to a file in the place the repository's rules name for temporary
 files, or else the system temp directory, and delete it at the end. A post whose
 opening plainly fails the criteria of step 3 can be dropped there; read every
