@@ -21,6 +21,7 @@
 ## Hooks
 
 - Each hook (Claude Code, and Codex when it supports Codex) lives in `hooks/<name>/` with its script and, as needed, supporting files (e.g. `config.conf`) and `tests/`.
+  - `hooks/_shared/shell_commands.py` is not a hook but the shell command parser the hooks share. Import it from the script's resolved path; do not create a junction for it. After changing it, run the tests of every hook that imports it.
 - Install a hook for each agent separately, never sharing one agent's installed path with the other:
   - Claude Code: create a junction `~/.claude/hooks/<name>` → `hooks/<name>/` in this repository, then register it in `~/.claude/settings.json` by that installed path.
   - Codex: create a junction `~/.codex/hooks/<name>` → `hooks/<name>/` in this repository, then register it in `~/.codex/hooks.json` by that installed path.
@@ -39,7 +40,7 @@
 - Validate skill frontmatter: `uv run --no-project --with pyyaml .github/scripts/validate_skills.py`
 - Check code rules (bare executable names, doc test slices): `uv run --no-project .github/scripts/check_code_rules.py`
 - Run tests: `uv run --no-project --with pytest -m pytest <test-path>`
-  - Full suite: `uv run --no-project --with pytest -m pytest skills/quota-guard/tests skills/refine-issue/tests skills/detoxer/tests skills/pr-cross-review/tests skills/run-reviewer/tests skills/local-cross-review/tests skills/orca-issue-coordinator/tests skills/implement-review-merge/tests skills/fast-forward-local-branch/tests skills/qiita-post/tests skills/lookback/tests skills/ci-trimmer/tests skills/review-reset/tests skills/read-x-post/tests hooks/block-destructive-commands/tests hooks/worker-quota-guard/tests --tb=short -q`
+  - Full suite: `uv run --no-project --with pytest -m pytest skills/quota-guard/tests skills/refine-issue/tests skills/detoxer/tests skills/pr-cross-review/tests skills/run-reviewer/tests skills/local-cross-review/tests skills/orca-issue-coordinator/tests skills/implement-review-merge/tests skills/fast-forward-local-branch/tests skills/qiita-post/tests skills/lookback/tests skills/ci-trimmer/tests skills/review-reset/tests skills/read-x-post/tests hooks/block-destructive-commands/tests hooks/block-fork-pr-checkout/tests hooks/worker-quota-guard/tests --tb=short -q`
   - When adding a `tests/` directory to a skill, add it to the pytest job in `.github/workflows/validate.yml`.
 - Before running any pytest command, read `.agents/docs/pytest.md` and follow it.
 - When a pull request changes `scripts/` or `config.conf` of `skills/run-reviewer/` or `skills/local-cross-review/`, read `.agents/docs/verify.md` and follow it (a run with the real Codex and Claude).
