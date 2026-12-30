@@ -137,8 +137,8 @@ class Checks:
     Attributes
     ----------
     exact : bool
-        True to read line continuations, `#` inside a word, and sudo's long
-        options as Bash and sudo do. False keeps the decisions that
+        True to read line continuations, `#` inside a word, and the options of
+        wrappers (clustered, abbreviated, sudo's long ones) as the programs do. False keeps the decisions that
         block-destructive-commands made before the parser was shared.
     """
 
@@ -478,6 +478,34 @@ def resolve_dir(path: str, cwd: str | None) -> str | None:
     return os.path.normpath(target) if os.path.isdir(target) else None
 
 
+def split_option(option: str, takes_value: set[str]) -> tuple[str, str | None, bool]:
+    """Read one option word the way getopt does.
+
+    Parameters
+    ----------
+    option : str
+        Word such as ``-rn``, ``-n1``, ``--max-args=1`` or ``--max-args``.
+    takes_value : set[str]
+        Options that take a value, such as ``-n`` and ``--max-args``.
+
+    Returns
+    -------
+    tuple[str, str or None, bool]
+        The option (the one with a value in a cluster), the value attached to
+        it, and whether the next word is its value.
+    """
+    if option.startswith("--"):
+        name, has_value, value = option.partition("=")
+        # A long option may be abbreviated.
+        full = [o for o in takes_value if o.startswith(name)]
+        name = name if name in takes_value or len(full) != 1 else full[0]
+        return name, value if has_value else None, bool(full) and not has_value
+    for i, letter in enumerate(option[1:], 2):
+        if "-" + letter in takes_value:
+            return "-" + letter, option[i:] or None, i == len(option)
+    return option, None, False
+
+
 def strip_prefix(
     command: list[str], exact: bool = False
 ) -> tuple[list[str], bool, str | None]:
@@ -516,7 +544,11 @@ def strip_prefix(
             if option == "--":
                 break
             value = None
-            if option in takes_value:
+            if exact:
+                option, value, takes_next = split_option(option, takes_value)
+                if takes_next:
+                    value, command = (command[0] if command else ""), command[1:]
+            elif option in takes_value:
                 value, command = (command[0] if command else ""), command[1:]
             elif "=" in option:
                 option, value = option.split("=", 1)

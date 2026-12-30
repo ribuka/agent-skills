@@ -42,6 +42,7 @@ from shell_commands import (  # noqa: E402
     print_denial,
     resolve_dir,
     split_git,
+    split_option,
     strip_prefix,
     to_native,
 )
@@ -90,6 +91,16 @@ XARGS_VALUE_OPTIONS = {
     "--max-procs",
     "--process-slot-var",
 }
+# Stands for the text xargs puts in place of its replacement string.
+XARGS_INPUT = "$XARGS_INPUT"
+# Changes to the environment that make git or gh read another repository than the
+# hook's query does: a variable set or unset, or an emptied environment.
+ENVIRONMENT_CHANGE = re.compile(
+    r"(?<![\w${])(?:GH_REPO|GH_HOST|GIT_DIR|GIT_COMMON_DIR|GIT_CONFIG\w*)\b"
+    r"|(?<![\w${])(?:HOME|XDG_CONFIG_HOME)="
+    r"|\benv\s[^\n;|&]*?(?<=\s)(?:-(?=\s)|-[a-zA-Z]*i|--i[a-z-]*)"
+    r"|\benv\s[^\n;|&]*?(?:-[a-zA-Z]*u|--u[a-z]*)[\s=]*(?:HOME|XDG_CONFIG_HOME)\b"
+)
 # Settings that decide which repository git and gh read from.
 REPOSITORY_SETTINGS = ("url.", "remote.", "include")
 PULL_REF = re.compile(r"(?:refs/)?pull/(\d+)/(?:head|merge)")
@@ -263,7 +274,7 @@ def parse_fetch(args: list[str]) -> list[str]:
         if args[i] == "--":
             return words + args[i + 1 :]
         if args[i].startswith("-"):
-            i += 2 if args[i] in FETCH_VALUE_OPTIONS else 1
+            i += 2 if split_option(args[i], FETCH_VALUE_OPTIONS)[2] else 1
             continue
         words.append(args[i])
         i += 1
@@ -350,6 +361,9 @@ class PullRequestChecks(Checks):
             self.check_git(args, cwd)
         elif name == "xargs":
             self.check_xargs(args, cwd)
+        elif name in ("pushd", "popd"):
+            # The parser follows only cd.
+            self.settings_change = True
 
     def unparsed(self, text: str) -> None:
         """Check a command line that could not be split into words."""
@@ -369,10 +383,27 @@ class PullRequestChecks(Checks):
         cwd : str or None
             Working directory, or None when it is unknown.
         """
-        i = 0
+        i, replaced = 0, ""
         while i < len(args) and args[i].startswith("-"):
-            i += 2 if args[i] in XARGS_VALUE_OPTIONS else 1
-        command, _, chdir = strip_prefix(args[i:], self.exact)
+            word = args[i]
+            i += 1
+            if word == "--":
+                break
+            option, value, takes_next = split_option(word, XARGS_VALUE_OPTIONS)
+            if takes_next:
+                value = args[i] if i < len(args) else ""
+                i += 1
+            if option == "-I":
+                replaced = value or ""
+            elif option.startswith("--rep"):
+                replaced = word.partition("=")[2] or "{}"
+            elif re.match(r"-[a-zA-Z0]*i", option):
+                replaced = option.split("i", 1)[1] or "{}"
+        words = args[i:]
+        if replaced:
+            # What xargs puts there is unknown, like a variable's value.
+            words = [word.replace(replaced, XARGS_INPUT) for word in words]
+        command, _, chdir = strip_prefix(words, self.exact)
         if chdir is not None:
             cwd = resolve_dir(chdir, cwd)
         if not command:
@@ -412,6 +443,7 @@ class PullRequestChecks(Checks):
                 "gh pr checkout without a pull request cannot be checked,"
                 " so it is not allowed. Pass the pull request number."
             )
+        self.require_same_environment()
         for selector in checkout.selectors:
             self.check_pull_request(selector, checkout.repo, cwd)
 
@@ -454,6 +486,7 @@ class PullRequestChecks(Checks):
                     f"Cannot tell which pull requests this brings in ({refspec})."
                     " Write one pull request number literally."
                 )
+            self.require_same_environment()
             repo = self.remote_repo(words[0], options, cwd)
             self.check_pull_request(number, repo, None)
 
@@ -494,11 +527,6 @@ class PullRequestChecks(Checks):
         for word in (remote, *same):
             if "$" in word or "`" in word:
                 stop(f"Cannot check the remote ({word}). Write it literally.")
-        if re.search(r"\bGIT_(DIR|COMMON_DIR|CONFIG\w*)\s*=", self.text):
-            stop(
-                "Setting GIT_DIR or GIT_CONFIG hides which repository git fetches"
-                " from. Remove it."
-            )
         # Even a URL needs the directory: its git config may rewrite the URL.
         if cwd is None:
             stop(
@@ -516,6 +544,16 @@ class PullRequestChecks(Checks):
         if repo is None:
             stop(f"The remote {remote} is not a repository on github.com.")
         return repo
+
+    def require_same_environment(self) -> None:
+        """Deny when the command changes variables that choose the repository."""
+        change = ENVIRONMENT_CHANGE.search(self.text)
+        if change:
+            stop(
+                f"This command changes the environment ({change.group()}), which can"
+                " change the repository the pull request is read from. Remove the"
+                " change, and pass -R OWNER/REPO to gh if needed."
+            )
 
     def require_settled(self) -> None:
         """Deny when an earlier command on this line changes the repository settings."""
@@ -545,11 +583,6 @@ class PullRequestChecks(Checks):
             # gh may be a .cmd shim, where characters such as & run a command.
             if word and not re.fullmatch(r"[\w./:#@+][\w./:#@+-]*", word, re.ASCII):
                 stop(f"Cannot check the pull request ({word}): unexpected characters.")
-        if re.search(r"\bGH_(REPO|HOST)\s*=", self.text):
-            stop(
-                "Setting GH_REPO or GH_HOST hides which repository the pull request"
-                " is in. Remove it and pass -R OWNER/REPO."
-            )
         if repo or re.match(r"https?://", selector):
             cwd = None
         elif cwd is None:
