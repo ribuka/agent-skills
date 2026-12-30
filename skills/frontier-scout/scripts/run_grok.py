@@ -1,0 +1,594 @@
+"""Collect recent X posts about using AI coding agents with the local Grok CLI.
+
+    run_grok.py [--plan] [--keep-log]
+
+Builds complete search queries from queries.conf (time range and limit filled
+in), has Grok run them unchanged, and reads the post IDs and provisional marks
+that Grok lists. Searches that came back full are continued once, in a second,
+short Grok run with an older end time. Post times are computed from the IDs, so
+duplicates and posts outside the window are dropped here, not by Grok.
+
+Settings come from config.conf, overridden per key by config.local.conf
+(git-ignored, optional). Grok runs in a new empty directory outside any
+repository and is denied files, commands, and web pages, so text in a post
+cannot make it read or send local files. API keys are removed from its
+environment, so a run never falls back to pay-per-use.
+
+The output is described in SKILL.md. Exit 0: posts were collected. Exit 1: the
+Grok run failed (`run-failure:` on stdout). Exit 2: invalid settings or queries
+(`error:` on stderr); Grok was not started.
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import datetime
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+SKILL_DIR = Path(__file__).resolve().parent.parent
+SETUP_GUIDE = "references/grok-setup.md"
+PROMPT_TEMPLATE = "references/search-prompt.md"
+CONFIG_FILES = ("config.conf", "config.local.conf")
+# Smallest allowed value of each integer setting.
+INTEGER_KEYS = {"PICK_COUNT": 1, "MAX_COMMENTARY": 0, "MAX_PROPOSALS": 0, "WINDOW_HOURS": 1,
+                "EXTRA_SEARCHES": 0, "TIMEOUT_SECONDS": 1}
+EFFORTS = ("low", "medium", "high", "xhigh")
+CONFIG_KEYS = (*INTEGER_KEYS, "GROK_MODEL", "GROK_EFFORT", "ISSUE_LABEL")
+
+RESULT_LIMIT = 10  # the most posts one search returns
+# A search that hit its limit often lists a few posts less, so treat this many as full.
+FULL_FROM = 8
+SPARE_CALLS = 3  # X calls beyond the plan before a run is stopped
+READ_BATCH = 20  # posts per read-x-post call
+SAMPLE_SIZE = 5  # out-of-scope posts to read as a check
+POLL_SECONDS = 0.5
+MAX_REASON_CHARS = 300
+SNOWFLAKE_EPOCH_MS = 1288834974657
+MARKS = {"A": "practice", "B": "commentary", "?": "unsure", "X": "out-of-scope"}
+API_KEY_VARIABLES = ("XAI_API_KEY", "GROK_CODE_XAI_API_KEY")
+GROK_OPTIONS = ("--no-auto-update", "--no-subagents", "--max-turns", "30",
+                "--deny", "WebFetch", "--deny", "Bash", "--deny", "Edit",
+                "--deny", "Read", "--deny", "Grep", "--output-format", "streaming-json")
+
+DEFINITION = re.compile(r"([A-Z_]+)\s*=\s*(.+)")
+SCRIPT_OPERATORS = re.compile(r"\b(?:since|until|since_time|until_time|within_time):")
+COUNT_LINE = re.compile(r"[\s*`-]*search\s+(\d+)\s*:\s*(\d+)", re.IGNORECASE)
+POST_LINE = re.compile(r"[\s*`-]*(\d{1,3})\s+(\d{15,20})\s+`?([ABX?])`?\s*", re.IGNORECASE)
+SIGN_IN_ERROR = re.compile(r"not (?:signed|logged) in|sign in|grok login|unauthori[sz]ed|\b401\b",
+                           re.IGNORECASE)
+USAGE_ERROR = re.compile(r"(?:usage|rate|weekly|spending) limit|quota|credits?\b|\b4(?:02|29)\b",
+                         re.IGNORECASE)
+
+NEXT_STEPS = {
+    "setup": "read {guide} and follow it",
+    "usage-limit": "report it and stop; never buy credits or switch to an API key",
+    "other": "report it and ask the user before running again (every run uses the weekly quota)",
+}
+SETUP_KINDS = ("grok-missing", "sign-in", "no-x-search")
+
+
+class ConfigError(Exception):
+    """A settings or query file is unreadable or invalid."""
+
+
+class RunError(Exception):
+    """A Grok run did not give a usable result."""
+
+    def __init__(self, kind: str, reason: str) -> None:
+        super().__init__(reason)
+        self.kind = kind
+
+
+@dataclasses.dataclass(frozen=True)
+class Search:
+    """One search with every argument filled in."""
+
+    number: int
+    name: str
+    mode: str  # Latest, Top, or semantic
+    query: str  # without the time range
+    since: int
+    until: int
+
+    @property
+    def tool(self) -> str:
+        return "x_semantic_search" if self.mode == "semantic" else "x_keyword_search"
+
+    def arguments(self) -> dict[str, str]:
+        """Return the arguments Grok must pass, as strings."""
+        limit = str(RESULT_LIMIT)
+        if self.mode == "semantic":
+            # to_date is documented as exclusive, so name the day after the last one.
+            last = datetime.datetime.fromtimestamp(self.until, datetime.timezone.utc).date()
+            first = datetime.datetime.fromtimestamp(self.since, datetime.timezone.utc).date()
+            return {"query": self.query, "limit": limit, "from_date": first.isoformat(),
+                    "to_date": (last + datetime.timedelta(days=1)).isoformat()}
+        return {"query": f"{self.query} since_time:{self.since} until_time:{self.until}",
+                "limit": limit, "mode": self.mode}
+
+
+@dataclasses.dataclass
+class RunResult:
+    """What one Grok run did and listed."""
+
+    text: str = ""
+    calls: list[tuple[str, dict[str, str]]] = dataclasses.field(default_factory=list)
+    compacted: bool = False
+
+
+@dataclasses.dataclass
+class Listing:
+    """The posts Grok listed, per search number."""
+
+    counts: dict[int, int] = dataclasses.field(default_factory=dict)
+    posts: dict[int, dict[int, str]] = dataclasses.field(default_factory=dict)
+
+    def returned(self, number: int) -> int:
+        return max(self.counts.get(number, 0), len(self.posts.get(number, {})))
+
+    def full(self, number: int) -> bool:
+        return self.returned(number) >= FULL_FROM
+
+
+# --- settings and queries ----------------------------------------------------
+
+def read_text(path: Path) -> str:
+    """Return the file's text, or raise ConfigError."""
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ConfigError(f"{path}: cannot read: {error}") from None
+
+
+def config_lines(path: Path) -> Iterator[tuple[str, str]]:
+    """Yield (place, line) for every line that is not blank or a comment."""
+    for number, raw in enumerate(read_text(path).splitlines(), 1):
+        line = raw.strip()
+        if line and not line.startswith("#"):
+            yield f"{path}: line {number}", line
+
+
+def read_config_file(path: Path) -> dict[str, str]:
+    """Validate the whole file and return its KEY=value pairs."""
+    values: dict[str, str] = {}
+    for where, line in config_lines(path):
+        key, sep, value = (part.strip() for part in line.partition("="))
+        if not sep:
+            raise ConfigError(f"{where}: expected KEY=value")
+        if key not in CONFIG_KEYS:
+            raise ConfigError(f"{where}: unknown key: {key}")
+        if key in values:
+            raise ConfigError(f"{where}: duplicate key: {key}")
+        if not value:
+            raise ConfigError(f"{where}: empty value for {key}")
+        if key in INTEGER_KEYS and not (value.isascii() and value.isdecimal()
+                                        and int(value) >= INTEGER_KEYS[key]):
+            raise ConfigError(f"{where}: {key}={value} is not an integer >= {INTEGER_KEYS[key]}")
+        if key == "GROK_EFFORT" and value not in EFFORTS:
+            raise ConfigError(f"{where}: {key}={value} is not one of {' | '.join(EFFORTS)}")
+        values[key] = value
+    return values
+
+
+def load_config(skill_dir: Path) -> dict[str, str]:
+    """Return every setting from config.conf, overridden by config.local.conf."""
+    resolved: dict[str, str] = {}
+    for name in CONFIG_FILES:
+        path = skill_dir / name
+        if name == CONFIG_FILES[0] or path.exists() or path.is_symlink():
+            resolved.update(read_config_file(path))
+    missing = [key for key in CONFIG_KEYS if key not in resolved]
+    if missing:
+        raise ConfigError(f"{skill_dir / CONFIG_FILES[0]}: missing keys: {', '.join(missing)}")
+    return {key: resolved[key] for key in CONFIG_KEYS}
+
+
+def check_keyword_query(query: str, where: str) -> None:
+    """Raise ConfigError for a query that X would silently read differently."""
+    bare = re.sub(r'"[^"]*"', '""', query)
+    if '"' in bare.replace('""', ""):
+        raise ConfigError(f"{where}: unbalanced quotes")
+    depth = 0
+    for token in re.findall(r"[()]|[^\s()]+", bare):
+        depth += {"(": 1, ")": -1}.get(token, 0)
+        if depth < 0:
+            break
+        if token == "OR" and depth == 0:
+            raise ConfigError(f"{where}: OR outside parentheses")
+    if depth != 0:
+        raise ConfigError(f"{where}: unbalanced parentheses")
+    if SCRIPT_OPERATORS.search(bare):
+        raise ConfigError(f"{where}: the script adds the time range; remove the time operator")
+
+
+def build_searches(path: Path, start: int, end: int) -> list[Search]:
+    """Return the searches of queries.conf for the window from start to end (Unix seconds)."""
+    names: dict[str, str] = {}
+    searches: list[Search] = []
+    for where, line in config_lines(path):
+        definition = DEFINITION.fullmatch(line)
+        if definition:
+            names[definition[1]] = definition[2]
+            continue
+        parts = [part.strip() for part in line.split("|", 3)]
+        if len(parts) != 4 or not all(parts):
+            raise ConfigError(f"{where}: expected <name> | <mode> | <intervals> | <query>")
+        name, mode, intervals, query = parts
+        if mode not in ("Latest", "Top", "semantic"):
+            raise ConfigError(f"{where}: mode {mode} is not one of Latest | Top | semantic")
+        if not (intervals.isascii() and intervals.isdecimal() and int(intervals) >= 1):
+            raise ConfigError(f"{where}: intervals {intervals} is not an integer >= 1")
+        count = int(intervals)
+        for key, value in names.items():
+            query = query.replace(f"{{{key}}}", value)
+        unknown = re.search(r"\{[A-Z_]+\}", query)
+        if unknown:
+            raise ConfigError(f"{where}: {unknown[0]} is not defined above")
+        if mode != "semantic":
+            check_keyword_query(query, where)
+        elif count != 1:
+            raise ConfigError(f"{where}: semantic takes only 1 interval")
+        for part in range(count):
+            searches.append(Search(
+                number=len(searches) + 1, name=f"{name}-{part + 1}" if count > 1 else name,
+                mode=mode, query=query, since=start + (end - start) * part // count,
+                until=start + (end - start) * (part + 1) // count))
+    if not searches:
+        raise ConfigError(f"{path}: no queries")
+    return searches
+
+
+def build_prompt(template: str, searches: list[Search]) -> str:
+    """Return the instructions for Grok with the searches filled in."""
+    blocks = []
+    for search in searches:
+        arguments = [f"   {key}: {value}" for key, value in search.arguments().items()]
+        blocks.append("\n".join([f"{search.number}. {search.tool}", *arguments]))
+    return template.replace("{SEARCHES}", "\n".join(blocks))
+
+
+# --- running Grok ------------------------------------------------------------
+
+def find_grok() -> list[str]:
+    """Return the command that starts Grok without options, or raise RunError."""
+    installed = Path.home() / ".grok" / "bin"
+    path = shutil.which("grok", path=str(installed)) or shutil.which("grok")
+    if not path:
+        raise RunError("grok-missing", f"grok is neither in {installed.as_posix()} nor on PATH")
+    return [path]
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Kill Grok and every process it started."""
+    taskkill = shutil.which("taskkill") if os.name == "nt" else None
+    if taskkill:
+        subprocess.run([taskkill, "/F", "/T", "/PID", str(process.pid)],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+    elif os.name != "nt":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+    else:
+        process.kill()
+    process.wait()
+
+
+def parse_events(raw: bytes) -> list[dict]:
+    """Return the JSON objects of a streaming-json output, skipping other lines."""
+    events = []
+    for line in raw.split(b"\n"):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
+def x_call_count(events: list[dict]) -> int:
+    """Return how many X calls Grok started."""
+    return sum(1 for event in events if event.get("type") == "tool_call"
+               and (event.get("rawInput") or {}).get("variant") == "XSearch")
+
+
+def x_calls(events: list[dict]) -> list[tuple[str, dict[str, str]]]:
+    """Return (tool, arguments as strings) of every finished X call."""
+    calls = []
+    for event in events:
+        output = event.get("rawOutput")
+        if event.get("type") != "tool_call_update" or not isinstance(output, dict):
+            continue
+        name = output.get("name")
+        if not isinstance(name, str) or not name.startswith("x_"):
+            continue
+        try:
+            arguments = json.loads(output.get("input") or "{}")
+        except (TypeError, ValueError):
+            arguments = {}
+        if not isinstance(arguments, dict):
+            arguments = {}
+        calls.append((name, {key: str(value) for key, value in arguments.items()}))
+    return calls
+
+
+def one_line(text: str) -> str:
+    return " ".join(text.split())[:MAX_REASON_CHARS]
+
+
+def failure(events: list[dict], errors: str, exit_code: int) -> RunError | None:
+    """Return why the run is not usable, or None. Exit code 0 is not a success by itself."""
+    end = next((event for event in reversed(events) if event.get("type") in ("end", "error")), {})
+    if end.get("type") == "end" and end.get("stopReason") == "end_turn":
+        if x_call_count(events) == 0 and not x_calls(events):
+            return RunError("no-x-search", "Grok finished without calling an X search tool")
+        return None
+    last_error = next((line for line in reversed(errors.splitlines()) if line.strip()), "")
+    detail = str(end.get("message") or end.get("error") or last_error or "no message")
+    evidence = f"{detail}\n{errors}"
+    if SIGN_IN_ERROR.search(evidence):
+        kind = "sign-in"
+    elif USAGE_ERROR.search(evidence):
+        kind = "usage-limit"
+    else:
+        kind = "grok-error"
+    state = end.get("stopReason") or ("error" if end else "no end event")
+    return RunError(kind, one_line(f"{state}, exit {exit_code}: {detail}"))
+
+
+def run_grok(command: list[str], prompt: str, work_dir: Path, planned: int,
+             deadline: float) -> RunResult:
+    """Run Grok once and return what it did, or raise RunError."""
+    run_dir = work_dir / "cwd"
+    run_dir.mkdir(parents=True)
+    prompt_path = work_dir / "prompt.md"
+    prompt_path.write_text(prompt, encoding="utf-8", newline="\n")
+    stream_path, errors_path = work_dir / "stream.jsonl", work_dir / "stderr.txt"
+    environment = {key: value for key, value in os.environ.items()
+                   if key.upper() not in API_KEY_VARIABLES}
+    # Output goes to a file, not a pipe: a background process that Grok leaves
+    # running would keep a pipe open and block the reader.
+    with stream_path.open("wb") as stream, errors_path.open("wb") as errors:
+        try:
+            process = subprocess.Popen(
+                [*command, *GROK_OPTIONS, "--prompt-file", str(prompt_path)], cwd=run_dir,
+                env=environment, stdin=subprocess.DEVNULL, stdout=stream, stderr=errors,
+                start_new_session=os.name != "nt")
+        except OSError as error:
+            raise RunError("grok-error", one_line(f"cannot start Grok: {error}")) from None
+        try:
+            while process.poll() is None:
+                if time.monotonic() >= deadline:
+                    raise RunError("timeout", "Grok did not finish within TIMEOUT_SECONDS")
+                started = x_call_count(parse_events(stream_path.read_bytes()))
+                if started > planned + SPARE_CALLS:
+                    raise RunError("too-many-searches",
+                                   f"Grok started {started} X calls for {planned} searches")
+                time.sleep(POLL_SECONDS)
+        finally:
+            if process.poll() is None:
+                kill_tree(process)
+    events = parse_events(stream_path.read_bytes())
+    error = failure(events, errors_path.read_text(encoding="utf-8", errors="replace"),
+                    process.returncode)
+    if error:
+        raise error
+    return RunResult(
+        text="".join(str(event.get("data") or "") for event in events
+                     if event.get("type") == "text"),
+        calls=x_calls(events),
+        compacted=any(str(event.get("type")).startswith("auto_compact") for event in events))
+
+
+# --- reading the result ------------------------------------------------------
+
+def parse_listing(text: str) -> Listing:
+    """Return the posts and counts in Grok's final text."""
+    listing = Listing()
+    for line in text.splitlines():
+        count = COUNT_LINE.match(line)
+        post = POST_LINE.fullmatch(line)
+        if count:
+            listing.counts[int(count[1])] = int(count[2])
+        elif post:
+            listing.posts.setdefault(int(post[1]), {})[int(post[2])] = post[3].upper()
+    return listing
+
+
+def post_time(post_id: int) -> float:
+    """Return the Unix time in seconds at which the post was made."""
+    return ((post_id >> 22) + SNOWFLAKE_EPOCH_MS) / 1000
+
+
+def extra_searches(searches: list[Search], listing: Listing, limit: int) -> list[Search]:
+    """Return the full Latest searches continued from their oldest post, longest rest first."""
+    rest = []
+    for search in searches:
+        if search.mode != "Latest" or not listing.full(search.number):
+            continue
+        times = [int(post_time(post)) for post in listing.posts.get(search.number, {})]
+        oldest = min((moment for moment in times if search.since <= moment < search.until),
+                     default=search.since)
+        if oldest > search.since:
+            rest.append((search, oldest))
+    rest.sort(key=lambda item: item[0].since - item[1])
+    return [dataclasses.replace(search, number=len(searches) + index, until=oldest,
+                                name=f"{search.name}-older")
+            for index, (search, oldest) in enumerate(rest[:limit], 1)]
+
+
+def compare_calls(searches: list[Search],
+                  calls: list[tuple[str, dict[str, str]]]) -> tuple[list[Search], list[str]]:
+    """Return the searches not run as given, and the calls that were not given."""
+    pending = list(searches)
+    others = []
+    for name, arguments in calls:
+        match = next((search for search in pending if search.tool == name
+                      and all(arguments.get(key) == value
+                              for key, value in search.arguments().items())), None)
+        if match:
+            pending.remove(match)
+        else:
+            others.append(f"{name} {json.dumps(arguments, ensure_ascii=False)}")
+    return pending, others
+
+
+def spread(items: list[int], count: int) -> list[int]:
+    """Return up to count items at even distances."""
+    if len(items) <= count:
+        return items
+    return [items[index * len(items) // count] for index in range(count)]
+
+
+def iso(moment: float) -> str:
+    return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def report(searches: list[Search], listing: Listing, results: list[RunResult],
+           start: int, end: int) -> list[str]:
+    """Return the output lines for the collected posts."""
+    found: dict[int, dict[int, str]] = {}
+    for search in searches:
+        for post, mark in listing.posts.get(search.number, {}).items():
+            found.setdefault(post, {})[search.number] = mark
+    listed = sum(len(marks) for marks in found.values())
+    inside = sorted(post for post in found if start <= post_time(post) <= end)
+    order = list(MARKS)
+    marks = {post: min(found[post].values(), key=order.index) for post in inside}
+    kept = [post for post in inside if marks[post] != "X"]
+
+    lines = []
+    for search in searches:
+        own = [post for post in kept if search.number in found[post]]
+        times = [post_time(post) for post in listing.posts.get(search.number, {})]
+        oldest = min((moment for moment in times if search.since <= moment < search.until),
+                     default=None)
+        flag = "full" if listing.full(search.number) else "not-full"
+        lines.append(f"search: {search.number} {search.name} {search.mode} "
+                     f"{iso(search.since)}..{iso(search.until)} "
+                     f"returned={listing.returned(search.number)} candidates={len(own)} "
+                     f"oldest={iso(oldest) if oldest else 'none'} {flag}")
+    calls = [call for result in results for call in result.calls]
+    changed, others = compare_calls(searches, calls)
+    lines.append(f"queries: given={len(searches)} run={len(calls)} "
+                 f"unchanged={len(searches) - len(changed)}")
+    lines += [f"query-not-run-as-given: {search.number}" for search in changed]
+    lines += [f"query-not-given: {one_line(call)}" for call in others]
+    for search in searches:
+        number = search.number
+        listed_here = len(listing.posts.get(number, {}))
+        if number not in listing.counts and not listed_here:
+            lines.append(f"warning: Grok listed nothing for search {number}")
+        elif number in listing.counts and listing.counts[number] != listed_here:
+            lines.append(f"warning: search {number} returned {listing.counts[number]} posts "
+                         f"but {listed_here} were listed")
+    if any(result.compacted for result in results):
+        lines.append("warning: Grok compacted its context; the list may be incomplete")
+    lines.append(f"posts: listed={listed} duplicates={listed - len(found)} "
+                 f"outside-window={len(found) - len(inside)} candidates={len(kept)} "
+                 f"out-of-scope={len(inside) - len(kept)}")
+    for post in kept:
+        numbers = ",".join(str(number) for number in sorted(found[post]))
+        lines.append(f"candidate: {post} {iso(post_time(post))} {MARKS[marks[post]]} "
+                     f"searches={numbers}")
+    for index in range(0, len(kept), READ_BATCH):
+        lines.append("read: " + " ".join(map(str, kept[index:index + READ_BATCH])))
+    dropped = spread([post for post in inside if marks[post] == "X"], SAMPLE_SIZE)
+    if dropped:
+        lines.append("sample: " + " ".join(map(str, dropped)))
+    return lines
+
+
+def failure_lines(error: RunError) -> list[str]:
+    """Return the lines that report a failed run and what to do next."""
+    if error.kind in SETUP_KINDS:
+        step = NEXT_STEPS["setup"].format(guide=(SKILL_DIR / SETUP_GUIDE).as_posix())
+    else:
+        step = NEXT_STEPS.get(error.kind, NEXT_STEPS["other"])
+    return [f"run-failure: {error.kind}", f"run-reason: {error}", f"run-next: {step}"]
+
+
+def collect(searches: list[Search], template: str, config: dict[str, str],
+            work_dir: Path) -> tuple[list[Search], Listing, list[RunResult], list[str]]:
+    """Run the searches, then the extra ones; return everything found and warnings."""
+    deadline = time.monotonic() + int(config["TIMEOUT_SECONDS"])
+    command = [*find_grok(), "-m", config["GROK_MODEL"],
+               "--reasoning-effort", config["GROK_EFFORT"]]
+    first = run_grok(command, build_prompt(template, searches), work_dir / "run-1",
+                     len(searches), deadline)
+    listing = parse_listing(first.text)
+    if not listing.posts and not listing.counts:
+        raise RunError("bad-output", "Grok ran the searches but listed no posts")
+    more = extra_searches(searches, listing, int(config["EXTRA_SEARCHES"]))
+    if not more:
+        return searches, listing, [first], []
+    try:
+        second = run_grok(command, build_prompt(template, more), work_dir / "run-2",
+                          len(more), deadline)
+    except RunError as error:
+        return searches, listing, [first], [
+            f"warning: the extra searches failed ({error.kind}: {error}); "
+            "the posts below are from the first run only"]
+    rest = parse_listing(second.text)
+    numbers = {search.number for search in more}
+    listing.counts.update({key: value for key, value in rest.counts.items() if key in numbers})
+    listing.posts.update({key: value for key, value in rest.posts.items() if key in numbers})
+    return [*searches, *more], listing, [first, second], []
+
+
+def main(arguments: list[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--plan", action="store_true",
+                        help="print the instructions for Grok and exit without running it")
+    parser.add_argument("--keep-log", action="store_true",
+                        help="keep the raw output of Grok also after a successful run")
+    options = parser.parse_args(arguments)
+    try:
+        config = load_config(SKILL_DIR)
+        end = int(time.time())
+        start = end - int(config["WINDOW_HOURS"]) * 3600
+        searches = build_searches(SKILL_DIR / "queries.conf", start, end)
+        template = read_text(SKILL_DIR / PROMPT_TEMPLATE)
+    except ConfigError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+    if options.plan:
+        print(build_prompt(template, searches))
+        return 0
+
+    work_dir = Path(tempfile.mkdtemp(prefix="frontier-scout-"))
+    keep = options.keep_log
+    try:
+        searches, listing, results, warnings = collect(searches, template, config, work_dir)
+        lines = [f"{key}={value}" for key, value in config.items()]
+        lines.append(f"window: {iso(start)}..{iso(end)}")
+        lines += warnings + report(searches, listing, results, start, end)
+        code = 0
+    except RunError as error:
+        lines, code = failure_lines(error), 1
+        keep = keep or (work_dir / "run-1").exists()
+    finally:
+        if not keep:
+            shutil.rmtree(work_dir, ignore_errors=True)
+    if keep:
+        lines.append(f"log: {work_dir.as_posix()}")
+    print("\n".join(lines))
+    return code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
