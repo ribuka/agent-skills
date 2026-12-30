@@ -6,6 +6,7 @@
 - Use the Python standard library only in skill scripts (`skills/*/scripts/`) and hook scripts (`hooks/*/`); they run by path on machines without a project environment.
   - Third-party packages are allowed only in tests and CI tooling (`.github/scripts/`), installed via `uv run --with`.
 - Keep each script a single self-contained file runnable by path. Do not create packages or shared modules across skills or hooks.
+  - The only exception is `hooks/_shared/shell_commands.py`, the shell command parser the hooks share. Do not add other shared modules.
 - Start every script with a module docstring stating its purpose.
 - Add type hints for all new function parameters and return types.
 - Match the existing docstring and formatting style of the file you edit.
