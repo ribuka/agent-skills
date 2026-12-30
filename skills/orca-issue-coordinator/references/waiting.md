@@ -119,7 +119,7 @@ ending every turn and right after every
   ([Unfound terminal](unfound-terminal.md)), and the IDs
   of the messages already processed.
 - Per PR that reached the review limit ([Review limit reached](review-limit.md)):
-  `review-limit: #<pr> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
+  `review-limit: #<pr> head=<full SHA> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
   and for **Merge as is** its `outside-diff` must findings with their
   review comment URLs.
 - Pending CI: PR, head SHA, and absolute deadline.
