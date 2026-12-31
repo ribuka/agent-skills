@@ -1,6 +1,6 @@
 ---
 name: implement-review-merge
-description: Take a task from implementation to merge - implement, commit, push, open (or update) a pull request, get it cross-reviewed with the pr-cross-review skill, iterate on findings, sync with the latest main, confirm tests and CI pass, then merge. Use when asked to implement a task and see it through to merge, or to continue the work on the current branch until it is merged.
+description: Take a task from implementation to merge - implement, commit, push, open (or update) a pull request, get it cross-reviewed with the pr-cross-review skill, iterate on findings, sync with the latest main, confirm tests and CI pass, then merge. Use when the user asks to implement something, even with only "実装して" and no mention of a review or merge, or to continue the work on the current branch until it is merged. Do not use when the user says they want no pull request or no review.
 disable-model-invocation: false
 ---
 
