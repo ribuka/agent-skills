@@ -1,6 +1,6 @@
 ---
 name: refine-issue
-description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no git remote) or update the existing one on GitHub; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when the user asks to file, refine, clarify, or write up an issue, even with only "起票して", or to file an issue and then implement it, e.g. "起票してから実装して" (use `--implement`), "この要望を issue にして", "issue 12 を詰めて". Do not use when the user only asks to implement an existing issue.
+description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no git remote) or update the existing one on GitHub; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill; with `--auto`, do both without the interview. Use when the user asks to file, refine, clarify, or write up an issue, even with only "起票して", or to file an issue and then implement it, e.g. "起票してから実装して" (use `--implement`), "この要望を issue にして", "issue 12 を詰めて". Do not use when the user only asks to implement an existing issue.
 disable-model-invocation: false
 ---
 
@@ -68,6 +68,12 @@ own message asks to implement the issue after filing it (e.g.
 "起票してから実装まで", "実装まで進めて"), run step 10 after step 9. It works
 in both modes and combines with `--no-interview`; without
 `--no-interview`, interview first as usual.
+
+**`--auto`:** shorthand for `--no-interview --implement`: do exactly what
+this skill says for those two together. Treat the user's own message the
+same way when it asks both to skip the interview and to implement the issue
+after filing it (e.g. "おすすめで実装まで進めて"). Passing either of the two
+along with `--auto` changes nothing.
 
 ## Workflow
 
