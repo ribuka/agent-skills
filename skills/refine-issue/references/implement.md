@@ -5,11 +5,12 @@ How step 10 of `SKILL.md` implements the issues, only with `--implement`.
 - If step 8 saved a markdown file instead of a GitHub issue, do not
   implement; report that there is no GitHub issue to implement and end.
 - Implement only when the issue is in the repository that the steps below
-  use. Both of these must name the owner and repository in the issue URL that
-  step 8 printed (ignore case and a trailing `.git`):
+  use. Both of these must name the same host, owner, and repository as the
+  issue URL that step 8 printed (ignore case and a trailing `.git`; an SSH
+  URL such as `git@github.com:acme/app.git` names them too):
   - every `origin` line of `git remote -v`, fetch and push (at least one
     each);
-  - the output of `gh api --method GET "repos/{owner}/{repo}" --jq .full_name`.
+  - the output of `gh api --method GET "repos/{owner}/{repo}" --jq .html_url`.
 
   If one differs or cannot be read, do not implement: report the issue URL
   and what differs (or the error), and end.
