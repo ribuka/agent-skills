@@ -1,6 +1,6 @@
 ---
 name: refine-issue
-description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no git remote) or update the existing one on GitHub; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when asked to refine, clarify, or write up an issue, e.g. "refine-issue #42", "この要望を issue にして", "issue 12 を詰めて".
+description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no git remote) or update the existing one on GitHub; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when the user asks to file, refine, clarify, or write up an issue, even with only "起票して", or to file an issue and then implement it, e.g. "起票してから実装して" (use `--implement`), "この要望を issue にして", "issue 12 を詰めて". Do not use when the user only asks to implement an existing issue.
 disable-model-invocation: false
 ---
 

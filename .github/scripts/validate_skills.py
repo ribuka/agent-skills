@@ -13,6 +13,15 @@ import yaml
 SKILLS_DIR = Path(__file__).resolve().parents[2] / "skills"
 
 
+def cut_by_comment(frontmatter: str, key: str) -> bool:
+    """Whether YAML drops the rest of an unquoted value of `key` as a comment."""
+    for key_node, value in yaml.compose(frontmatter).value:
+        if key_node.value == key and isinstance(value, yaml.ScalarNode) and value.style is None:
+            rest = frontmatter[value.end_mark.index:].split("\n", 1)[0]
+            return rest.lstrip().startswith("#")
+    return False
+
+
 def check(skill_dir: Path) -> list[str]:
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
@@ -34,6 +43,8 @@ def check(skill_dir: Path) -> list[str]:
     for key in ("name", "description"):
         if not isinstance(meta.get(key), str) or not meta[key].strip():
             errors.append(f"frontmatter `{key}` is missing or empty")
+        elif cut_by_comment(parts[1], key):
+            errors.append(f"frontmatter `{key}` is cut off at ` #`, which starts a YAML comment; reword or quote it")
     if meta.get("name") != skill_dir.name:
         errors.append(f"frontmatter name {meta.get('name')!r} does not match directory {skill_dir.name!r}")
     return errors
