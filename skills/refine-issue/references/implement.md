@@ -4,6 +4,12 @@ How step 10 of `SKILL.md` implements the issues, only with `--implement`.
 
 - If step 8 saved a markdown file instead of a GitHub issue, do not
   implement; report that there is no GitHub issue to implement and end.
+- If the updated issue was given as a URL, compare the URL's owner and
+  repository (ignoring case) with the output of
+  `gh api --method GET "repos/{owner}/{repo}" --jq .full_name`. If they differ
+  or the command fails, do not implement: `Closes #<number>` would close an
+  unrelated issue of this repository. Report that the issue was updated but
+  belongs to another repository (or the error), and end.
 - Implement the issue this run created (Create mode) or updated (Update
   mode). When the work was split into several issues, implement them one at
   a time in the order they were created, repeating the steps below for each.

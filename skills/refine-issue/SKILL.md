@@ -294,10 +294,16 @@ gh api --method PATCH "repos/{owner}/{repo}/issues/<number>" -F body=@tmp/issue-
 ```
 
 **Create mode:** run `git remote`. When it fails or prints nothing, save a
-markdown file. When it prints a remote, publish to GitHub:
+markdown file. When it prints a remote, publish to GitHub. First confirm the
+repository:
 
 ```bash
 gh api --method GET "repos/{owner}/{repo}" --jq .full_name
+```
+
+Only after that command exited 0, create the issue with a separate command:
+
+```bash
 gh api --method POST "repos/{owner}/{repo}/issues" -f title="<title>" -F body=@tmp/issue-body.md --jq .html_url
 ```
 
