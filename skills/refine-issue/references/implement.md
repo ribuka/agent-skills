@@ -14,7 +14,7 @@ For each issue:
    - If `git status --porcelain` prints anything, do not implement; report
      the uncommitted changes and stop.
    - Get the default branch with
-     `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`,
+     `gh api --method GET "repos/{owner}/{repo}" --jq .default_branch`,
      then run `git fetch origin`.
    - Name the branch `issue-<number>`. If that name already exists locally
      (`git show-ref --verify --quiet refs/heads/<name>`) or on origin

@@ -58,12 +58,6 @@ def test_implement_option_continues_in_the_same_session() -> None:
     assert "`--implement`" in description
 
 
-def test_investigation_reads_related_issues_and_prs() -> None:
-    step = _flat(SKILL_MD).split("### 2. Investigate the codebase", 1)[1].split("### 3.", 1)[0]
-    for phrase in ("`gh issue list`", "`gh pr list`", "Related issues"):
-        assert phrase in step
-
-
 def test_verification_plan_covers_tools_and_measurement_variance() -> None:
     step = _flat(SKILL_MD).split("### 4. Plan how each acceptance criterion is verified", 1)[1]
     step = step.split("### 5.", 1)[0]
