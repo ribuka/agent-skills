@@ -72,6 +72,7 @@ class Home:
         self.codex = root / "home" / "sessions"
         self.archived = root / "home" / "archived"
         self.marks = root / "home" / "state" / "marks.json"
+        self.scans = self.marks.parent / "scans"
         self.temp = root / "temp"
         self.repo = root / "repos" / "demo"
         self.worktree = root / "elsewhere" / "feature"
@@ -100,6 +101,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Home:
     monkeypatch.setattr(messages, "CLAUDE_ROOT", fake.claude)
     monkeypatch.setattr(messages, "CODEX_ROOTS", (fake.codex, fake.archived))
     monkeypatch.setattr(messages, "MARKS", fake.marks)
+    monkeypatch.setattr(messages, "SCANS", fake.scans)
     monkeypatch.setattr(messages.tempfile, "tempdir", str(fake.temp))
     monkeypatch.setattr(messages, "SCAN_WORKERS", 1)
     return fake
@@ -290,7 +292,7 @@ def test_a_run_continues_where_the_last_one_ended(home: Home) -> None:
     output, text = home.scan()
     assert (_entries(text), output["basis"]) == (["old", "new"], "first run (90 days)")
     assert messages.done(Path(output["dir"])) == f"mark: {output['until']}"
-    assert not Path(output["dir"]).exists()
+    assert not Path(output["dir"]).exists() and not list(home.scans.iterdir())
 
     later = messages._iso(datetime.now(timezone.utc))
     home.session(_user("later") | {"timestamp": later}, name="next")
@@ -319,48 +321,50 @@ def test_the_record_never_moves_back(home: Home) -> None:
 
 
 def test_other_repositories_keep_their_records(home: Home) -> None:
-    home.marks.parent.mkdir(parents=True)
+    home.marks.parent.mkdir(parents=True, exist_ok=True)
     home.marks.write_text(json.dumps({"other": "2026-11-01T00:00:00Z"}), encoding="utf-8")
     messages.done(Path(home.scan()[0]["dir"]))
     marks = json.loads(home.marks.read_text(encoding="utf-8"))
     assert len(marks) == 2 and marks["other"] == "2026-11-01T00:00:00Z"
 
 
-@pytest.mark.parametrize("record", [None, "{}", "[]", '{"repository": "r", "files": null}'])
-def test_done_deletes_nothing_that_scan_did_not_create(home: Home, tmp_path: Path, record: str | None) -> None:
-    directory = tmp_path / "mine"
-    directory.mkdir()
-    (directory / "keep.txt").write_text("keep", encoding="utf-8")
-    if record is not None:
-        (directory / messages.SCAN_FILE).write_text(record, encoding="utf-8")
+def test_done_deletes_nothing_that_scan_did_not_create(home: Home, tmp_path: Path) -> None:
+    home.session(_user("text"))
+    scanned = Path(home.scan()[0]["dir"])
+    copy = tmp_path / "copies" / scanned.name  # same name and content, but not the scan's directory
+    shutil.copytree(scanned, copy)
+    mine = tmp_path / "mine"
+    mine.mkdir()
+    (mine / "messages-001.md").write_text("keep", encoding="utf-8")
+    for directory in (mine, copy, tmp_path / "missing"):
+        with pytest.raises(messages.RuminateError):
+            messages.done(directory)
+    assert (mine / "messages-001.md").exists() and (copy / "messages-001.md").exists()
+    assert not home.marks.exists()
+
+
+@pytest.mark.parametrize("record", ["{broken", "{}", "[]", '{"repository": "r", "files": null}'])
+def test_done_stops_on_a_broken_scan_record(home: Home, record: str) -> None:
+    home.session(_user("text"))
+    directory = Path(home.scan()[0]["dir"])
+    (home.scans / f"{directory.name}.json").write_text(record, encoding="utf-8")
     with pytest.raises(messages.RuminateError):
         messages.done(directory)
-    assert (directory / "keep.txt").exists() and not home.marks.exists()
-
-
-def test_done_refuses_a_copy_of_a_scan(home: Home) -> None:
-    copy = home.temp / "ruminate-copy"
-    shutil.copytree(home.scan()[0]["dir"], copy)
-    with pytest.raises(messages.RuminateError):
-        messages.done(copy)
-    assert (copy / messages.SCAN_FILE).exists() and not home.marks.exists()
+    assert (directory / "messages-001.md").exists() and not home.marks.exists()
 
 
 def test_done_in_parallel_loses_no_record(home: Home) -> None:
-    count = 3
-    output = home.scan()[0]
     directories = []
-    for number in range(count):
-        directory = home.temp / f"ruminate-{number}"
-        shutil.copytree(output["dir"], directory)
-        record = json.loads((directory / messages.SCAN_FILE).read_text(encoding="utf-8"))
-        record |= {"directory": str(directory), "repository": f"r{number}"}
-        (directory / messages.SCAN_FILE).write_text(json.dumps(record), encoding="utf-8")
+    for number in range(3):
+        directory = Path(home.scan()[0]["dir"])
+        record_file = home.scans / f"{directory.name}.json"
+        record = json.loads(record_file.read_text(encoding="utf-8")) | {"repository": f"r{number}"}
+        record_file.write_text(json.dumps(record), encoding="utf-8")
         directories.append(directory)
-    with ThreadPoolExecutor(count) as pool:
+    with ThreadPoolExecutor(3) as pool:
         lines = list(pool.map(messages.done, directories))
-    assert lines == [f"mark: {output['until']}"] * count
-    assert len(json.loads(home.marks.read_text(encoding="utf-8"))) == count
+    assert all(re.fullmatch(r"mark: \d{4}\S+Z", line) for line in lines)
+    assert set(json.loads(home.marks.read_text(encoding="utf-8"))) == {"r0", "r1", "r2"}
 
 
 def test_done_stops_when_the_directory_holds_another_file(home: Home) -> None:
@@ -374,7 +378,7 @@ def test_done_stops_when_the_directory_holds_another_file(home: Home) -> None:
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"other": "yesterday"}'])
 def test_a_broken_record_is_an_error_and_stays(home: Home, content: str) -> None:
     directory = Path(home.scan()[0]["dir"])
-    home.marks.parent.mkdir(parents=True)
+    home.marks.parent.mkdir(parents=True, exist_ok=True)
     home.marks.write_text(content, encoding="utf-8")
     for command in (lambda: messages.scan(home.repo, None), lambda: messages.done(directory)):
         with pytest.raises(messages.RuminateError):

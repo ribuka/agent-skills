@@ -68,9 +68,9 @@ CONFIG_FILES = ("config.conf", "config.local.conf")
 CONFIG_KEYS = ("FIRST_RUN_DAYS", "MAX_MESSAGE_CHARS")
 CLAUDE_ROOT = Path.home() / ".claude" / "projects"
 CODEX_ROOTS = (Path.home() / ".codex" / "sessions", Path.home() / ".codex" / "archived_sessions")
-MARKS = Path.home() / ".agents" / "ruminate" / "marks.json"
-SCAN_FILE = "scan.json"
-DIRECTORY_PREFIX = "ruminate-"
+STATE = Path.home() / ".agents" / "ruminate"
+MARKS = STATE / "marks.json"
+SCANS = STATE / "scans"  # one record per scan that `done` has not finished, outside its directory
 FILE_CHARS = 20000
 QUOTE_CHARS = 100
 SCAN_WORKERS = 4
@@ -490,14 +490,15 @@ def scan(cwd: Path, since_text: str | None) -> list[str]:
         except OverflowError:
             raise RuminateError(f"FIRST_RUN_DAYS={days} is too large") from None
     messages, unreadable = collect(repository, since, until, SCAN_WORKERS)
-    directory = Path(tempfile.mkdtemp(prefix=DIRECTORY_PREFIX))
+    directory = Path(tempfile.mkdtemp(prefix="ruminate-")).resolve()
     names = []
     for number, content in enumerate(render(messages, settings["MAX_MESSAGE_CHARS"]), 1):
         names.append(f"messages-{number:03d}.md")
         (directory / names[-1]).write_text(content, encoding="utf-8")
-    (directory / SCAN_FILE).write_text(json.dumps(
-        {"directory": str(directory), "repository": repository.key, "since": _iso(since), "until": _iso(until), "files": names}),
-        encoding="utf-8")
+    SCANS.mkdir(parents=True, exist_ok=True)
+    (SCANS / f"{directory.name}.json").write_text(json.dumps(
+        {"directory": str(directory), "repository": repository.key,
+         "since": _iso(since), "until": _iso(until), "files": names}), encoding="utf-8")
     repeats = sum(len(message.repeats) for message in messages)
     sessions = {(item.agent, item.path) for message in messages for item in (message, *message.repeats)}
     claude = sum(agent == "claude" for agent, _ in sessions)
@@ -532,14 +533,16 @@ def _advance(key: str, since: datetime, until: datetime) -> str:
 
 def done(directory: Path) -> str:
     """Record the end of the scan, delete its directory, and return the output line."""
+    directory = directory.resolve()
+    record_file = SCANS / f"{directory.name}.json"
     try:
-        record = json.loads((directory / SCAN_FILE).read_text(encoding="utf-8"))
-        key, expected = record["repository"], {SCAN_FILE, *record["files"]}
+        record = json.loads(record_file.read_text(encoding="utf-8"))
+        key, expected = record["repository"], set(record["files"])
         since, until = _parse_time(record["since"]), _parse_time(record["until"])
-        created = Path(record["directory"]).resolve() == directory.resolve()
+        created = Path(record["directory"]) == directory
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RuminateError(f"not a directory that scan created: {directory} ({error})") from None
-    if (not created or not directory.resolve().name.startswith(DIRECTORY_PREFIX) or since is None or until is None
+    if (not created or since is None or until is None
             or {path.name for path in directory.iterdir()} != expected):
         raise RuminateError(f"not a directory as scan left it, nothing deleted: {directory}")
     with _locked_marks():
@@ -547,6 +550,7 @@ def done(directory: Path) -> str:
     for name in expected:
         (directory / name).unlink()
     directory.rmdir()
+    record_file.unlink()
     return line
 
 
