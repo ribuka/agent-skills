@@ -20,7 +20,7 @@ Commands (run in any worktree of the repository):
         until: <ISO 8601 UTC>
         basis: last run | first run (<n> days) | --since
         sessions: <sessions with a message> (claude <n>, codex <n>)
-        messages: <messages written> (<repeats merged into them>)
+        messages: <messages written> (<n> repeats merged)
         unreadable: <log files that could not be read>
         dir: <directory>
         file: <path>  (one line per file; none without messages)
@@ -34,7 +34,12 @@ Commands (run in any worktree of the repository):
 
 A session belongs to the repository when its first working directory is inside
 one of the repository's worktrees, or has a path component named like the main
-checkout (worktrees that were deleted).
+checkout (worktrees that were deleted). A session whose log does not tell its
+working directory is left out.
+
+A message sent several times is written once, where it came first, with
+`(x<times> in <n> sessions: <date of each session>)` behind it. The copy of a
+message in a forked session is not a repeat.
 
 Exit 1 with `error: ...` on stderr when the current directory is not in a git
 repository, an argument or a setting is invalid, the record is unreadable, or a
@@ -53,7 +58,8 @@ import sys
 import tempfile
 from collections.abc import Iterable, Iterator
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -64,6 +70,7 @@ CLAUDE_ROOT = Path.home() / ".claude" / "projects"
 CODEX_ROOTS = (Path.home() / ".codex" / "sessions", Path.home() / ".codex" / "archived_sessions")
 MARKS = Path.home() / ".agents" / "ruminate" / "marks.json"
 SCAN_FILE = "scan.json"
+DIRECTORY_PREFIX = "ruminate-"
 FILE_CHARS = 20000
 QUOTE_CHARS = 100
 SCAN_WORKERS = 4
@@ -77,6 +84,7 @@ AUTOMATIC_PREFIXES = (
     "This session is being continued from a previous conversation",
     "You are working inside Orca", "──── From: ",
 )
+CLAUDE_AUTOMATIC_FLAGS = ("isMeta", "isSidechain", "isCompactSummary", "isVisibleInTranscriptOnly")
 ORCHESTRATION_NOTICE = re.compile(r"You have \d+ orchestration message")
 REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 COMMAND_NAME = re.compile(r"<command-name>(.*?)</command-name>", re.S)
@@ -102,7 +110,7 @@ class Message:
     agent: str
     path: str
     text: str
-    count: int = 1
+    repeats: list[Message] = field(default_factory=list)
 
 
 @dataclass
@@ -246,7 +254,8 @@ def _claude_answers(result: dict) -> Iterator[str]:
 
 def claude_messages(record: dict) -> Iterator[str]:
     """Yield what the user wrote in one Claude Code record."""
-    if record.get("isMeta") or record.get("isSidechain"):
+    if (any(record.get(key) for key in CLAUDE_AUTOMATIC_FLAGS) or record.get("promptSource") == "system"
+            or record.get("entrypoint") == "sdk-cli" or not _from_human(record)):
         return
     attachment = record.get("attachment")
     if record.get("type") == "attachment" and isinstance(attachment, dict):
@@ -254,9 +263,7 @@ def claude_messages(record: dict) -> Iterator[str]:
                 and not attachment.get("isMeta") and _from_human(attachment)):
             yield _texts(attachment.get("prompt"), ("text",))
         return
-    if (record.get("type") != "user" or record.get("isCompactSummary")
-            or record.get("isVisibleInTranscriptOnly") or record.get("promptSource") == "system"
-            or record.get("entrypoint") == "sdk-cli" or not _from_human(record)):
+    if record.get("type") != "user":
         return
     result = record.get("toolUseResult")
     if isinstance(result, dict) and isinstance(result.get("answers"), dict):
@@ -335,12 +342,17 @@ def read_session(job: Job) -> list[Message] | None:
                 continue
             record = _load(line)
             if not cwd:
-                payload = record.get("payload")
-                meta = payload if isinstance(payload, dict) else {}
-                if record.get("type") == "session_meta" and not _human_session(meta):
-                    return []
-                cwd = str(record.get("cwd") or meta.get("cwd") or "")
-                if cwd and not belongs(cwd, job.worktrees, job.name):
+                if job.agent == "codex":
+                    payload = record.get("payload")
+                    if record.get("type") != "session_meta" or not isinstance(payload, dict):
+                        continue
+                    if not _human_session(payload):
+                        return []
+                    record = payload
+                cwd = str(record.get("cwd") or "")
+                if not cwd:
+                    continue
+                if not belongs(cwd, job.worktrees, job.name):
                     return []
             time = _parse_time(str(record.get("timestamp", "")))
             if time is None or not job.since <= time < job.until:
@@ -362,8 +374,8 @@ def log_files() -> list[tuple[str, Path]]:
 
 
 def collect(repository: Repository, since: datetime, until: datetime,
-            workers: int) -> tuple[list[Message], int, int]:
-    """Return the messages in time order, the repeats merged, and the unreadable files.
+            workers: int) -> tuple[list[Message], int]:
+    """Return the messages in time order, repeats kept in the first one, and the unreadable files.
 
     Files are read in up to `workers` processes (1: in this process).
     """
@@ -379,9 +391,20 @@ def collect(repository: Repository, since: datetime, until: datetime,
     unique: dict[str, Message] = {}
     for message in ordered:
         first = unique.setdefault(" ".join(message.text.split()), message)
-        if first is not message:
-            first.count += 1
-    return list(unique.values()), len(ordered) - len(unique), results.count(None)
+        if first is not message and message.time not in {known.time for known in (first, *first.repeats)}:
+            first.repeats.append(message)
+    return list(unique.values()), results.count(None)
+
+
+def _repeated(message: Message) -> str:
+    """Return the mark behind a message that was sent several times."""
+    if not message.repeats:
+        return ""
+    dates: dict[str, str] = {}
+    for item in (message, *message.repeats):
+        dates.setdefault(item.path, _iso(item.time)[:10])
+    sessions = f"{len(dates)} session{'s' if len(dates) > 1 else ''}"
+    return f" (x{1 + len(message.repeats)} in {sessions}: {', '.join(dates.values())})"
 
 
 def render(messages: list[Message], limit: int) -> list[str]:
@@ -396,8 +419,7 @@ def render(messages: list[Message], limit: int) -> list[str]:
         for message in items:
             text = message.text.strip()
             text = text if len(text) <= limit else text[:limit] + " …"
-            repeated = f" (x{message.count})" if message.count > 1 else ""
-            entry = f"[{_iso(message.time)}] {text}{repeated}\n"
+            entry = f"[{_iso(message.time)}] {text}{_repeated(message)}\n"
             if current and len(current) + len(pending) + len(entry) > FILE_CHARS:
                 files.append(current)
                 current, pending = "", heading
@@ -421,6 +443,34 @@ def read_marks(path: Path) -> dict[str, str]:
     return marks
 
 
+@contextmanager
+def _locked_marks() -> Iterator[None]:
+    """Hold an exclusive lock between processes on the record of runs.
+
+    On Windows the lock is retried for about 10 seconds and then raises OSError.
+    """
+    MARKS.parent.mkdir(parents=True, exist_ok=True)
+    with MARKS.with_name(f"{MARKS.name}.lock").open("a+b") as stream:
+        if sys.platform == "win32":
+            import msvcrt
+
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+
+
 def scan(cwd: Path, since_text: str | None) -> list[str]:
     """Write the user's messages to a new directory and return the output lines."""
     until = datetime.now(timezone.utc)
@@ -439,16 +489,17 @@ def scan(cwd: Path, since_text: str | None) -> list[str]:
             since, basis = until - timedelta(days=days), f"first run ({days} days)"
         except OverflowError:
             raise RuminateError(f"FIRST_RUN_DAYS={days} is too large") from None
-    messages, repeats, unreadable = collect(repository, since, until, SCAN_WORKERS)
-    directory = Path(tempfile.mkdtemp(prefix="ruminate-"))
+    messages, unreadable = collect(repository, since, until, SCAN_WORKERS)
+    directory = Path(tempfile.mkdtemp(prefix=DIRECTORY_PREFIX))
     names = []
     for number, content in enumerate(render(messages, settings["MAX_MESSAGE_CHARS"]), 1):
         names.append(f"messages-{number:03d}.md")
         (directory / names[-1]).write_text(content, encoding="utf-8")
     (directory / SCAN_FILE).write_text(json.dumps(
-        {"repository": repository.key, "since": _iso(since), "until": _iso(until), "files": names}),
+        {"directory": str(directory), "repository": repository.key, "since": _iso(since), "until": _iso(until), "files": names}),
         encoding="utf-8")
-    sessions = {(message.agent, message.path) for message in messages}
+    repeats = sum(len(message.repeats) for message in messages)
+    sessions = {(item.agent, item.path) for message in messages for item in (message, *message.repeats)}
     claude = sum(agent == "claude" for agent, _ in sessions)
     memory = memory_dir(repository.main)
     return [
@@ -465,28 +516,34 @@ def scan(cwd: Path, since_text: str | None) -> list[str]:
     ]
 
 
+def _advance(key: str, since: datetime, until: datetime) -> str:
+    """Record until as the end of the repository's last run unless that loses messages."""
+    marks = read_marks(MARKS)
+    current = _parse_time(marks[key]) if key in marks else None
+    if current and until <= current:
+        return f"mark: kept {_iso(current)} (a later run is already recorded)"
+    if current and since > current:
+        return f"mark: kept {_iso(current)} (messages before {_iso(since)} were not read)"
+    temporary = MARKS.with_name(f"{MARKS.name}.tmp")
+    temporary.write_text(json.dumps({**marks, key: _iso(until)}, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporary, MARKS)
+    return f"mark: {_iso(until)}"
+
+
 def done(directory: Path) -> str:
     """Record the end of the scan, delete its directory, and return the output line."""
     try:
         record = json.loads((directory / SCAN_FILE).read_text(encoding="utf-8"))
         key, expected = record["repository"], {SCAN_FILE, *record["files"]}
         since, until = _parse_time(record["since"]), _parse_time(record["until"])
+        created = Path(record["directory"]).resolve() == directory.resolve()
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise RuminateError(f"not a directory that scan created: {directory} ({error})") from None
-    if since is None or until is None or {path.name for path in directory.iterdir()} != expected:
+    if (not created or not directory.resolve().name.startswith(DIRECTORY_PREFIX) or since is None or until is None
+            or {path.name for path in directory.iterdir()} != expected):
         raise RuminateError(f"not a directory as scan left it, nothing deleted: {directory}")
-    marks = read_marks(MARKS)
-    current = _parse_time(marks[key]) if key in marks else None
-    if current and until <= current:
-        line = f"mark: kept {_iso(current)} (a later run is already recorded)"
-    elif current and since > current:
-        line = f"mark: kept {_iso(current)} (messages before {_iso(since)} were not read)"
-    else:
-        MARKS.parent.mkdir(parents=True, exist_ok=True)
-        temporary = MARKS.with_name(f"{MARKS.name}.{os.getpid()}.tmp")
-        temporary.write_text(json.dumps({**marks, key: _iso(until)}, indent=2) + "\n", encoding="utf-8")
-        os.replace(temporary, MARKS)
-        line = f"mark: {_iso(until)}"
+    with _locked_marks():
+        line = _advance(key, since, until)
     for name in expected:
         (directory / name).unlink()
     directory.rmdir()

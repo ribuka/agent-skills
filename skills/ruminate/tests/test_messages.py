@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from compression import zstd
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -57,6 +58,10 @@ def _codex(text: str, **fields: object) -> dict:
 
 def _meta(cwd: object, source: object = "cli") -> dict:
     return {"type": "session_meta", "timestamp": _ago(hours=1), "payload": {"cwd": str(cwd), "source": source}}
+
+
+def _at(days: float, text: str) -> dict:
+    return _user(text) | {"timestamp": _ago(days=days)}
 
 
 class Home:
@@ -142,7 +147,10 @@ def test_messages_queued_while_the_agent_works_are_kept(home: Home) -> None:
 
     home.session(queued("wait, stop"), queued("by hand", origin={"kind": "human"}),
                  queued("noise", mode="task-notification"),
-                 queued("noise", origin={"kind": "task-notification"}))
+                 queued("noise", origin={"kind": "task-notification"}),
+                 *(queued("noise") | mark for mark in (
+                     {"isMeta": True}, {"isSidechain": True}, {"promptSource": "system"},
+                     {"entrypoint": "sdk-cli"}, {"origin": {"kind": "task-notification"}})))
     assert _entries(home.scan()[1]) == ["wait, stop", "by hand"]
 
 
@@ -218,12 +226,32 @@ def test_windows_paths_are_split_on_every_platform() -> None:
     assert not messages.belongs(r"C:\work\demo-2", ["C:/work/demo"], "demo")
 
 
-def test_repeats_are_merged_and_long_messages_cut(home: Home) -> None:
-    home.session(_user("say  it\nagain"), _user("x" * 700), name="a")
-    home.session(_user("say it again"), name="b")
+def test_repeats_tell_how_many_sessions_they_came_from(home: Home) -> None:
+    home.session(_at(9, "say  it\nagain"), _at(8, "one session"), _at(7, "one session"), name="a")
+    home.session(_at(5, "say it again"), _at(4, "say it again"), name="b")
     output, text = home.scan()
-    assert _entries(text) == ["say  it\nagain (x2)", "x" * 600 + " …"]
-    assert output["messages"] == "2 (1 repeats merged)"
+    assert _entries(text) == [f"say  it\nagain (x3 in 2 sessions: {_ago(days=9)[:10]}, {_ago(days=5)[:10]})",
+                              f"one session (x2 in 1 session: {_ago(days=8)[:10]})"]
+    assert output["sessions"] == "2 (claude 2, codex 0)"
+    assert output["messages"] == "2 (3 repeats merged)"
+
+
+def test_the_copy_in_a_forked_session_is_not_a_repeat(home: Home) -> None:
+    home.session(_at(9, "once"), name="a")
+    home.session(_at(9, "once"), name="fork")
+    assert _entries(home.scan()[1]) == ["once"]
+
+
+def test_long_messages_are_cut(home: Home) -> None:
+    home.session(_user("x" * 700))
+    assert _entries(home.scan()[1]) == ["x" * 600 + " …"]
+
+
+def test_sessions_without_a_working_directory_are_left_out(home: Home) -> None:
+    _write(home.claude / "p" / "s.jsonl", [_user("whose?")])
+    _write(home.codex / "rollout-1.jsonl", [_codex("whose?"), {"type": "turn_context", "payload": {
+        "cwd": str(home.repo)}}, _codex("whose?")])
+    assert home.scan()[0]["messages"] == "0 (0 repeats merged)"
 
 
 def test_files_are_split_and_each_names_its_session(home: Home) -> None:
@@ -255,10 +283,6 @@ def test_memory_directory_of_the_main_checkout(home: Home) -> None:
 
 
 # The range and the record of runs
-
-
-def _at(days: float, text: str) -> dict:
-    return _user(text) | {"timestamp": _ago(days=days)}
 
 
 def test_a_run_continues_where_the_last_one_ended(home: Home) -> None:
@@ -312,6 +336,31 @@ def test_done_deletes_nothing_that_scan_did_not_create(home: Home, tmp_path: Pat
     with pytest.raises(messages.RuminateError):
         messages.done(directory)
     assert (directory / "keep.txt").exists() and not home.marks.exists()
+
+
+def test_done_refuses_a_copy_of_a_scan(home: Home) -> None:
+    copy = home.temp / "ruminate-copy"
+    shutil.copytree(home.scan()[0]["dir"], copy)
+    with pytest.raises(messages.RuminateError):
+        messages.done(copy)
+    assert (copy / messages.SCAN_FILE).exists() and not home.marks.exists()
+
+
+def test_done_in_parallel_loses_no_record(home: Home) -> None:
+    count = 3
+    output = home.scan()[0]
+    directories = []
+    for number in range(count):
+        directory = home.temp / f"ruminate-{number}"
+        shutil.copytree(output["dir"], directory)
+        record = json.loads((directory / messages.SCAN_FILE).read_text(encoding="utf-8"))
+        record |= {"directory": str(directory), "repository": f"r{number}"}
+        (directory / messages.SCAN_FILE).write_text(json.dumps(record), encoding="utf-8")
+        directories.append(directory)
+    with ThreadPoolExecutor(count) as pool:
+        lines = list(pool.map(messages.done, directories))
+    assert lines == [f"mark: {output['until']}"] * count
+    assert len(json.loads(home.marks.read_text(encoding="utf-8"))) == count
 
 
 def test_done_stops_when_the_directory_holds_another_file(home: Home) -> None:

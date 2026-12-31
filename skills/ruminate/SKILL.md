@@ -38,7 +38,7 @@ Run it in the repository; any of its worktrees gives the same result. Add
 | `memory:` | Claude Code's memory directory for the repository, with ` (missing)` when there is none |
 | `since:`, `until:` | The range read (UTC) |
 | `basis:` | Why it starts there: `last run`, `first run (<n> days)`, or `--since` |
-| `sessions:`, `messages:` | What was written out; the same message sent several times appears once, marked `(x<count>)` |
+| `sessions:`, `messages:` | What was written out |
 | `unreadable:` | Log files that could not be read |
 | `dir:` | The directory holding the files; step 7 needs it |
 | `file:` | A file to read in step 3 |
@@ -57,6 +57,8 @@ Exit 1: report the `error:` line and stop.
 Read every `file:` to its end. Each session starts with
 `## <agent> <log file>`, followed by its messages as `[<time>] <text>`.
 
+- `(x<times> in <n> sessions: <dates>)` marks a message sent several times. It
+  appears only where it came first.
 - `(answer to "...")` is an answer typed into a question, and `> ...` above a
   text is what the user replied to.
 - Some automatic text remains (test prompts, handoffs written by an agent).
@@ -79,9 +81,6 @@ A candidate is a correction, a preference, or a prohibition that:
 - would apply again in a later session, not only to the task at hand; and
 - is not written anywhere from step 2, and not already solved in the
   repository as it is now. Check the current files.
-
-When something is written but the user still had to repeat it, propose a
-clearer wording or a better place instead of a second entry.
 
 Choose the place by when it is needed:
 
