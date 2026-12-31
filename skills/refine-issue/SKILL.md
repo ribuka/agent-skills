@@ -1,6 +1,6 @@
 ---
 name: refine-issue
-description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no GitHub remote) or update the existing one with `gh issue edit`; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when asked to refine, clarify, or write up an issue, e.g. "refine-issue #42", "この要望を issue にして", "issue 12 を詰めて".
+description: Refine a feature request or an existing GitHub issue into an implementation-ready issue with no ambiguity left, interviewing the user with multiple-choice questions until every open point is decided, then create the issue (or save it as markdown when there is no git remote) or update the existing one on GitHub; with `--implement`, then implement it through to merge in the same session with the implement-review-merge skill. Use when asked to refine, clarify, or write up an issue, e.g. "refine-issue #42", "この要望を issue にして", "issue 12 を詰めて".
 disable-model-invocation: false
 ---
 
@@ -57,8 +57,8 @@ The template's section headings (`## Background`, `## Goal`,
 
 | Input                  | Mode    | Output |
 |------------------------|---------|--------|
-| A request (free text)  | Create  | New GitHub issue, or a markdown file when there is no GitHub remote |
-| An issue number or URL | Update  | The same issue, rewritten with `gh issue edit` |
+| A request (free text)  | Create  | New GitHub issue, or a markdown file when there is no git remote |
+| An issue number or URL | Update  | The same issue, rewritten on GitHub |
 
 If the input is both (an issue number plus extra requests), use Update mode
 and treat the extra requests as additional requirements.
@@ -74,8 +74,18 @@ in both modes and combines with `--no-interview`; without
 ### 1. Gather the source
 
 - Create mode: the user's request.
-- Update mode: `gh issue view <number> --json number,title,body,labels,comments`.
-  Comments may contain decisions; take them into account.
+- Update mode: read the issue and its comments. Comments may contain
+  decisions; take them into account.
+
+  ```bash
+  gh api --method GET "repos/{owner}/{repo}/issues/<number>" --jq '{number, title, body, labels: [.labels[].name]}'
+  gh api --method GET --paginate "repos/{owner}/{repo}/issues/<number>/comments" --jq '.[] | {user: .user.login, created_at, body}'
+  ```
+
+`gh` fills `{owner}/{repo}` from the git remote. When the input is an issue
+URL, write the URL's owner and repository there instead in every command on
+that issue (the two above and step 8's Update mode); otherwise an issue of
+another repository would be taken for the same number in this one.
 
 ### 2. Investigate the codebase
 
@@ -85,8 +95,14 @@ locations, APIs, naming, test layout) yourself. Never ask the user something
 the code can answer.
 
 Find open issues and unmerged pull requests that touch the same feature,
-files, or state (`gh issue list`, `gh pr list`) and read their bodies. Write
-what you find in Related issues.
+files, or state. One call lists both:
+
+```bash
+gh api --method GET --paginate "repos/{owner}/{repo}/issues" -f state=open -f per_page=100 --jq '.[] | {number, title, is_pr: (.pull_request != null)}'
+```
+
+Read the bodies of those that may be related with step 1's first command (it
+works for pull requests too). Write what you find in Related issues.
 
 ### 3. List the open points
 
@@ -253,8 +269,8 @@ step 5.
 
 ### 7. Confirm (optional)
 
-Read `CONFIRM_BEFORE_PUBLISH` from `~/.agents/skills/refine-issue/config.conf`
-(the shared defaults). If `config.local.conf` (the user's git-ignored
+Read `CONFIRM_BEFORE_PUBLISH` from `config.conf` in the same folder as this
+`SKILL.md` (the shared defaults). If `config.local.conf` (the user's git-ignored
 settings) exists beside it, read it too: a key it sets overrides the value
 from `config.conf`. Both files use `KEY=value` lines; skip blank lines and
 lines starting with `#`, and trim the key and value.
@@ -266,38 +282,50 @@ ask again. If `false`, go straight to step 8.
 
 Write the body to a file under `tmp/` (git-ignored) with your
 file-writing tool, not a shell heredoc (the body contains quotes and
-backticks), and pass it with `--body-file`, never inline. Delete the file
-afterwards.
+backticks), and pass it with `-F body=@<file>`, never inline. Pass the title
+with `-f`, never `-F` (`-F` converts a numeric title and reads a title that
+starts with `@` as a file name). Delete the file once the issue is created,
+updated, or saved as markdown.
 
 **Update mode:**
 
 ```bash
-gh issue edit <number> --body-file tmp/issue-body.md [--title "<title>"]
+gh api --method PATCH "repos/{owner}/{repo}/issues/<number>" -F body=@tmp/issue-body.md [-f title="<title>"] --jq .html_url
 ```
 
-**Create mode:** use GitHub only when all of these succeed; otherwise save
-a markdown file.
-
-`git remote` must also print at least one remote.
+**Create mode:** run `git remote`. When it fails or prints nothing, save a
+markdown file. When it prints a remote, publish to GitHub. First confirm the
+repository:
 
 ```bash
-git remote
-gh auth status
-gh repo view --json nameWithOwner --jq .nameWithOwner
+gh api --method GET "repos/{owner}/{repo}" --jq .full_name
 ```
 
-- GitHub: `gh issue create --title "<title>" --body-file tmp/issue-body.md`.
-- Markdown file:
-  - Directory: an existing directory in the repository that already holds
-    issues or task specs (e.g. `docs/issues/`, `issues/`). If none exists,
-    use `docs/issues/`.
-  - File name: `issue_<yyyy-mm-ddTHHmm>.md` in local time, e.g.
-    `issue_2026-11-02T1430.md`. Get it with `date +%Y-%m-%dT%H%M` (bash) or
-    `Get-Date -Format "yyyy-MM-dd'T'HHmm"` (PowerShell).
-  - Never overwrite an existing file. If the name is taken (e.g. several
-    issues saved in the same minute), append `_2`, `_3`, ... before `.md`
-    (`issue_2026-11-02T1430_2.md`), using the first free one.
-  - Put the title as the first line (`# <title>`), followed by the body.
+Only after that command exited 0, create the issue with a separate command:
+
+```bash
+gh api --method POST "repos/{owner}/{repo}/issues" -f title="<title>" -F body=@tmp/issue-body.md --jq .html_url
+```
+
+**When a `gh api` command of this step fails**, in either mode and whatever
+the reason (permissions, network, a remote that is not on GitHub): report the
+error `gh` printed, the path of the body file, and any issue this run already
+filed, and end the run without step 10. Keep the body file, do not save a
+markdown issue instead, and do not run the POST again: the issue may exist
+although the response was lost.
+
+**Markdown file:**
+
+- Directory: an existing directory in the repository that already holds
+  issues or task specs (e.g. `docs/issues/`, `issues/`). If none exists,
+  use `docs/issues/`.
+- File name: `issue_<yyyy-mm-ddTHHmm>.md` in local time, e.g.
+  `issue_2026-11-02T1430.md`. Get it with `date +%Y-%m-%dT%H%M` (bash) or
+  `Get-Date -Format "yyyy-MM-dd'T'HHmm"` (PowerShell).
+- Never overwrite an existing file. If the name is taken (e.g. several
+  issues saved in the same minute), append `_2`, `_3`, ... before `.md`
+  (`issue_2026-11-02T1430_2.md`), using the first free one.
+- Put the title as the first line (`# <title>`), followed by the body.
 
 ### 9. Report
 

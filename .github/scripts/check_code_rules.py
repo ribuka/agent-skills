@@ -34,7 +34,7 @@ SLICE_LIMITS = {
     "skills/detoxer/tests/test_detoxer_docs.py": 36,
     "skills/implement-review-merge/tests/test_implement_review_merge_docs.py": 74,
     "skills/lookback/tests/test_lookback_docs.py": 9,
-    "skills/refine-issue/tests/test_refine_issue_docs.py": 24,
+    "skills/refine-issue/tests/test_refine_issue_docs.py": 22,
     "skills/review-reset/tests/test_review_reset_docs.py": 1,
 }
 
