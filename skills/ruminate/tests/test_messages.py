@@ -381,9 +381,24 @@ def test_unfinished_scans_are_deleted_after_a_week(home: Home) -> None:
         return directory
 
     old, recent = named(7.5), named(6.5)
+    undated = home.scans / "20260230T000000Z-abc"
+    undated.mkdir()
     scanned = home.scan()[0]["scan"]
-    assert {path.name for path in home.scans.iterdir()} == {recent.name, scanned}
+    assert {path.name for path in home.scans.iterdir()} == {recent.name, undated.name, scanned}
     assert not old.exists()
+
+
+def test_an_unfinished_scan_that_cannot_be_deleted_is_an_error(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = home.scans / "20260101T000000Z-abc"
+    old.mkdir(parents=True)
+
+    def fail(path: Path) -> None:
+        raise PermissionError(f"in use: {path}")
+
+    monkeypatch.setattr(messages.shutil, "rmtree", fail)
+    with pytest.raises(OSError, match="in use"):
+        messages.scan(home.repo, None)
+    assert [path.name for path in home.scans.iterdir()] == [old.name]
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"other": "yesterday"}'])

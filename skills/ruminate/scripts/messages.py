@@ -479,9 +479,10 @@ def _locked_marks() -> Iterator[None]:
 def _delete_unfinished(now: datetime) -> None:
     """Delete the scans that `done` has not finished for KEEP_DAYS."""
     for directory in SCANS.iterdir() if SCANS.is_dir() else ():
-        started = SCAN_ID.fullmatch(directory.name)
-        if started and now - _parse_time(started[1]) > timedelta(days=KEEP_DAYS):
-            shutil.rmtree(directory, ignore_errors=True)
+        scan_id = SCAN_ID.fullmatch(directory.name)
+        started = _parse_time(scan_id[1]) if scan_id else None
+        if started and now - started > timedelta(days=KEEP_DAYS):
+            shutil.rmtree(directory)
 
 
 def _write_scan(directory: Path, contents: list[str], record: dict[str, str]) -> list[Path]:
