@@ -388,6 +388,21 @@ def test_unfinished_scans_are_deleted_after_a_week(home: Home) -> None:
     assert not old.exists()
 
 
+def test_an_unfinished_scan_that_another_run_deletes_first_is_no_error(
+        home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    old = home.scans / "20260101T000000Z-abc"
+    old.mkdir(parents=True)
+    rmtree = shutil.rmtree
+
+    def late(path: Path) -> None:
+        rmtree(path)
+        rmtree(path)
+
+    monkeypatch.setattr(messages.shutil, "rmtree", late)
+    scanned = messages.scan(home.repo, None)
+    assert [f"scan: {path.name}" for path in home.scans.iterdir()] == [line for line in scanned if line.startswith("scan: ")]
+
+
 def test_an_unfinished_scan_that_cannot_be_deleted_is_an_error(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     old = home.scans / "20260101T000000Z-abc"
     old.mkdir(parents=True)

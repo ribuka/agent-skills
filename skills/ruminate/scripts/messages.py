@@ -482,7 +482,10 @@ def _delete_unfinished(now: datetime) -> None:
         scan_id = SCAN_ID.fullmatch(directory.name)
         started = _parse_time(scan_id[1]) if scan_id else None
         if started and now - started > timedelta(days=KEEP_DAYS):
-            shutil.rmtree(directory)
+            try:
+                shutil.rmtree(directory)
+            except FileNotFoundError:  # another run deleted it first
+                pass
 
 
 def _write_scan(directory: Path, contents: list[str], record: dict[str, str]) -> list[Path]:
