@@ -73,10 +73,8 @@ class Home:
         self.archived = root / "home" / "archived"
         self.marks = root / "home" / "state" / "marks.json"
         self.scans = self.marks.parent / "scans"
-        self.temp = root / "temp"
         self.repo = root / "repos" / "demo"
         self.worktree = root / "elsewhere" / "feature"
-        self.temp.mkdir()
         self.repo.mkdir(parents=True)
         _git(self.repo, "init", "-q")
         _git(self.repo, "commit", "-q", "--allow-empty", "-m", "first")
@@ -102,7 +100,6 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Home:
     monkeypatch.setattr(messages, "CODEX_ROOTS", (fake.codex, fake.archived))
     monkeypatch.setattr(messages, "MARKS", fake.marks)
     monkeypatch.setattr(messages, "SCANS", fake.scans)
-    monkeypatch.setattr(messages.tempfile, "tempdir", str(fake.temp))
     monkeypatch.setattr(messages, "SCAN_WORKERS", 1)
     return fake
 
@@ -291,8 +288,8 @@ def test_a_run_continues_where_the_last_one_ended(home: Home) -> None:
     home.session(_at(100, "too old"), _at(80, "old"), _at(1, "new"))
     output, text = home.scan()
     assert (_entries(text), output["basis"]) == (["old", "new"], "first run (90 days)")
-    assert messages.done(Path(output["dir"])) == f"mark: {output['until']}"
-    assert not Path(output["dir"]).exists() and not list(home.scans.iterdir())
+    assert messages.done(output["scan"]) == f"mark: {output['until']}"
+    assert not list(home.scans.iterdir())
 
     later = messages._iso(datetime.now(timezone.utc))
     home.session(_user("later") | {"timestamp": later}, name="next")
@@ -307,84 +304,98 @@ def test_since_replaces_the_start(home: Home) -> None:
 
 
 def test_the_record_is_kept_when_messages_were_skipped(home: Home) -> None:
-    messages.done(Path(home.scan()[0]["dir"]))
+    messages.done(home.scan()[0]["scan"])
     before = home.marks.read_text(encoding="utf-8")
     skipped = home.scan(since=(datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat())[0]
-    assert messages.done(Path(skipped["dir"])).startswith("mark: kept ")
+    assert messages.done(skipped["scan"]).startswith("mark: kept ")
     assert home.marks.read_text(encoding="utf-8") == before
 
 
 def test_the_record_never_moves_back(home: Home) -> None:
     older, newer = home.scan()[0], home.scan()[0]
-    messages.done(Path(newer["dir"]))
-    assert messages.done(Path(older["dir"])).startswith(f"mark: kept {newer['until']}")
+    messages.done(newer["scan"])
+    assert messages.done(older["scan"]).startswith(f"mark: kept {newer['until']}")
 
 
 def test_other_repositories_keep_their_records(home: Home) -> None:
     home.marks.parent.mkdir(parents=True, exist_ok=True)
     home.marks.write_text(json.dumps({"other": "2026-11-01T00:00:00Z"}), encoding="utf-8")
-    messages.done(Path(home.scan()[0]["dir"]))
+    messages.done(home.scan()[0]["scan"])
     marks = json.loads(home.marks.read_text(encoding="utf-8"))
     assert len(marks) == 2 and marks["other"] == "2026-11-01T00:00:00Z"
 
 
-def test_done_deletes_nothing_that_scan_did_not_create(home: Home, tmp_path: Path) -> None:
-    home.session(_user("text"))
-    scanned = Path(home.scan()[0]["dir"])
-    copy = tmp_path / "copies" / scanned.name  # same name and content, but not the scan's directory
-    shutil.copytree(scanned, copy)
-    mine = tmp_path / "mine"
-    mine.mkdir()
-    (mine / "messages-001.md").write_text("keep", encoding="utf-8")
-    for directory in (mine, copy, tmp_path / "missing"):
+def test_done_deletes_nothing_outside_its_own_directory(home: Home, tmp_path: Path) -> None:
+    scanned = home.scan()[0]["scan"]
+    outside = home.scans.parent / scanned  # a copy of a scan, reachable as a relative path
+    shutil.copytree(home.scans / scanned, outside)
+    for value in (str(outside), f"../{scanned}", "..", ".", "", f"{scanned}/..", "20260101T000000Z-missing"):
         with pytest.raises(messages.RuminateError):
-            messages.done(directory)
-    assert (mine / "messages-001.md").exists() and (copy / "messages-001.md").exists()
+            messages.done(value)
+    assert (outside / messages.SCAN_FILE).exists() and (home.scans / scanned).is_dir()
     assert not home.marks.exists()
 
 
-@pytest.mark.parametrize("record", ["{broken", "{}", "[]", '{"repository": "r", "files": null}'])
+@pytest.mark.parametrize("record", ["{broken", "{}", "[]", '{"repository": "r", "since": "x", "until": "y"}'])
 def test_done_stops_on_a_broken_scan_record(home: Home, record: str) -> None:
-    home.session(_user("text"))
-    directory = Path(home.scan()[0]["dir"])
-    (home.scans / f"{directory.name}.json").write_text(record, encoding="utf-8")
+    scanned = home.scan()[0]["scan"]
+    (home.scans / scanned / messages.SCAN_FILE).write_text(record, encoding="utf-8")
     with pytest.raises(messages.RuminateError):
-        messages.done(directory)
-    assert (directory / "messages-001.md").exists() and not home.marks.exists()
+        messages.done(scanned)
+    assert not home.marks.exists()
 
 
 def test_done_in_parallel_loses_no_record(home: Home) -> None:
-    directories = []
+    scans = []
     for number in range(3):
-        directory = Path(home.scan()[0]["dir"])
-        record_file = home.scans / f"{directory.name}.json"
+        scans.append(home.scan()[0]["scan"])
+        record_file = home.scans / scans[-1] / messages.SCAN_FILE
         record = json.loads(record_file.read_text(encoding="utf-8")) | {"repository": f"r{number}"}
         record_file.write_text(json.dumps(record), encoding="utf-8")
-        directories.append(directory)
     with ThreadPoolExecutor(3) as pool:
-        lines = list(pool.map(messages.done, directories))
+        lines = list(pool.map(messages.done, scans))
     assert all(re.fullmatch(r"mark: \d{4}\S+Z", line) for line in lines)
     assert set(json.loads(home.marks.read_text(encoding="utf-8"))) == {"r0", "r1", "r2"}
 
 
-def test_done_stops_when_the_directory_holds_another_file(home: Home) -> None:
-    directory = Path(home.scan()[0]["dir"])
-    (directory / "notes.md").write_text("mine", encoding="utf-8")
-    with pytest.raises(messages.RuminateError):
-        messages.done(directory)
-    assert (directory / "notes.md").exists() and not home.marks.exists()
+def test_a_failed_scan_leaves_no_messages_behind(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    home.session(_user("text"))
+    write = Path.write_text
+
+    def fail(path: Path, *args: object, **kwargs: object) -> int:
+        write(path, *args, **kwargs)
+        if path.name.startswith("messages-"):
+            raise OSError("disk full")
+        return 0
+
+    monkeypatch.setattr(Path, "write_text", fail)
+    with pytest.raises(OSError, match="disk full"):
+        messages.scan(home.repo, None)
+    assert not list(home.scans.iterdir())
+
+
+def test_unfinished_scans_are_deleted_after_a_week(home: Home) -> None:
+    def named(days: float) -> Path:
+        directory = home.scans / f"{NOW - timedelta(days=days):%Y%m%dT%H%M%SZ}-abc"
+        directory.mkdir(parents=True)
+        return directory
+
+    old, recent = named(7.5), named(6.5)
+    scanned = home.scan()[0]["scan"]
+    assert {path.name for path in home.scans.iterdir()} == {recent.name, scanned}
+    assert not old.exists()
 
 
 @pytest.mark.parametrize("content", ["{broken", "[]", '{"other": "yesterday"}'])
 def test_a_broken_record_is_an_error_and_stays(home: Home, content: str) -> None:
-    directory = Path(home.scan()[0]["dir"])
+    scanned = home.scan()[0]["scan"]
     home.marks.parent.mkdir(parents=True, exist_ok=True)
     home.marks.write_text(content, encoding="utf-8")
-    for command in (lambda: messages.scan(home.repo, None), lambda: messages.done(directory)):
+    for command in (lambda: messages.scan(home.repo, None), lambda: messages.done(scanned)):
         with pytest.raises(messages.RuminateError):
             command()
     assert home.marks.read_text(encoding="utf-8") == content
-    assert directory.is_dir()
+    assert (home.scans / scanned).is_dir()
 
 
 # Arguments and settings

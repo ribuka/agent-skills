@@ -40,7 +40,7 @@ Run it in the repository; any of its worktrees gives the same result. Add
 | `basis:` | Why it starts there: `last run`, `first run (<n> days)`, or `--since` |
 | `sessions:`, `messages:` | What was written out |
 | `unreadable:` | Log files that could not be read |
-| `dir:` | The directory holding the files; step 7 needs it |
+| `scan:` | The ID of this scan; step 7 needs it |
 | `file:` | A file to read in step 3 |
 
 Exit 1: report the `error:` line and stop.
@@ -135,13 +135,14 @@ Then record that this range was read, also when the user picked nothing or
 there was no candidate:
 
 ```bash
-uv run --no-project ~/.agents/skills/ruminate/scripts/messages.py done <dir>
+uv run --no-project ~/.agents/skills/ruminate/scripts/messages.py done <scan ID>
 ```
 
 It prints `mark: <time>`, where the next run starts, or
-`mark: kept <time> (<reason>)`, and deletes `<dir>`. Exit 1: report the
+`mark: kept <time> (<reason>)`, and deletes the files of step 1. Exit 1: report the
 `error:` line. Do not run it while the user has not answered or a write has
-failed; the next run then reads the same range again.
+failed; the next run then reads the same range again. When the scan no longer
+exists (files are kept for 7 days), say that the next run repeats the range.
 
 Report what you wrote and where, and what was left out.
 
