@@ -141,9 +141,54 @@ class Checks:
         and the options of wrappers (clustered, abbreviated, sudo's long ones) as
         the programs do. False keeps the decisions that
         block-destructive-commands made before the parser was shared.
+    subshells : bool
+        True when the parts of a pipeline cannot change the directory of the
+        commands after it, as in Bash. False for a shell that may be PowerShell.
     """
 
     exact = False
+    subshells = True
+
+    def rewrite(self, text: str) -> str:
+        """Change a command line before it is read by the rules of Bash.
+
+        Called once for each text, also a nested one such as the body of a
+        ``$(...)``, which stays unchanged in the text around it.
+
+        Parameters
+        ----------
+        text : str
+            Command text without heredoc bodies.
+
+        Returns
+        -------
+        str
+            Text to read instead.
+        """
+        return text
+
+    def move(
+        self, name: str, args: list[str], cwd: str | None
+    ) -> tuple[bool, str | None]:
+        """Tell whether a command changes the working directory, and to where.
+
+        Parameters
+        ----------
+        name : str
+            Program name, as for `command`.
+        args : list[str]
+            Arguments after the program.
+        cwd : str or None
+            Working directory, or None when it is unknown.
+
+        Returns
+        -------
+        tuple[bool, str or None]
+            Whether it does, and the new working directory (None when unknown).
+        """
+        if name != "cd":
+            return False, cwd
+        return True, resolve_dir(args[0], cwd) if args else os.path.expanduser("~")
 
     def prefix(self, words: list[str]) -> None:
         """Check the words before a program, also when no program follows.
@@ -157,7 +202,7 @@ class Checks:
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
     ) -> None:
-        """Check one simple command, except `cd`.
+        """Check one simple command, except those that `move` handles.
 
         Parameters
         ----------
@@ -274,6 +319,29 @@ def split_heredocs(text: str, heredocs: list[tuple[str, str, bool]]) -> str:
     return "\n".join(kept)
 
 
+def parenthesis_end(text: str, start: int) -> tuple[int, bool]:
+    """Find the end of a parenthesized part, counting parentheses only.
+
+    Parameters
+    ----------
+    text : str
+        Shell command text.
+    start : int
+        Index of the opening parenthesis.
+
+    Returns
+    -------
+    tuple[int, bool]
+        Index after the closing parenthesis, or the end of the text when it is
+        not closed, and whether it is closed.
+    """
+    depth, i = 1, start + 1
+    while i < len(text) and depth:
+        depth += {"(": 1, ")": -1}.get(text[i], 0)
+        i += 1
+    return i, depth == 0
+
+
 def mark_substitutions(
     text: str, quotes: bool = True, exact: bool = False
 ) -> tuple[str, list[str]]:
@@ -337,12 +405,9 @@ def mark_substitutions(
                 found.append(text[i + 1 : end])
                 i = end + 1
             else:
-                depth, j = 1, i + 2
-                while j < len(text) and depth:
-                    depth += {"(": 1, ")": -1}.get(text[j], 0)
-                    j += 1
-                found.append(text[i + 2 : j - 1 if depth == 0 else j])
-                i = j
+                end, closed = parenthesis_end(text, i + 1)
+                found.append(text[i + 2 : end - 1 if closed else end])
+                i = end
             out.append(f"$__HOOK_SUBST_{len(found) - 1}__")
         else:
             out.append(c)
@@ -647,7 +712,7 @@ def check_command(
     Returns
     -------
     str or None
-        Working directory after the command (changed by `cd`).
+        Working directory after the command (see `Checks.move`).
     """
     # The calling shell expands substitutions in this command's working directory.
     words, heredocs = [], []
@@ -685,8 +750,9 @@ def check_command(
     name = os.path.basename(command[0]).lower().removesuffix(".exe")
     args = command[1:]
 
-    if name == "cd":
-        return os.path.expanduser("~") if not args else resolve_dir(args[0], after)
+    moves, directory = checks.move(name, args, after)
+    if moves:
+        return directory
 
     checks.command(name, args, cwd, wrapped)
 
@@ -726,7 +792,7 @@ def check_shell(
     checks : Checks
         Checks of the calling hook.
     """
-    stripped = split_heredocs(text, heredocs)
+    stripped = checks.rewrite(split_heredocs(text, heredocs))
     marked, substitutions = mark_substitutions(stripped, exact=checks.exact)
     found = Found(substitutions, heredocs)
     try:
@@ -754,8 +820,9 @@ def check_shell(
             after_cd = [check_command(item, c, found, checks) for c in cwds]
             before = items[i - 1] if i else ""
             after = items[i + 1] if i + 1 < len(items) else ""
-            if before in SUBSHELL_OPERATORS or after in SUBSHELL_OPERATORS:
+            piped = before in SUBSHELL_OPERATORS or after in SUBSHELL_OPERATORS
+            if piped and checks.subshells:
                 continue  # Pipelines and background jobs run in a subshell.
-            if depth or before in ("&&", "||") or after == "||":
+            if piped or depth or before in ("&&", "||") or after == "||":
                 after_cd = cwds + after_cd
             cwds = list(dict.fromkeys(after_cd))

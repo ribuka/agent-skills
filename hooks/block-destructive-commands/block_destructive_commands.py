@@ -4,6 +4,9 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 
 - `rm -r` (and `-rf`, `-R`, `--recursive`) whose target is a non-empty directory,
   or whose target cannot be checked (command substitution, unset variable).
+- `Remove-Item -Recurse` of PowerShell and its aliases (`ri`, `rd`, `rmdir`, `del`,
+  `erase`), also in a script block, by the same criteria. A target given by a
+  variable, an expression, or a pipe cannot be checked.
 - Deletes whose targets cannot be checked at all: `find -delete` (unless `-empty`),
   `find -exec rm -r`, `xargs rm -r`, `git clean`, `shutil.rmtree`,
   `Remove-Item -Recurse`, `rd /s`, `rimraf`, `fs.rm(..., {recursive: true})`.
@@ -16,10 +19,11 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 
 Files and empty directories can still be deleted with `rm` and `rmdir`.
 
-`rm -r` of a non-empty directory is allowed only for a folder below `tmp/` of a
+Deleting a non-empty directory is allowed only for a folder below `tmp/` of a
 linked git worktree that git ignores, when the folder and everything in it were
-created after the session started (see `SessionFolders`). When any of this cannot
-be determined, the command is denied. Limits of this exception:
+created after the session started (see `SessionFolders`). For PowerShell, the folder
+must also contain no links: whether their targets survive is not verified. When any
+of this cannot be determined, the command is denied. Limits of this exception:
 
 - It knows only that a folder was created after the session started, not that this
   session created it. Files of another session running in the same worktree, or
@@ -28,7 +32,14 @@ be determined, the command is denied. Limits of this exception:
   during the session, or moved there from another drive.
 
 Reads the hook input (JSON) from stdin and prints a deny decision, or nothing.
-Input whose `tool_name` is present and is not `Bash` is not checked.
+Input whose `tool_name` is present and is neither `Bash` nor `PowerShell` is not
+checked.
+
+Codex runs PowerShell but calls the tool `Bash`, so the command of a `Bash` tool is
+read twice: by the rules of Bash, and as PowerShell (see `read_powershell`). It is
+denied when either reading is. The syntax of PowerShell is not parsed completely:
+module-qualified names, aliases made by the user, `Invoke-Expression`, and calls of
+.NET such as `[System.IO.Directory]::Delete()` are not recognized.
 """
 
 import glob
@@ -48,10 +59,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "_shared"))
 
 import shell_commands  # noqa: E402
 from shell_commands import (  # noqa: E402
+    SUBST_MARKER,
     Checks,
     DeniedError,
     deny,
+    parenthesis_end,
     print_denial,
+    resolve_dir,
     split_git,
     to_native,
 )
@@ -84,6 +98,73 @@ HOW_TO = (
     " pass the listed file paths to rm exactly as shown,"
     " then remove the emptied directories deepest first with rmdir. " + DELETE_RULES
 )
+
+POWERSHELL_HOW_TO = (
+    "List its contents with"
+    " `Get-ChildItem -LiteralPath <directory> -Recurse -Force -Name`,"
+    " pass the listed file paths literally to `Remove-Item -LiteralPath` without"
+    " -Recurse, then remove the emptied directories deepest first the same way."
+    " Do not use variables, wildcards, expressions, or pipes for the targets,"
+    " and do not change the directory in the same command."
+)
+
+REMOVE_ITEM = {"remove-item", "ri", "rd", "rmdir", "del", "erase"}
+MOVES = {"cd", "set-location", "sl", "chdir", "push-location"}
+# Commands whose arguments are read, so an expression among them must stay in place.
+READS_ARGUMENTS = re.compile(
+    rf"(?:^|\s)(?:{'|'.join(sorted(REMOVE_ITEM | MOVES | {'rm'}))})\s", re.IGNORECASE
+)
+RECURSIVE_REMOVE_ITEM = re.compile(
+    rf"(?<![\w-])(?:{'|'.join(sorted(REMOVE_ITEM))})\b[^\n;|&]*"
+    r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\b",
+    re.IGNORECASE,
+)
+LINE_CONTINUATION = re.compile(r"`\r?\n")
+HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.DOTALL)
+BLOCK_COMMENT = re.compile(r"<#.*?#>", re.DOTALL)
+ASSIGNMENT = re.compile(r"\s*(\[[\w.\[\]]+\]\s*)?\$[\w:.]+\s*\+?\s*")
+# Braces that are part of a word: `${x}`, `stash@{1}`, `{a,b}` of Bash, `{}` of find.
+WORD_BRACES = re.compile(r"[$@]\{[^{}\n]*\}|\{[^{}\s;|&]*,[^{}\s;|&]*\}|\{\}")
+# Stands for a comma between array elements in the text that `read_powershell` returns.
+COMMA = "\0"
+
+# Parameters of Remove-Item and Set-Location with a value. An abbreviation that fits
+# several means the first one, so Path and LiteralPath come first.
+VALUE_PARAMETERS = [
+    "path",
+    "literalpath",
+    "pspath",
+    "lp",
+    "filter",
+    "include",
+    "exclude",
+    "stream",
+    "stackname",
+    "credential",
+    "erroraction",
+    "ea",
+    "errorvariable",
+    "ev",
+    "warningaction",
+    "wa",
+    "warningvariable",
+    "wv",
+    "informationaction",
+    "infa",
+    "informationvariable",
+    "iv",
+    "progressaction",
+    "proga",
+    "outvariable",
+    "ov",
+    "outbuffer",
+    "ob",
+    "pipelinevariable",
+    "pv",
+]
+PATH_PARAMETERS = {"path", "literalpath", "pspath", "lp"}
+SWITCHES = ["recurse", "force", "passthru", "confirm", "cf", "whatif", "wi"]
+SWITCHES += ["verbose", "vb", "debug", "db", "usetransaction"]
 
 # Seconds to decide on the exception in one hook run; the registered hook times out at 10.
 EXCEPTION_TIMEOUT = 5
@@ -162,7 +243,7 @@ def find_git() -> str | None:
 
 
 class SessionFolders:
-    """Tell which non-empty folders `rm -r` may delete.
+    """Tell which non-empty folders may be deleted.
 
     Parameters
     ----------
@@ -173,30 +254,38 @@ class SessionFolders:
     def __init__(self, transcript_path: object = None) -> None:
         self.transcript_path = transcript_path
         self.deadline: float | None = None
+        self.allowed: set[tuple[str, bool]] = set()
 
-    def allows(self, path: str) -> bool:
+    def allows(self, path: str, links: bool) -> bool:
         """Tell whether a folder meets every condition of the exception.
 
         Parameters
         ----------
         path : str
             Absolute path of a non-empty folder.
+        links : bool
+            False when the folder must contain no links, because the command may
+            not keep what they point to (PowerShell).
 
         Returns
         -------
         bool
             False also when a condition cannot be determined.
         """
+        if (path, links) in self.allowed:
+            return True  # The same target in the other reading of the command.
         if self.deadline is None:
             self.deadline = time.monotonic() + EXCEPTION_TIMEOUT
         try:
-            allowed = self._check(path)
+            allowed = self._check(path, links)
             self._remaining()
+            if allowed:
+                self.allowed.add((path, links))
             return allowed
         except Exception:  # noqa: BLE001 - whatever cannot be determined stays denied
             return False
 
-    def _check(self, path: str) -> bool:
+    def _check(self, path: str, links: bool) -> bool:
         if not isinstance(self.transcript_path, str):
             return False
         start = session_start(self.transcript_path)
@@ -207,7 +296,7 @@ class SessionFolders:
         return (
             root is not None
             and self._is_untracked(root, folder)
-            and self._is_created_since(start, folder)
+            and self._is_created_since(start, folder, links)
         )
 
     def _remaining(self) -> float:
@@ -284,12 +373,12 @@ class SessionFolders:
         # A tracked path above the folder is a submodule that contains it.
         return not any(t.startswith(name) or name.startswith(t) for t in tracked)
 
-    def _is_created_since(self, start: float, folder: Path) -> bool:
+    def _is_created_since(self, start: float, folder: Path, links: bool) -> bool:
         """Tell whether the folder and everything in it were created since a time."""
         projects = os.path.realpath(os.path.expanduser("~/.claude/projects"))
         log = Path(os.path.realpath(self.transcript_path, strict=True))
         # Git Bash's rm, which Claude Code uses, deletes a link and keeps its target.
-        links_allowed = log.is_relative_to(projects)
+        links_allowed = links and log.is_relative_to(projects)
         if created_at(str(folder)) < start:
             return False
         pending = [str(folder)]
@@ -307,19 +396,168 @@ class SessionFolders:
         return True
 
 
-def scan_raw(text: str) -> None:
+def read_powershell(text: str, backslash_escapes: bool) -> str:
+    """Rewrite a PowerShell command line so that the rules of Bash read it alike.
+
+    - `\\` outside quotes separates folders, and a backquote escapes.
+    - The commands in a script block become commands of their own.
+    - `(...)` and `@(...)` among the arguments of a command that deletes or moves
+      become `$(...)`, which stays one word whose value is unknown.
+    - Array elements (`a, b`) become one word, joined by `COMMA`.
+
+    Parameters
+    ----------
+    text : str
+        Command text without heredoc bodies.
+    backslash_escapes : bool
+        True when the text may be for Bash, where `\\"` inside double quotes does
+        not close them.
+
+    Returns
+    -------
+    str
+        Text for Bash. The text inside `$(...)` is left as it is.
+    """
+    out: list[str] = []
+    command = 0  # Where the current command starts in out.
+    reader = -1  # The command that is known to be one of READS_ARGUMENTS.
+    blocks: list[bool] = []  # For each open script block, whether it may not run.
+    quote = ""
+    i = 0
+    while i < len(text):
+        c, following = text[i], text[i + 1 : i + 2]
+        continued = LINE_CONTINUATION.match(text, i)
+        if quote == "'":
+            if c == "'" and following == "'":
+                out.append("'\"'\"'")
+                i += 2
+                continue
+            if c == "'":
+                quote = ""
+            out.append(c)
+            i += 1
+        elif text.startswith("$(", i):
+            end, _ = parenthesis_end(text, i + 1)
+            out.append(text[i:end])
+            i = end
+        elif continued:
+            out.append(" ")
+            i = continued.end()
+        elif quote:
+            if c == "`":
+                out.append("\"'\"'\"" if following == '"' else following)
+                i += 2
+            elif c == "\\":
+                out.append(c + following if backslash_escapes else "/")
+                i += 2 if backslash_escapes else 1
+            else:
+                if c == '"':
+                    quote = ""
+                out.append(c)
+                i += 1
+        elif c == "`":
+            out.append("'\"'" if following == '"' else f'"{following}"')
+            i += 2
+        elif here_string := HERE_STRING.match(text, i):
+            kind, body = here_string.groups()
+            other = '"' if kind == "'" else "'"
+            body = body.replace(kind, other)
+            if kind == '"':
+                body = body.replace("`", "").replace("\\", "/")
+            out.append(kind + body + kind)
+            i = here_string.end()
+        elif comment := BLOCK_COMMENT.match(text, i):
+            out.append(" ")
+            i = comment.end()
+        elif c in "'\"":
+            quote = c
+            out.append(c)
+            i += 1
+        elif c == "\\":
+            newline = re.match(r"\r?\n", text[i + 1 : i + 3])
+            if backslash_escapes and newline and (not i or text[i - 1].isspace()):
+                # A line continuation of Bash, not a folder's trailing separator.
+                out.append(" ")
+                i += 1 + newline.end()
+            else:
+                out.append("/")
+                i += 1
+        elif c == "#":
+            if i == 0 or text[i - 1] in " \t\r\n;&|(){}":
+                end = text.find("\n", i)
+                i = len(text) if end < 0 else end
+            else:
+                out.append('"#"')
+                i += 1
+        elif braces := WORD_BRACES.match(text, i):
+            out.append(braces[0].replace("\\", "/"))
+            i = braces.end()
+        elif c == "{":
+            # Bash's `{ ...; }` always runs. A script block follows `try`, `)`, or `%`.
+            before = next((o for o in reversed(out) if o.strip(" \t")), ";")[-1]
+            if before == "\n":
+                before = next((o for o in reversed(out) if o.strip()), ";")[-1]
+                before = before if before == ")" else ";"
+            maybe = before not in ";&|("
+            blocks.append(maybe)
+            out.append("\nif\n" if maybe else "\n")
+            command = len(out)
+            i += 1
+        elif c == "}":
+            out.append("\nfi\n" if blocks and blocks.pop() else "\n")
+            command = len(out)
+            i += 1
+        elif c == ",":
+            while out and out[-1].isspace():
+                out.pop()
+            out.append(COMMA)
+            i += 1
+            while i < len(text) and text[i].isspace():
+                i += 1
+        elif c in "(@" and (c == "(" or following == "("):
+            start = i + (c == "@")
+            if reader != command and READS_ARGUMENTS.search("".join(out[command:])):
+                reader = command
+            if reader == command:
+                end, _ = parenthesis_end(text, start)
+                out.append("$" + text[start:end])
+                i = end
+            else:
+                out.append("(")
+                command = len(out)
+                i = start + 1
+        elif c == "=" and ASSIGNMENT.fullmatch("".join(out[command : command + 200])):
+            out.append(";")
+            command = len(out)
+            i += 1
+        elif c == "*" and following == ">" and out and out[-1].isspace():
+            i += 1  # `*>` redirects every stream.
+        else:
+            out.append(c)
+            i += 1
+            if c in ";&|)\n":
+                command = len(out)
+    return "".join(out)
+
+
+def scan_raw(text: str, remove_item: bool = True) -> None:
     """Deny code that deletes a directory tree with a library call.
 
     Parameters
     ----------
     text : str
         Code passed to an interpreter (an argument or a heredoc body).
+    remove_item : bool
+        False to leave `Remove-Item -Recurse` to `PowerShellChecks`.
     """
     # Text inside string literals is data (e.g. a script that edits code calling rmtree), not a call.
     code = STRING_LITERAL.sub('""', text)
     for pattern, label in RAW_PATTERNS:
+        if label.startswith("Remove-Item") and not remove_item:
+            continue
         if re.search(pattern, code, re.IGNORECASE):
-            deny(f"Deleting a directory tree ({label}) is not allowed. {HOW_TO}")
+            how_to = POWERSHELL_HOW_TO if label.startswith("Remove-Item") else HOW_TO
+            deny(f"Deleting a directory tree ({label}) is not allowed. {how_to}")
 
 
 def expand_braces(word: str) -> list[str]:
@@ -346,7 +584,9 @@ def expand_braces(word: str) -> list[str]:
     ]
 
 
-def check_target(target: str, cwd: str | None, folders: SessionFolders) -> None:
+def check_target(
+    target: str, cwd: str | None, folders: SessionFolders, powershell: bool = False
+) -> None:
     """Deny when a recursive delete target is, or may be, a non-empty directory.
 
     Parameters
@@ -357,35 +597,45 @@ def check_target(target: str, cwd: str | None, folders: SessionFolders) -> None:
         Working directory, or None when it is unknown.
     folders : SessionFolders
         Tells which non-empty directories may be deleted.
+    powershell : bool
+        True when PowerShell deletes the target.
     """
-    if "$(" not in target:
+    how_to = POWERSHELL_HOW_TO if powershell else HOW_TO
+    advice = f" {how_to}" if powershell else ""
+    if "$(" not in target and not powershell:
         target = os.path.expandvars(target)
     if "$" in target or "`" in target:
         deny(
             f"Cannot check the delete target ({target}). Write the target literally."
+            + advice
         )
-    for word in expand_braces(target):
+    for word in [target] if powershell else expand_braces(target):
         path = to_native(word)
         if not os.path.isabs(path):
             if cwd is None:
                 deny(
                     f"The working directory is unknown ({target}). Use an absolute path."
+                    + advice
                 )
             path = os.path.join(cwd, path)
         # Quotes are already removed, so also check the literal path (`rm -rf 'a[1]'`).
-        for match in [path, *(glob.glob(path) if glob.has_magic(path) else [])]:
+        # A wildcard of PowerShell also matches names that start with a dot.
+        matches = (
+            glob.glob(path, include_hidden=powershell) if glob.has_magic(path) else []
+        )
+        for match in [path, *matches]:
             if os.path.islink(match) or not os.path.isdir(match):
                 continue
             with os.scandir(match) as entries:
                 if next(entries, None) is None:
                     continue
-            if not folders.allows(match):
+            if not folders.allows(match, links=not powershell):
                 deny(
                     f"Cannot delete a non-empty directory ({word})."
                     " rm -r is allowed only for a folder below tmp/ of a linked git"
                     " worktree that git ignores, when the folder and everything in it"
                     " were created after this session started (outside Claude Code,"
-                    f" also only when it contains no links). Otherwise: {HOW_TO}"
+                    f" also only when it contains no links). Otherwise: {how_to}"
                 )
 
 
@@ -410,6 +660,74 @@ def is_recursive_rm(args: list[str]) -> bool:
         ):
             return True
     return False
+
+
+def parse_cmdlet(args: list[str]) -> tuple[bool, list[str]]:
+    """Read the arguments of Remove-Item or Set-Location.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after the command, from text that `read_powershell` returned.
+
+    Returns
+    -------
+    tuple[bool, list[str]]
+        Whether `-Recurse` is among them, and the paths: positional arguments and
+        the values of `-Path` and `-LiteralPath`, one for each array element.
+    """
+    recursive = False
+    paths = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        # PowerShell also accepts the dashes that a word processor writes.
+        option = re.fullmatch(r"[-\u2013-\u2015]([a-zA-Z]+)(:?)(.*)", arg, re.DOTALL)
+        if option is None:
+            if arg != "--":
+                paths.append(arg)
+            continue
+        name, colon, value = option[1].lower(), option[2], option[3]
+        names = SWITCHES + VALUE_PARAMETERS
+        if name not in names:
+            # `-f` fits both a switch and a value; the next word is then a target.
+            name = next((n for n in names if n.startswith(name)), "")
+        recursive |= name == "recurse"
+        if (name in VALUE_PARAMETERS or colon) and not value and i < len(args):
+            value = args[i]
+            i += 1
+        if name in PATH_PARAMETERS:
+            paths.append(value)
+    return recursive, [p for path in paths for p in path.split(COMMA) if p]
+
+
+def check_remove_item(
+    args: list[str], cwd: str | None, folders: SessionFolders
+) -> None:
+    """Check every target of Remove-Item with `-Recurse`.
+
+    Parameters
+    ----------
+    args : list[str]
+        Arguments after the command, from text that `read_powershell` returned.
+    cwd : str or None
+        Working directory, or None when it is unknown.
+    folders : SessionFolders
+        Tells which non-empty directories may be deleted.
+    """
+    recursive, targets = parse_cmdlet(args)
+    if not recursive:
+        return
+    # `@name` passes the elements of a variable.
+    if not targets or any(
+        re.search(SUBST_MARKER, t) or re.fullmatch(r"@\w+", t) for t in targets
+    ):
+        deny(
+            f"Cannot check the targets of Remove-Item -Recurse. {POWERSHELL_HOW_TO}"
+        )
+    for target in targets:
+        check_target(target.replace("\\", "/"), cwd, folders, powershell=True)
 
 
 def check_rm(args: list[str], cwd: str | None, folders: SessionFolders) -> None:
@@ -574,6 +892,19 @@ class DestructiveChecks(Checks):
     def __init__(self, folders: SessionFolders) -> None:
         self.folders = folders
 
+    def move(
+        self, name: str, args: list[str], cwd: str | None
+    ) -> tuple[bool, str | None]:
+        """Follow the commands of PowerShell that change the directory, too."""
+        if name == "pop-location":
+            return True, None
+        if name == "cd" or name not in MOVES:
+            return super().move(name, args, cwd)
+        # Bash's rules drop `\` from the path, so it may name another directory;
+        # `PowerShellChecks` decides then.
+        _, paths = parse_cmdlet(args)
+        return True, resolve_dir(paths[0], cwd) or cwd if paths else cwd
+
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
     ) -> None:
@@ -608,41 +939,116 @@ class DestructiveChecks(Checks):
                 "Stopped because the command could not be parsed"
                 f" and it contains a recursive rm. {HOW_TO}"
             )
-        scan_raw(text)
+        scan_raw(text, remove_item=False)
 
 
-def check_shell(text: str, cwd: str, transcript_path: object = None) -> None:
+class PowerShellChecks(DestructiveChecks):
+    """Deny the same commands, and `Remove-Item -Recurse`, read as PowerShell.
+
+    Parameters
+    ----------
+    folders : SessionFolders
+        Tells which non-empty directories may be deleted.
+    certain : bool
+        False when the command may be for Bash, so that `DestructiveChecks` reads it
+        as well.
+    """
+
+    def __init__(self, folders: SessionFolders, certain: bool) -> None:
+        super().__init__(folders)
+        self.certain = certain
+        self.subshells = False
+
+    def rewrite(self, text: str) -> str:
+        """Turn PowerShell's syntax into that of Bash."""
+        return read_powershell(text, backslash_escapes=not self.certain)
+
+    def move(
+        self, name: str, args: list[str], cwd: str | None
+    ) -> tuple[bool, str | None]:
+        """Follow `cd`, `Set-Location`, `Push-Location`, and the like."""
+        if name not in MOVES:
+            return super().move(name, args, cwd)
+        _, paths = parse_cmdlet(args)
+        if paths:
+            return True, resolve_dir(paths[0].replace("\\", "/"), cwd)
+        if name == "cd":
+            return super().move(name, [], cwd)
+        return True, cwd if name == "push-location" else None
+
+    def command(
+        self, name: str, args: list[str], cwd: str | None, wrapped: bool
+    ) -> None:
+        """Check one simple command."""
+        if name in REMOVE_ITEM:
+            check_remove_item(args, cwd, self.folders)
+            return
+        words = [arg.replace(COMMA, ",") for arg in args]
+        if name == "rm":
+            # Whether `a, b` is an array depends on the shell, so check both readings.
+            words += [e for a in args if COMMA in a for e in a.split(COMMA) if e]
+            words = [w.replace("\\", "/") for w in words]
+        super().command(name, words, cwd, wrapped)
+        if name == "rm" and self.certain:
+            check_remove_item(args, cwd, self.folders)
+
+    def unparsed(self, text: str) -> None:
+        """Check a command line that could not be split into words."""
+        if RECURSIVE_REMOVE_ITEM.search(LINE_CONTINUATION.sub(" ", text)):
+            deny(
+                "Stopped because the command could not be parsed"
+                f" and it contains a recursive Remove-Item. {POWERSHELL_HOW_TO}"
+            )
+        if self.certain:
+            super().unparsed(text)
+
+
+def check_shell(
+    text: str, cwd: str, transcript_path: object = None, powershell: bool = False
+) -> None:
     """Check a whole shell command line.
 
     Parameters
     ----------
     text : str
-        Command text as given to the Bash tool.
+        Command text as given to the tool.
     cwd : str
         Working directory.
     transcript_path : object
         `transcript_path` of the hook input, or None when it is absent.
+    powershell : bool
+        True when PowerShell surely runs the command. Otherwise it is read both as
+        Bash and as PowerShell, because Codex also calls its PowerShell `Bash`.
     """
     folders = SessionFolders(transcript_path)
-    shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders))
+    if not powershell:
+        shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders))
+    checks = PowerShellChecks(folders, certain=powershell)
+    shell_commands.check_shell(text, cwd, [], checks)
 
 
 def main() -> None:
     """Read the hook input from stdin and print a deny decision when needed."""
     data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
     # Other tools (Codex's apply_patch) may carry text in tool_input.command too.
-    if "tool_name" in data and data["tool_name"] != "Bash":
+    tool = data.get("tool_name", "Bash")
+    if tool not in ("Bash", "PowerShell"):
         return
     command = (data.get("tool_input") or {}).get("command") or ""
     try:
         check_shell(
-            command, data.get("cwd") or os.getcwd(), data.get("transcript_path")
+            command,
+            data.get("cwd") or os.getcwd(),
+            data.get("transcript_path"),
+            tool == "PowerShell",
         )
     except DeniedError as e:
         reason = str(e)
+        if tool == "PowerShell":
+            reason = reason.replace(HOW_TO, POWERSHELL_HOW_TO)
     except Exception as e:  # noqa: BLE001 - fail closed only for commands that look like deletes
         if not re.search(
-            r"\b(rm|find|xargs|git|rmtree|remove-item|rd|rimraf)\b",
+            r"\b(rm|find|xargs|git|rmtree|remove-item|ri|rd|rmdir|del|erase|rimraf)\b",
             command,
             re.IGNORECASE,
         ):
