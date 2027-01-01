@@ -788,7 +788,7 @@ def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
     return paths
 
 
-def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | None]:
+def resolve_location(word: Word, literal: bool, cwd: str | None) -> str | None:
     """Resolve the directory that `Set-Location` and the like move to.
 
     Parameters
@@ -802,20 +802,22 @@ def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | N
 
     Returns
     -------
-    list[str or None]
+    str or None
         The new working directory, or None when it is unknown or does not exist.
-        When a wildcard matches several paths, PowerShell does not move, so the
-        present directory is returned together with the matches.
+        When a wildcard matches several directories, PowerShell does not move.
     """
     path = powershell_path(word.text)
     if word.variable or word.expression or word.block or path in (None, "-", "+"):
-        return [None]
+        return None
     if cwd is None and not is_full_path(path):
-        return [None]
+        return None
     paths = matching_paths(path, literal, cwd)
+    if not literal and glob.has_magic(path):
+        del paths[0]  # As written, which a wildcard does not mean.
     found = [os.path.normpath(p) for p in paths if os.path.isdir(p)]
-    # The first path is the one as written.
-    return [cwd, *found] if len(paths) > 2 else found or [None]
+    if len(found) > 1:
+        return cwd
+    return found[0] if found else None
 
 
 def move(command: Command, cwds: list[str | None]) -> list[str | None]:
@@ -837,7 +839,7 @@ def move(command: Command, cwds: list[str | None]) -> list[str | None]:
     if command.name in POP_NAMES or len(targets) > 1 or (command.piped and not targets):
         moved = [None]
     elif targets:
-        moved = [to for cwd in cwds for to in resolve_location(*targets[0], cwd)]
+        moved = [resolve_location(*targets[0], cwd) for cwd in cwds]
     else:
         moved = [*cwds, os.path.expanduser("~")]
     return list(dict.fromkeys(moved if command.alone else cwds + moved))

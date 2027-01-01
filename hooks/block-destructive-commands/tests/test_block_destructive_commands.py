@@ -843,9 +843,8 @@ REMOVE_ITEM_DENIED = [
     "Set-Location full; Remove-Item -Recurse sub",
     "Push-Location -LiteralPath full; Remove-Item -Recurse sub",
     "cd empty || Remove-Item -Recurse full",
-    "Set-Location ful*; Remove-Item -Recurse sub",
-    "Set-Location f*l*; Remove-Item -Recurse sub",
-    # It matches several paths, so PowerShell stays where it is.
+    "Set-Location *ull; Remove-Item -Recurse sub",
+    # It matches several folders, so PowerShell stays where it is.
     "Set-Location f*l*; Remove-Item -Recurse full",
     "Set-Location -LiteralPath ful*; Remove-Item -Recurse nonexistent",
 ]
@@ -944,7 +943,7 @@ RM_DENIED = [
     "rm -r full\\sub",
     'rm -r "full\\sub\\"; echo "deleted full\\sub\\"',
     "Set-Location full; rm -r sub",
-    "Set-Location -Path 'ful*'; rm -Recurse sub",
+    "Set-Location -Path '*ull'; rm -Recurse sub",
     "(Set-Location full); rm -r sub",
     "cd full | Out-Null; rm -r sub",
     "if ($x) { cd full }; rm -r sub",
@@ -993,14 +992,32 @@ def test_root_is_denied_in_an_unknown_directory(
     assert tool_reason(tree, monkeypatch, capsys, tool, command)
 
 
-@pytest.mark.parametrize("target", ["full\\sub", "FileSystem::full", "'FileSystem::\\x'"])
-def test_rm_is_left_to_bash_only_when_bash_reads_the_same_path(
+@pytest.mark.parametrize("move", ["Set-Location $x", "cd $x"])
+@pytest.mark.parametrize("target", ["full\\sub", "FileSystem::full", "foo\\ bar"])
+def test_rm_that_bash_reads_as_another_path_is_denied(
+    tree, monkeypatch, capsys, move, target
+):
+    command = f"{move}; rm -r {target}"
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command)
+
+
+@pytest.mark.parametrize("target", ["nonexistent", "empty", "./empty"])
+def test_rm_that_bash_reads_as_the_same_path_is_left_to_bash(
     tree, monkeypatch, capsys, target
 ):
-    command = f"Set-Location $x; rm -Recurse -LiteralPath {target}"
-    assert tool_reason(tree, monkeypatch, capsys, "Bash", command)
-    command = "Set-Location $x; rm -Recurse nonexistent"
+    command = f"Set-Location $x; rm -r {target}"
     assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Drives exist only on Windows")
+@pytest.mark.parametrize("target", ["\\Users", "FileSystem::\\Users", "\\nonexistent"])
+def test_rm_from_the_root_of_an_unknown_drive_is_denied(
+    tree, monkeypatch, capsys, target
+):
+    command = f"Set-Location $x; rm -r {target}"
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == (
+        f"The working directory is unknown ({target}). Use an absolute path."
+    )
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Drives exist only on Windows")
@@ -1046,6 +1063,10 @@ def test_wildcard_matches_hidden_folders(tree, monkeypatch, capsys, tool):
         "echo Remove-Item -Recurse full",
         "ls # Remove-Item -Recurse full",
         "cd full; Remove-Item -Recurse nonexistent",
+        # One folder and one file match, so it moves to `empty`.
+        "Set-Location [xe]*; Remove-Item -Recurse full",
+        # Several folders match, so it does not move to `full`.
+        "Set-Location f*l*; Remove-Item -Recurse sub",
         "",
     ],
 )
