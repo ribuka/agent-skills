@@ -849,6 +849,9 @@ REMOVE_ITEM_DENIED = [
     ("Remove-Item -Recurse C#app", full("C#app")),
     ("Remove-Item -Recurse dot\\*", full("dot/*")),
     ("pwsh -c {ri -r full}", full("full")),
+    ("Get-ChildItem \\\nRemove-Item -Recurse full", full("full")),
+    ("Get-ChildItem \\\r\nRemove-Item -Recurse full", full("full")),
+    ("Remove-Item -Recurse \\\nGet-Location", full("/")),
     ("(Set-Location full); Remove-Item -Recurse sub", full("sub")),
     ("(cd full); Remove-Item -Recurse sub", full("sub")),
     ("(cd full); Remove-Item `\n -Recurse sub", full("sub")),
@@ -989,6 +992,7 @@ def test_allowed_with_line_continuations(
         ("Set-Location full; rm -r sub", "sub"),
         ("cd full | Out-Null; rm -r sub", "sub"),
         ("(cd full); rm -r sub", "sub"),
+        ("Get-ChildItem \\\nrm -r full", "full"),
         ("cd full | cat; rm -r sub", "sub"),
         ('rm -r "full\\sub\\"; echo "deleted full\\sub\\"', "full/sub/"),
         ('rm -r "full\\"', "full/"),
@@ -1028,7 +1032,15 @@ def test_bash_keeps_its_own_rules(tree, monkeypatch, capsys, command):
     assert run_as(monkeypatch, capsys, tree, "Bash", command) == ""
 
 
-@pytest.mark.parametrize("command", ["rm \\\n -rf nonexistent", "rm -rf \\\n empty"])
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm \\\n -rf nonexistent",
+        "rm -rf \\\n empty",
+        "rm -rf empty \\\n  nonexistent \\\n  file.txt",
+        "timeout 10 \\\n  rm -rf empty",
+    ],
+)
 def test_bash_line_continuation_is_not_a_folder(tree, monkeypatch, capsys, command):
     assert run_as(monkeypatch, capsys, tree, "Bash", command) == ""
 

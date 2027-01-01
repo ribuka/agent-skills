@@ -401,7 +401,7 @@ class SessionFolders:
         return True
 
 
-def read_powershell(text: str, maybe_bash: bool) -> str:
+def read_powershell(text: str) -> str:
     """Rewrite a PowerShell command line so that the rules of Bash read it alike.
 
     - `\\` separates folders, also before a closing `"`, and a backquote escapes.
@@ -414,9 +414,6 @@ def read_powershell(text: str, maybe_bash: bool) -> str:
     ----------
     text : str
         Command text without heredoc bodies.
-    maybe_bash : bool
-        True when the text may be for Bash, where `\\` at the end of a line continues
-        the command.
 
     Returns
     -------
@@ -479,14 +476,8 @@ def read_powershell(text: str, maybe_bash: bool) -> str:
             out.append(c)
             i += 1
         elif c == "\\":
-            newline = re.match(r"\r?\n", text[i + 1 : i + 3])
-            if maybe_bash and newline and (not i or text[i - 1].isspace()):
-                # A line continuation, not a folder's trailing separator.
-                out.append(" ")
-                i += 1 + newline.end()
-            else:
-                out.append("/")
-                i += 1
+            out.append("/")
+            i += 1
         elif c == "#":
             if i == 0 or text[i - 1] in " \t\r\n;&|(){}":
                 end = text.find("\n", i)
@@ -1021,7 +1012,7 @@ class PowerShellChecks(DestructiveChecks):
 
     def rewrite(self, text: str) -> str:
         """Turn PowerShell's syntax into that of Bash."""
-        return read_powershell(text, maybe_bash=not self.certain)
+        return read_powershell(text)
 
     def move(
         self, name: str, args: list[str], cwd: str | None
@@ -1050,6 +1041,10 @@ class PowerShellChecks(DestructiveChecks):
             # Whether `a, b` is an array depends on the shell, so check both readings.
             words += [e for a in args if COMMA in a for e in a.split(COMMA) if e]
             words = [file_system_path(w) for w in words]
+            if not self.certain and not parse_cmdlet(args)[0]:
+                # PowerShell rejects `-rf`, so this is Bash's, and a `\` alone is its
+                # line continuation.
+                words = [w for w in words if w != "/"]
             if cwd is None and not self.certain:
                 # Only PowerShell would be in an unknown directory here; Bash's
                 # reading already denied the targets it could not check.
