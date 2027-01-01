@@ -360,6 +360,8 @@ DAY = 86400
     (["Claude Projects"], '("Claude Projects")'),
     ([" Claude Projects ", "Projects in Claude", "a | (b OR c"],
      '("Claude Projects" OR "Projects in Claude" OR "a | (b OR c")'),
+    (["Claude Projects", "Orca  +  group chat"],
+     '("Claude Projects" OR ("Orca" "group chat"))'),
 ])
 def test_topic_searches_are_complete(fake: Fake, capsys: pytest.CaptureFixture[str],
                                      monkeypatch: pytest.MonkeyPatch, phrases: list[str],
@@ -386,6 +388,50 @@ def test_topic_searches_are_complete(fake: Fake, capsys: pytest.CaptureFixture[s
                      "what does not, its limits, and workarounds",
             "limit": "10", "from_date": "2026-12-17", "to_date": "2027-01-17"}),
     ]
+
+
+@pytest.mark.parametrize(("topics", "main", "estimates"), [
+    (["Orca + group chat"], '("Orca" "group chat")', ['"Orca" "group chat"']),
+    (["Orca + group chat", "Orca bots"], '(("Orca" "group chat") OR "Orca bots")',
+     ['"Orca" "group chat"', '"Orca bots"']),
+    (["Orca bots"], '("Orca bots")', ['"Orca bots"']),
+    ([" a  +  b c + d "], '("a" "b c" "d")', ['"a" "b c" "d"']),
+    # A + that touches another character does not separate phrases.
+    (["C++ agent"], '("C++ agent")', ['"C++ agent"']),
+    (["Notepad++", "a +b", "a ++ b"], '("Notepad++" OR "a +b" OR "a ++ b")',
+     ['"Notepad++"', '"a +b"', '"a ++ b"']),
+    # Another order of the phrases is not a duplicate.
+    (["a + b", "b + a"], '(("a" "b") OR ("b" "a"))', ['"a" "b"', '"b" "a"']),
+])
+def test_combined_phrases_in_queries(fake: Fake, capsys: pytest.CaptureFixture[str],
+                                     topics: list[str], main: str, estimates: list[str]) -> None:
+    given = [part for topic in topics for part in ("--topic", topic)]
+
+    def queries(*arguments: str) -> list[str]:
+        return [line.split("query: ", 1)[1].split(" -filter:replies since_time:")[0]
+                for line in output(capsys, 0, "--plan", *given, *arguments)
+                if line.startswith("   query: ") and "since_time:" in line]
+
+    assert queries("--days", "7") == [main] * 4
+    assert queries("--estimate") == estimates
+    assert fake.seen() == []
+
+
+def test_combination_is_plain_words_outside_the_keyword_queries(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    given = ["--topic", "Orca  +  group chat", "--topic", "Orca bots"]
+    plan = "\n".join(output(capsys, 0, "--plan", *given, "--days", "7"))
+    assert 'actually use "Orca group chat",' in plan
+    assert "query: a person who really used Orca group chat tells" in plan
+    assert " + " not in plan
+
+    searches = run_grok.estimate_searches(["Orca + group chat", "Orca bots"], END - 30 * DAY, END)
+    fake.runs(good_run(searches, "search 1: 0\nsearch 2: 0\n"))
+    lines = output(capsys, 0, "--estimate", *given)
+    assert values(lines, "queries") == ["given=2 run=2 unchanged=2"]
+    assert [line.split("seen=all ")[1] for line in values(lines, "estimate")] == [
+        '"Orca + group chat"', '"Orca bots"']
+    assert 'actually use "Orca group chat",' in fake.seen()[0]["prompt"]
 
 
 def test_topic_run_reports_like_a_normal_run(
@@ -530,6 +576,13 @@ def test_estimate_of_a_full_search(fake: Fake, capsys: pytest.CaptureFixture[str
     ["--topic", "x", "--days"],
     ["--estimate", "--topic", "Claude", "--topic", " cLAUDE "],
     ["--estimate", "--topic", "a", "--topic", "b", "--topic", "c", "--topic", "d"],
+    ["--estimate", "--topic", "Orca +"],
+    ["--estimate", "--topic", "+ Orca"],
+    ["--estimate", "--topic", "a + + b"],
+    ["--estimate", "--topic", "+"],
+    ["--estimate", "--topic", "a + b", "--topic", "A  +  B"],
+    # The separator counts towards the length.
+    ["--estimate", "--topic", f"{'x' * 29} + {'y' * 29}"],
 ])
 def test_invalid_arguments_stop_before_grok(
         fake: Fake, capsys: pytest.CaptureFixture[str], arguments: list[str]) -> None:

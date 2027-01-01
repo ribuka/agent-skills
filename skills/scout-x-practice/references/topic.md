@@ -19,13 +19,26 @@ and stop.
 Write 1 to 3 phrases that people on X would really write for the topic (e.g.
 `Claude Projects`, `Projects in Claude`).
 
-- Narrow a phrase that is too general by including the product's name.
+- A phrase finds only posts with exactly these words in this order. Singular and
+  plural are different phrases too.
+- To find posts that contain several phrases anywhere in the text, combine them
+  in one `--topic` with a `+` that has a space on each side: `Orca + group chat`
+  finds posts with both `Orca` and `group chat`. Use a combination when:
+  - the topic is a product and one of its features (`Orca + group chat`), since
+    people often write the two apart;
+  - the name is also a common word or the name of something else
+    (`Parley + Claude Code`);
+  - a phrase is too general in another way: combine it with the product's name.
+- A combination counts as one phrase everywhere below, also towards the 3.
 - Put the phrase that names the topic best first: Grok is told to collect posts
   about the first phrase, and the search by meaning uses only that one.
 - The phrases are sent to an outside service: put no personal information about
   the user or their project in them.
-- A phrase has 1 to 60 characters and no `"`, `{`, `}`, or line break. Phrases
-  must differ in more than upper and lower case.
+- A phrase has 1 to 60 characters, in a combination counted over the whole value
+  with every `+`, and no `"`, `{`, `}`, or line break. Phrases must differ in
+  more than upper and lower case.
+- Every separating `+` needs a phrase before and after it. A `+` that touches
+  another character, as in `C++ agent`, belongs to the phrase.
 
 ## 2. Estimate
 
