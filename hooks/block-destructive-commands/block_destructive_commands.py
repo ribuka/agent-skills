@@ -133,6 +133,25 @@ def created_at(path: str) -> float:
     return os.lstat(path).st_birthtime
 
 
+def find_git() -> str | None:
+    """Find git on `PATH`, leaving out the current directory.
+
+    `shutil.which("git")` looks in the current directory first on Windows, so it
+    could run an executable that a repository carries.
+
+    Returns
+    -------
+    str or None
+        Absolute path of git, or None when it is not found.
+    """
+    for directory in os.get_exec_path():
+        if os.path.isabs(directory):
+            git = shutil.which(os.path.join(directory, "git"))
+            if git is not None:
+                return git
+    return None
+
+
 class SessionFolders:
     """Tell which non-empty folders `rm -r` may delete.
 
@@ -162,7 +181,9 @@ class SessionFolders:
         if self.deadline is None:
             self.deadline = time.monotonic() + EXCEPTION_TIMEOUT
         try:
-            return self._check(path)
+            allowed = self._check(path)
+            self._remaining()
+            return allowed
         except Exception:  # noqa: BLE001 - whatever cannot be determined stays denied
             return False
 
@@ -188,7 +209,7 @@ class SessionFolders:
 
     def _git(self, root: Path, *args: str) -> tuple[int, str]:
         """Run git in a folder and return its exit code and output."""
-        git = shutil.which("git")
+        git = find_git()
         if git is None:
             raise FileNotFoundError("git not found")
         # GIT_DIR and the like would make git answer for another repository.
@@ -219,8 +240,13 @@ class SessionFolders:
             code, output = self._git(
                 root, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"
             )
-            if code == 128:  # Not a working tree, such as `/` for `/tmp`.
-                continue
+            if code == 128:
+                # Not a working tree, such as `/` for `/tmp`. With a .git here, git
+                # failed for another reason, such as the owner of the repository.
+                try:
+                    os.lstat(root / ".git")
+                except FileNotFoundError:
+                    continue
             if code != 0:
                 return None
             toplevel, git_dir, common_dir = output.splitlines()
@@ -236,14 +262,18 @@ class SessionFolders:
         """Tell whether git ignores the folder and tracks nothing in it."""
         name = folder.relative_to(root).as_posix()
         # Without --no-index, check-ignore matches `*` in the name against tracked
-        # files, and it does not support --literal-pathspecs.
+        # files.
         code, _ = self._git(root, "check-ignore", "-q", "--no-index", "--", name)
         if code != 0:
             return False
-        code, output = self._git(
-            root, "--literal-pathspecs", "ls-files", "-z", "--", name
-        )
-        return code == 0 and not output
+        # The index may spell a name in another case than a case-insensitive disk.
+        code, output = self._git(root, "ls-files", "-z", "--", ":(icase)tmp")
+        if code != 0:
+            return False
+        name = name.casefold() + "/"
+        tracked = [f"{t.casefold()}/" for t in output.split("\0") if t]
+        # A tracked path above the folder is a submodule that contains it.
+        return not any(t.startswith(name) or name.startswith(t) for t in tracked)
 
     def _is_created_since(self, start: float, folder: Path) -> bool:
         """Tell whether the folder and everything in it were created since a time."""

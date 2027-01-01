@@ -522,6 +522,33 @@ def test_wildcards_in_the_name_are_literal(session):
         assert session.run(make_folder(session.worktree / "tmp" / name)) == ""
 
 
+def test_tracked_name_in_another_case_is_denied(session):
+    git(session.worktree, "add", "-f", "tmp/x/sub/a.txt")
+    session.folder.rename(session.folder.with_name("moved"))
+    session.folder.with_name("moved").rename(session.folder.with_name("X"))
+    session.assert_denied("tmp/X")
+
+
+def test_folder_in_submodule_is_denied(session):
+    clone = make_repo(session.worktree / "tmp" / "clone")
+    git(session.worktree, "add", "-f", "tmp/clone")
+    session.assert_denied(make_folder(clone / "y"))
+
+
+def test_git_in_the_current_directory_is_not_run(session):
+    for name in ("git", "git.bat", "git.exe"):
+        (session.worktree / name).write_text("")
+        (session.worktree / name).chmod(0o755)
+    session.monkeypatch.chdir(session.worktree)
+    session.monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
+    path = os.pathsep.join([".", "", os.environ["PATH"]])
+    session.monkeypatch.setenv("PATH", path)
+    found = hook.find_git()
+    assert os.path.isabs(found)
+    assert Path(found).parent != session.worktree
+    assert session.run("tmp/x") == ""
+
+
 def test_git_environment_variables_are_ignored(session):
     session.monkeypatch.setenv("GIT_DIR", str(session.main / ".git"))
     assert session.run("tmp/x") == ""
@@ -551,6 +578,17 @@ def test_linked_worktree_below_tmp_of_main_checkout_is_denied(session):
     worktree = session.main / "tmp" / "wt"
     git(session.main, "worktree", "add", "-q", "--detach", str(worktree))
     session.assert_denied(make_folder(worktree / "tmp" / "x"))
+
+
+def test_outer_repository_git_cannot_read_is_denied(session):
+    # git also exits with 128 here, but this is not a folder outside git.
+    outer = session.base / "outer"
+    worktree = outer / "tmp" / "wt"
+    git(session.main, "worktree", "add", "-q", "--detach", str(worktree))
+    folder = make_folder(worktree / "tmp" / "x")
+    assert session.run(folder) == ""
+    (outer / ".git").write_text("gitdir: missing\n")
+    session.assert_denied(folder)
 
 
 def test_folder_not_ignored_is_denied(session):
@@ -657,7 +695,14 @@ def test_error_while_walking_is_denied(session):
     session.assert_denied("tmp/x")
 
 
-def test_time_limit_covers_all_targets_of_one_run(session):
+@pytest.mark.parametrize(
+    ("seconds", "allowed", "denied"),
+    [
+        (hook.EXCEPTION_TIMEOUT - 1, ["tmp/x"], ["tmp/x", "tmp/y"]),
+        (hook.EXCEPTION_TIMEOUT, [], ["tmp/x"]),
+    ],
+)
+def test_time_limit_covers_one_run(session, seconds, allowed, denied):
     make_folder(session.worktree / "tmp" / "y")
     assert session.run("tmp/x", "tmp/y") == ""
     now = [0.0]
@@ -665,13 +710,13 @@ def test_time_limit_covers_all_targets_of_one_run(session):
 
     def check(self, path: str) -> bool:
         allowed = real(self, path)
-        now[0] += hook.EXCEPTION_TIMEOUT
+        now[0] += seconds
         return allowed
 
     session.monkeypatch.setattr(hook.time, "monotonic", lambda: now[0])
     session.monkeypatch.setattr(hook.SessionFolders, "_check", check)
-    assert session.run("tmp/x") == ""
-    session.assert_denied("tmp/x", "tmp/y")
+    assert session.run(*allowed) == ""
+    session.assert_denied(*denied)
 
 
 def test_git_that_hangs_is_denied(session, tmp_path):
