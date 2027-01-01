@@ -818,6 +818,11 @@ REMOVE_ITEM_DENIED = [
     "Remove-Item -Recurse full -WhatIf",
     "Remove-Item -Recurse fu*",
     "Remove-Item -Recurse 'full`[1`]'",
+    "Remove-Item -Recurse 'full``[1``]'",
+    "Remove-Item -Recurse 'fu`ll'",
+    "Remove-Item -Recurse [!f]ull",
+    "Set-Location [!f]ull; Remove-Item -Recurse sub",
+    "Set-Location 'full``[1``]'; Remove-Item -Recurse ../full",
     "Remove-Item -Recurse full 2>$null",
     "Remove-Item -Recurse full *> $null",
     'Remove-Item -Recurse "full"-Force',
@@ -1007,6 +1012,49 @@ def test_rm_that_bash_reads_as_the_same_path_is_left_to_bash(
 ):
     command = f"Set-Location $x; rm -r {target}"
     assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Linux has no hidden attribute")
+@pytest.mark.parametrize("tool", TOOLS)
+def test_wildcard_move_does_not_find_hidden_folders(tree, monkeypatch, capsys, tool):
+    for name in ("build-a", "build-b"):
+        make_folder(tree / name / "data")
+    subprocess.run(
+        [shutil.which("attrib"), "+h", str(tree / "build-b")], check=True
+    )
+    for command in (
+        # Only `build-a` counts, so it moves there.
+        "Set-Location build-*; Remove-Item -Recurse data",
+        # Nothing counts, so the move fails.
+        "Set-Location *-b; Remove-Item -Recurse nonexistent",
+        # A hidden folder that is named is found.
+        "Set-Location build-b\\dat*; Remove-Item -Recurse sub",
+    ):
+        assert tool_reason(tree, monkeypatch, capsys, tool, command)
+    command = "Set-Location build-*; Remove-Item -Recurse full"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == ""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Linux does not tell what was linked")
+@pytest.mark.parametrize("tool", TOOLS)
+def test_wildcard_move_counts_a_link_to_a_missing_folder(
+    tree, monkeypatch, capsys, tool
+):
+    (tree / "gone").mkdir()
+    make_link(tree / "link-a", tree / "gone")
+    (tree / "gone").rmdir()
+    (tree / "link-b").mkdir()
+    command = "Set-Location link-*; Remove-Item -Recurse full"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("target", ["full", "sub"])
+def test_question_mark_in_a_move_keeps_every_candidate(
+    tree, monkeypatch, capsys, tool, target
+):
+    command = f"Set-Location ?ull; rm -Recurse {target}"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Drives exist only on Windows")

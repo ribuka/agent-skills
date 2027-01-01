@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -762,6 +763,11 @@ def is_full_path(path: str) -> bool:
     )
 
 
+def has_wildcard(path: str) -> bool:
+    """Tell whether `-Path` reads a path as a pattern, in which backquotes escape."""
+    return "`" in path or glob.has_magic(path)
+
+
 def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
     """Return the paths that a path stands for: itself, and what its wildcards match.
 
@@ -780,15 +786,61 @@ def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
         Paths, which may not exist.
     """
     paths = [os.path.join(cwd or "", path)]
-    if not literal and glob.has_magic(path):
-        # A backquote makes the next character literal.
-        pattern = re.sub(r"`(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
+    if not literal and has_wildcard(path):
+        # A backquote makes the next character literal, and so do two of them.
+        pattern = re.sub(r"`+(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
+        # `[!a]` is `!` or `a` in PowerShell, not "other than `a`".
+        pattern = re.sub(r"\[!([^\]]+)\]", r"[\1!]", pattern)
         pattern = os.path.join(glob.escape(cwd or ""), pattern)
         paths += glob.glob(pattern, include_hidden=True)
     return paths
 
 
-def resolve_location(word: Word, literal: bool, cwd: str | None) -> str | None:
+def attributes(path: str) -> int:
+    """Return the Windows attributes of a file, folder, or link itself."""
+    try:
+        return getattr(os.lstat(path), "st_file_attributes", 0)
+    except OSError:
+        return 0
+
+
+def matching_folders(path: str, cwd: str | None) -> list[str]:
+    """Return the folders that `Set-Location` finds for a path with wildcards.
+
+    Parameters
+    ----------
+    path : str
+        Path from `powershell_path`.
+    cwd : str or None
+        Working directory, or None when the path does not depend on it.
+
+    Returns
+    -------
+    list[str]
+        Folders without duplicates. A hidden folder counts only where the path names
+        it without wildcards, and a link to a missing folder counts too.
+    """
+    names = [name for name in path.split("/") if name]
+    found = []
+    # The first path is the one as written, which a wildcard does not mean.
+    for match in matching_paths(path, False, cwd)[1:]:
+        folder = match.rstrip("/" + os.sep)
+        if not os.path.isdir(folder) and not (
+            attributes(folder) & stat.FILE_ATTRIBUTE_DIRECTORY
+        ):
+            continue
+        for name in reversed(names):
+            if glob.has_magic(name) and (
+                attributes(folder) & stat.FILE_ATTRIBUTE_HIDDEN
+            ):
+                break
+            folder = os.path.dirname(folder)
+        else:
+            found.append(os.path.normpath(match))
+    return list(dict.fromkeys(found))
+
+
+def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | None]:
     """Resolve the directory that `Set-Location` and the like move to.
 
     Parameters
@@ -802,22 +854,25 @@ def resolve_location(word: Word, literal: bool, cwd: str | None) -> str | None:
 
     Returns
     -------
-    str or None
-        The new working directory, or None when it is unknown or does not exist.
-        When a wildcard matches several directories, PowerShell does not move.
+    list[str or None]
+        Every directory it may be in afterwards. None is an unknown one, also when
+        the directory does not exist.
     """
     path = powershell_path(word.text)
     if word.variable or word.expression or word.block or path in (None, "-", "+"):
-        return None
+        return [None]
     if cwd is None and not is_full_path(path):
-        return None
-    paths = matching_paths(path, literal, cwd)
-    if not literal and glob.has_magic(path):
-        del paths[0]  # As written, which a wildcard does not mean.
-    found = [os.path.normpath(p) for p in paths if os.path.isdir(p)]
+        return [None]
+    if literal or not has_wildcard(path):
+        path = os.path.join(cwd or "", path)
+        return [os.path.normpath(path) if os.path.isdir(path) else None]
+    found = matching_folders(path, cwd)
+    if "?" in path:
+        # `?` does not match every character that it matches in Python.
+        return [None, cwd, *found]
     if len(found) > 1:
-        return cwd
-    return found[0] if found else None
+        return [cwd]  # PowerShell moves only when a single folder matches.
+    return found or [None]
 
 
 def move(command: Command, cwds: list[str | None]) -> list[str | None]:
@@ -839,7 +894,7 @@ def move(command: Command, cwds: list[str | None]) -> list[str | None]:
     if command.name in POP_NAMES or len(targets) > 1 or (command.piped and not targets):
         moved = [None]
     elif targets:
-        moved = [resolve_location(*targets[0], cwd) for cwd in cwds]
+        moved = [to for cwd in cwds for to in resolve_location(*targets[0], cwd)]
     else:
         moved = [*cwds, os.path.expanduser("~")]
     return list(dict.fromkeys(moved if command.alone else cwds + moved))
