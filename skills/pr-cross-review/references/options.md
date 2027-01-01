@@ -82,12 +82,15 @@ and tries again. The range is:
 | Review | Range |
 |--------|-------|
 | First review | `<merge base>..<head>` |
+| Re-review without commits after the previous review | `<merge base>..<head>`, read only as far as the previous must findings need it |
 | Re-review, the merge base is an ancestor of the previously reviewed commit (the branch took in no base branch changes since) | `<previously reviewed commit>..<head>` |
 | Re-review, it is not (the branch was rebased onto, or merged, newer base branch commits) | `<merge base>..<head>` |
 | Re-review, git cannot tell (e.g. the previously reviewed commit is not available locally) | `<merge base>..<head>` |
 
 In the last two cases the prompt says that the diff is the whole PR again, and
-why. A re-review without new commits is rejected. A stat git cannot compute is
+why. A re-review without new commits is rejected unless the latest cross-review
+counted at least one must finding (`must=0` and a historical review without
+counts are rejected). A stat git cannot compute is
 written as `(diff stat unavailable)`. A failed GitHub lookup prints `error: failed to fetch the review context for PR
 #<pr>`, and a merge base that is still missing prints `error: failed to find
 the merge base of <base> and <head>`; both exit 2 without launching the
@@ -142,7 +145,7 @@ another result; git older than 2.38 gives `unknown`.
 | Code | Meaning |
 |------|---------|
 | 0 | Review posted (`review-posted: <url>`, `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>` on stdout). When the reviewer posted more than once, the latest comment is reported, the count includes all of them, and a `warning:` line on stderr lists the earlier comment URLs |
-| 1 | Usage/config error, `run-reviewer` skill not found, nested launch from a reviewer, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review, or the reviewer exited without posting |
+| 1 | Usage/config error, `run-reviewer` skill not found, nested launch from a reviewer, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review when it counted no must findings, or the reviewer exited without posting |
 | 2 | GitHub lookup failed (PR head, comment history, or review context) or merge base not found |
 | 124 | Codex hard timeout |
 | 125 | Codex heartbeat timeout (hang suspected) |

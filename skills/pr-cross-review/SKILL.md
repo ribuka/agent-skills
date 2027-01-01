@@ -114,6 +114,12 @@ is no need to read the review comment or to compare commits yourself:
   extra review needs a new approval. Never edit `config.conf` or
   `config.local.conf` to get past the limit on a pull request; those files
   are the user's standing settings.
+- Without commits after the latest review, a re-review runs only while that
+  review has must findings, and covers only those: the reviewer judges from
+  the PR's current title and body, its linked issues, and the code whether
+  each is resolved. So findings fixed only in the PR's description or the
+  Issue need no commit; never add an empty one. It counts toward
+  `MAX_REVIEWS` like any other review.
 - A reviewer cannot launch another review (nested runs are rejected).
 - Never post a review comment by hand with the footer of the reviewer's
   comments: the scripts count reviews by it.
