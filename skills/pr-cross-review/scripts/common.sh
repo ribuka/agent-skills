@@ -448,11 +448,11 @@ xml_attribute() {
 # jq filter for a pull request: one line `<owner>/<repo> <number>` for each issue
 # its body closes with a keyword. GitHub gives its own list of them only in
 # GraphQL, which cloud sessions cannot use, so this reads the body as GitHub does:
-# one reference per keyword, and none in code or HTML comments. The `|` left in
+# one reference per keyword, on the same line, and none in code or HTML comments. The `|` left in
 # their place keeps a keyword from joining a reference after them.
 closing_issues_filter='.base.repo.full_name as $self
     | (.body // "")
-    | gsub("(?s)```.*?```"; "|") | gsub("`[^`\\n]*`"; "|") | gsub("(?s)<!--.*?-->"; "|")
+    | gsub("(?s)```.*?```"; "|") | gsub("``.*?``"; "|") | gsub("`[^`\\n]*`"; "|") | gsub("(?s)<!--.*?-->"; "|")
     | match("\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \\t]+(?:([\\w.-]+/[\\w.-]+)?#|https://github\\.com/([\\w.-]+/[\\w.-]+)/issues/)([1-9][0-9]*)\\b"; "gi")
     | [.captures[].string] | "\(.[0] // .[1] // $self) \(.[2])"'
 

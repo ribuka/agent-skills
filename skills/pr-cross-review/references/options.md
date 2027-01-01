@@ -99,8 +99,8 @@ reviewer.
 **Linked issues** are those the PR's body names right after a closing keyword
 (`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`,
 `resolved`, in any case, with an optional `:`), as `#<n>`,
-`<owner>/<repo>#<n>`, or the issue's URL: one reference per keyword, and none
-in code or HTML comments. A number that is a pull request is skipped; an issue
+`<owner>/<repo>#<n>`, or the issue's URL: one reference per keyword, on the
+same line, and none in code or HTML comments. A number that is a pull request is skipped; an issue
 that cannot be read is a failed lookup. An issue linked only on the PR's page
 is not found.
 

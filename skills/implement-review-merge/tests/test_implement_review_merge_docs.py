@@ -367,7 +367,7 @@ def test_every_merge_command_checks_ci_and_pins_the_head() -> None:
         commands = [line.strip() for line in text.splitlines() if "/merge\"" in line]
         assert len(commands) == (1 if path == STANDALONE_MD else 0), path
         assert all(merge.fullmatch(command) for command in commands), commands
-        assert "gh pr merge" not in text, path
+        assert not re.search(r"\bgh (?:pr|issue|repo)\b", text), path
 
 
 def test_wait_ci_commands_use_options_the_script_has() -> None:

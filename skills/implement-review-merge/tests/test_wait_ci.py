@@ -187,7 +187,19 @@ def test_deadlines(module: ModuleType, world: World, out: Out, given: tuple, cod
     world.looks = [given]
     assert module.main(ARGS) == code
     assert out() == [line]
-    assert world.look_times[-1] == world.clock == end
+    assert world.clock == end
+    assert world.look_times[-1] == end - 10
+
+
+@pytest.mark.parametrize("before,line,end", [
+    (look(), f"ci: timeout after 300s: no checks registered on {HEAD}", 300.0),
+    (look(RUNNING), f"ci: timeout after 1800s: 1 of 1 checks not finished on {HEAD}", 1800.0),
+])
+def test_what_appears_at_the_deadline_is_too_late(module: ModuleType, world: World, out: Out, before: tuple,
+                                                  line: str, end: float) -> None:
+    world.looks = [before] * int(end / 10) + [look(OK)]
+    assert module.main(ARGS) == 2
+    assert out() == [line]
 
 
 def test_the_overall_deadline_also_bounds_registration(module: ModuleType, world: World, out: Out) -> None:
@@ -195,7 +207,7 @@ def test_the_overall_deadline_also_bounds_registration(module: ModuleType, world
     world.looks = [look()]
     assert module.main(ARGS) == 2
     assert out() == [f"ci: timeout after 25s: no checks registered on {HEAD}"]
-    assert world.look_times == [0.0, 10.0, 20.0, 25.0]
+    assert world.look_times == [0.0, 10.0, 20.0]
 
 
 def failure(kind: str) -> object:
@@ -225,6 +237,21 @@ def test_recovered_failures_do_not_add_up(module: ModuleType, world: World) -> N
     assert len(world.look_times) == 6
 
 
+@pytest.mark.parametrize("runs,statuses", [
+    ({}, [status_("ext", "success")]), (None, [status_("ext", "success")]), ([OK], {}), ([OK], None),
+])
+def test_a_list_of_another_type_never_passes(module: ModuleType, world: World, out: Out, runs: object,
+                                             statuses: object) -> None:
+    world.looks = [(HEAD, [runs], [statuses])]
+    assert module.main([*ARGS, "--once"]) == 1
+    assert out()[0].startswith("error: unexpected gh response: ")
+
+
+def test_an_answer_without_pages_never_passes(module: ModuleType, world: World) -> None:
+    world.looks = [(HEAD, [], [[status_("ext", "success")]])]
+    assert module.main([*ARGS, "--once"]) == 1
+
+
 def test_once_does_not_try_again(module: ModuleType, world: World, out: Out) -> None:
     world.looks = [failure("exit"), look(OK)]
     assert module.main([*ARGS, "--once"]) == 1
@@ -238,7 +265,7 @@ def test_a_call_gets_60_seconds_or_the_time_left(module: ModuleType, world: Worl
     assert module.main(ARGS) == 2
     assert world.timeouts[0] == 60
     assert world.timeouts[3] == 55
-    assert all(timeout >= 1 for timeout in world.timeouts)
+    assert min(world.timeouts) == 5
 
 
 def test_gh_not_found(module: ModuleType, world: World, out: Out, monkeypatch: pytest.MonkeyPatch) -> None:

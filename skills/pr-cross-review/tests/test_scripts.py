@@ -2399,6 +2399,9 @@ def test_issue_references_are_fetched_once_and_never_as_pull_requests(tmp_path: 
     ("bugfixes #1, closes#2, closes::#3, closes the issue #4, Closes #5abc, closes #0", []),
     ("`Closes #1` ``` Closes #2 ```\n```text\nCloses #3\n```\n<!-- Closes\nCloses #4 -->\nCloses `x` #5", []),
     ("`code` Closes #1 `code`", ["owner/repo 1"]),
+    ("``a ` Closes #1 `` ``Closes `#2` `` Closes #3", ["owner/repo 3"]),
+    # GitHub does not link a reference on the next line either.
+    ("Closes\n#1 Closes:\n\n#2 Closes:  #3", ["owner/repo 3"]),
 ])
 def test_closing_issues_filter_with_real_jq(body: str | None, refs: list[str]) -> None:
     """Execute the filter that finds the issues a PR body closes."""

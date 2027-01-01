@@ -30,11 +30,18 @@ diagnosed too.
 - The pull request:
   `gh api --method GET "repos/{owner}/{repo}/pulls/<pr>" --jq '{title, body, state, merged, base: .base.sha, head: .head.sha}'`.
 - The body of every issue it closes:
-  `gh api --method GET "repos/{owner}/{repo}/issues/<n>" --jq '{title, body}'`.
-  Those are the issues of this repository that the pull request's body names
-  right after a closing keyword (`Closes #<n>`, `Fixes #<n>`, `Resolves #<n>`,
-  and their other forms; one issue per keyword, and none in code or HTML
-  comments). Without one, the issue is `none`, and
+  `gh api --method GET "repos/{owner}/{repo}/issues/<n>" --jq '{title, body, is_pr: (.pull_request != null)}'`.
+  - Those are the issues that the pull request's body names right after a
+    closing keyword on the same line: `close`, `closes`, `closed`, `fix`,
+    `fixes`, `fixed`, `resolve`, `resolves`, or `resolved`, in any case, with
+    an optional `:`, then `#<n>`, `<owner>/<repo>#<n>`, or the issue's URL. One
+    issue per keyword; ignore code and HTML comments.
+  - Leave out another repository's issues, a number you already have, and a
+    number whose `is_pr` is `true`: never treat a pull request as an issue.
+  - When one cannot be read, stop and report it: diagnose nothing and change
+    nothing (in `prepare`, end with `review-reset: failed <reason>`).
+
+  Without one, the issue is `none`, and
   the pull request's body stands in for the issue below.
 - The review count and limit:
   `bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr>`

@@ -68,7 +68,9 @@ def gh_get(gh: str, endpoint: str, deadline: float, *, pages: bool = False) -> o
     """
     options = ["--paginate", "--slurp", "-f", "per_page=100"] if pages else []
     command = [gh, "api", "--method", "GET", *options, f"repos/{{owner}}/{{repo}}/{endpoint}"]
-    timeout = max(1.0, min(GH_TIMEOUT_SECONDS, deadline - time.monotonic()))
+    timeout = min(GH_TIMEOUT_SECONDS, deadline - time.monotonic())
+    if timeout <= 0:
+        raise PollError(f"gh api {endpoint}: no time left")
     try:
         result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
                                 errors="replace", timeout=timeout)
@@ -85,6 +87,18 @@ def gh_get(gh: str, endpoint: str, deadline: float, *, pages: bool = False) -> o
         raise PollError(f"gh api {endpoint}: invalid JSON: {error}") from None
 
 
+def list_items(pages: object, key: str) -> list[dict]:
+    """Join the lists under key of every page. Anything but lists is an error, never "no checks"."""
+    if not isinstance(pages, list) or not pages:
+        raise TypeError("no pages")
+    items: list[dict] = []
+    for page in pages:
+        if not isinstance(page[key], list):
+            raise TypeError(f"{key} is not a list")
+        items += page[key]
+    return items
+
+
 def read_checks(gh: str, pr: int, head: str, deadline: float) -> Checks:
     """Look at GitHub once. The checks are read only when the head is the expected one."""
     try:
@@ -95,26 +109,26 @@ def read_checks(gh: str, pr: int, head: str, deadline: float) -> Checks:
             return Checks(current)
         states: list[str] = []
         failed: list[str] = []
-        for page in gh_get(gh, f"commits/{head}/check-runs", deadline, pages=True):
-            for run in page["check_runs"]:
-                if run["status"] != "completed":
-                    states.append("pending")
-                elif run["conclusion"] in PASSED_CONCLUSIONS:
-                    states.append("passed")
-                else:
-                    states.append("failed")
-                    failed.append(f"{run['name']} ({run['conclusion']}) {run['details_url'] or 'no URL'}")
+        runs = gh_get(gh, f"commits/{head}/check-runs", deadline, pages=True)
+        for run in list_items(runs, "check_runs"):
+            if run["status"] != "completed":
+                states.append("pending")
+            elif run["conclusion"] in PASSED_CONCLUSIONS:
+                states.append("passed")
+            else:
+                states.append("failed")
+                failed.append(f"{run['name']} ({run['conclusion']}) {run['details_url'] or 'no URL'}")
         # The combined `state` is no use: it is `pending` when there is no status at all.
-        for page in gh_get(gh, f"commits/{head}/status", deadline, pages=True):
-            for status in page["statuses"]:
-                if status["state"] == "pending":
-                    states.append("pending")
-                elif status["state"] == "success":
-                    states.append("passed")
-                else:
-                    states.append("failed")
-                    failed.append(f"{status['context']} ({status['state']}) "
-                                  f"{status['target_url'] or 'no URL'}")
+        statuses = gh_get(gh, f"commits/{head}/status", deadline, pages=True)
+        for status in list_items(statuses, "statuses"):
+            if status["state"] == "pending":
+                states.append("pending")
+            elif status["state"] == "success":
+                states.append("passed")
+            else:
+                states.append("failed")
+                failed.append(f"{status['context']} ({status['state']}) "
+                              f"{status['target_url'] or 'no URL'}")
     except (KeyError, TypeError) as error:
         raise PollError(f"unexpected gh response: {type(error).__name__}: {error}") from None
     return Checks(current, len(states), states.count("pending"), tuple(failed))
@@ -158,7 +172,10 @@ def judge_once(gh: str, pr: int, head: str) -> int:
 
 
 def wait(gh: str, pr: int, head: str, registration_timeout: int, timeout: int) -> int:
-    """Check every POLL_INTERVAL_SECONDS until CI finished or a deadline passed."""
+    """Check every POLL_INTERVAL_SECONDS until CI finished or a deadline passed.
+
+    No check starts at or after the deadline that applies then.
+    """
     start = time.monotonic()
     deadline = start + timeout
     registration_deadline = min(start + registration_timeout, deadline)
@@ -171,7 +188,7 @@ def wait(gh: str, pr: int, head: str, registration_timeout: int, timeout: int) -
             failed_polls = 0
         except PollError:
             failed_polls += 1
-            if failed_polls == MAX_FAILED_POLLS:
+            if failed_polls == MAX_FAILED_POLLS and time.monotonic() < deadline:
                 raise
         else:
             if checks.head == head:
@@ -183,8 +200,8 @@ def wait(gh: str, pr: int, head: str, registration_timeout: int, timeout: int) -
 
         registered = checks is not None and checks.total > 0
         limit = deadline if registered else registration_deadline
-        remaining = limit - time.monotonic()
-        if remaining <= 0:
+        time.sleep(max(0, min(POLL_INTERVAL_SECONDS, limit - time.monotonic())))
+        if time.monotonic() >= limit:
             if checks is not None and checks.head != head:
                 return report_head_changed(head, checks.head)
             elapsed = f"ci: timeout after {limit - start:.0f}s: "
@@ -193,7 +210,6 @@ def wait(gh: str, pr: int, head: str, registration_timeout: int, timeout: int) -
             else:
                 print(f"{elapsed}no checks registered on {head}")
             return EXIT_TIMEOUT
-        time.sleep(min(POLL_INTERVAL_SECONDS, remaining))
 
 
 class ArgumentError(Exception):
