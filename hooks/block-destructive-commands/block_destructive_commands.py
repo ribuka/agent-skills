@@ -268,28 +268,28 @@ class SessionFolders:
         if self.deadline is None:
             self.deadline = time.monotonic() + EXCEPTION_TIMEOUT
         try:
-            # The path that _check judges; dropping `..` from the text could name
-            # another folder when a link comes before it.
-            key = (os.path.realpath(path, strict=True), links)
+            # Resolve links only once, so that the decision is kept for the folder it
+            # was made for, whatever happens to a link meanwhile.
+            folder = os.path.realpath(path, strict=True)
         except OSError:
             return False
+        key = (folder, links)
         if key in self.decided:
             return self.decided[key]
         try:
-            allowed = self._check(path, links)
+            allowed = self._check(Path(folder), links)
             self._remaining()
         except Exception:  # noqa: BLE001 - whatever cannot be determined stays denied
             allowed = False
         self.decided[key] = allowed
         return allowed
 
-    def _check(self, path: str, links: bool) -> bool:
+    def _check(self, folder: Path, links: bool) -> bool:
         if not isinstance(self.transcript_path, str):
             return False
         start = session_start(self.transcript_path)
         if start is None:
             return False
-        folder = Path(os.path.realpath(path, strict=True))
         root = self._linked_worktree(folder)
         return (
             root is not None
@@ -803,16 +803,19 @@ def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | N
     Returns
     -------
     list[str or None]
-        The new working directory. None when it is unknown or does not exist, and
-        every match when a wildcard matches several.
+        The new working directory, or None when it is unknown or does not exist.
+        When a wildcard matches several paths, PowerShell does not move, so the
+        present directory is returned together with the matches.
     """
     path = powershell_path(word.text)
     if word.variable or word.expression or word.block or path in (None, "-", "+"):
         return [None]
     if cwd is None and not is_full_path(path):
         return [None]
-    found = [p for p in matching_paths(path, literal, cwd) if os.path.isdir(p)]
-    return [os.path.normpath(p) for p in found] or [None]
+    paths = matching_paths(path, literal, cwd)
+    found = [os.path.normpath(p) for p in paths if os.path.isdir(p)]
+    # The first path is the one as written.
+    return [cwd, *found] if len(paths) > 2 else found or [None]
 
 
 def move(command: Command, cwds: list[str | None]) -> list[str | None]:
@@ -894,8 +897,9 @@ def check_remove_item(
         if path is None:
             deny(unchecked)
         if cwd is None and not is_full_path(path):
-            # Bash drops a leading backslash, so only this reading sees `\` as a root.
-            if bash_decides and not text.startswith("\\"):
+            # Bash reads `\` and `FileSystem::` differently, so it has not checked a
+            # path that contains them.
+            if bash_decides and path == text:
                 continue
             rules.deny_target(
                 f"The working directory is unknown ({text}). Use an absolute path."

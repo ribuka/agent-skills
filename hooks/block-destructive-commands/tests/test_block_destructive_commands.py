@@ -710,8 +710,8 @@ def test_time_limit_covers_one_run(session, seconds, allowed, denied):
     now = [0.0]
     real = hook.SessionFolders._check
 
-    def check(self, path: str, links: bool) -> bool:
-        allowed = real(self, path, links)
+    def check(self, folder: Path, links: bool) -> bool:
+        allowed = real(self, folder, links)
         now[0] += seconds
         return allowed
 
@@ -845,6 +845,8 @@ REMOVE_ITEM_DENIED = [
     "cd empty || Remove-Item -Recurse full",
     "Set-Location ful*; Remove-Item -Recurse sub",
     "Set-Location f*l*; Remove-Item -Recurse sub",
+    # It matches several paths, so PowerShell stays where it is.
+    "Set-Location f*l*; Remove-Item -Recurse full",
     "Set-Location -LiteralPath ful*; Remove-Item -Recurse nonexistent",
 ]
 
@@ -991,6 +993,16 @@ def test_root_is_denied_in_an_unknown_directory(
     assert tool_reason(tree, monkeypatch, capsys, tool, command)
 
 
+@pytest.mark.parametrize("target", ["full\\sub", "FileSystem::full", "'FileSystem::\\x'"])
+def test_rm_is_left_to_bash_only_when_bash_reads_the_same_path(
+    tree, monkeypatch, capsys, target
+):
+    command = f"Set-Location $x; rm -Recurse -LiteralPath {target}"
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command)
+    command = "Set-Location $x; rm -Recurse nonexistent"
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Drives exist only on Windows")
 @pytest.mark.parametrize("tool", TOOLS)
 def test_root_of_an_unknown_drive_is_denied(tree, monkeypatch, capsys, tool):
@@ -1127,9 +1139,9 @@ def test_both_readings_share_one_decision(session):
     checked = []
     real = hook.SessionFolders._check
 
-    def check(self, path: str, links: bool) -> bool:
-        checked.append(path)
-        return real(self, path, links)
+    def check(self, folder: Path, links: bool) -> bool:
+        checked.append(folder)
+        return real(self, folder, links)
 
     session.monkeypatch.setattr(hook.SessionFolders, "_check", check)
     assert session.run(tool_input={"command": "rm -r tmp/x"}) == ""
@@ -1146,6 +1158,22 @@ def test_decision_is_not_shared_with_a_folder_behind_a_link(session):
     path = os.path.join(str(session.worktree), "tmp", "link", "..", "x")
     is_kept = os.path.realpath(path) == os.path.realpath(kept)
     assert folders.allows(path) == (not is_kept)
+
+
+def test_decision_is_kept_for_the_folder_it_was_made_for(session):
+    kept = make_folder(session.main / "tmp" / "kept")
+    answers = [str(kept), str(session.folder)]
+    real = os.path.realpath
+
+    def realpath(path: str, **options: object) -> str:
+        # A link that another process changes after the first look.
+        is_link = str(path).endswith("changing") and answers
+        return answers.pop(0) if is_link else real(path, **options)
+
+    session.monkeypatch.setattr(hook.os.path, "realpath", realpath)
+    folders = hook.SessionFolders(str(session.claude_log))
+    assert not folders.allows(str(session.worktree / "tmp" / "changing"))
+    assert not folders.allows(str(kept))
 
 
 def crash(*args: object) -> None:
