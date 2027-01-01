@@ -692,24 +692,28 @@ def test_review_script_rejects_unchanged_head(
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
-@pytest.mark.parametrize("must", [1, 10])
-def test_unchanged_head_with_must_findings_is_reviewed(tmp_path: Path, target: str, must: int) -> None:
+@pytest.mark.parametrize(
+    "existing", [(f"{HEAD_COMMIT}!1",), (f"{PREVIOUS_COMMIT}!0", f"{HEAD_COMMIT}!10")], ids=["only review", "later review"]
+)
+def test_unchanged_head_with_must_findings_is_reviewed(
+    tmp_path: Path, target: str, existing: tuple[str, ...]
+) -> None:
     """Must findings can be resolved without a commit: the re-review covers only them, with the PR as it is now."""
     result = run_review_script(
-        tmp_path, target, post_comment=True, existing_review_commits=(f"{PREVIOUS_COMMIT}!0", f"{HEAD_COMMIT}!{must}"),
+        tmp_path, target, post_comment=True, existing_review_commits=existing,
         pr_body="FIXED-BODY", issue_refs="owner/repo 45\n", posted_findings="must=0 optional=0",
     )
 
     assert result.returncode == 0, result.stderr
     assert "review-posted: https://github.com/owner/repo/pull/123#issuecomment-1001\n" in result.stdout
-    assert "review-count: 3/3\nreview-findings: must=0 optional=0\n" in result.stdout
+    assert f"review-count: {len(existing) + 1}/3\nreview-findings: must=0 optional=0\n" in result.stdout
     whole_pr = f"{MERGE_BASE_COMMIT}..{HEAD_COMMIT}"
     for text in (
         "No commit was added after the previous review, so the scope is limited to the must findings of that review.",
         "Do not raise any other finding.",
         f"The whole diff of the PR is `git diff {whole_pr}`; read it only as far as needed",
         "Count only the must findings of the previous review that are still unresolved, and write optional=0.",
-        "FIXED-BODY", "ISSUE-BODY-45", "PREVIOUS-REVIEW-902", f'<diff range="{whole_pr}">',
+        "FIXED-BODY", "ISSUE-BODY-45", f"PREVIOUS-REVIEW-{900 + len(existing)}", f'<diff range="{whole_pr}">',
     ):
         assert text in result.stdout, text
     for text in (
