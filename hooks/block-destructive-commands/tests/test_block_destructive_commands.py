@@ -9,6 +9,9 @@ import importlib.util
 import io
 import json
 import os
+import shutil
+import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +42,15 @@ def run_hook(monkeypatch, capsys, command: str, cwd: str) -> str:
     monkeypatch.setattr(hook.sys, "stdin", stdin)
     hook.main()
     return capsys.readouterr().out
+
+
+def nonempty_reason(word: str) -> str:
+    return (
+        f"Cannot delete a non-empty directory ({word}). rm -r is allowed only for a"
+        " folder below tmp/ of a linked git worktree that git ignores, when the folder"
+        " and everything in it were created after this session started (outside Claude"
+        f" Code, also only when it contains no links). Otherwise: {hook.HOW_TO}"
+    )
 
 
 ALLOWED = [
@@ -228,7 +240,7 @@ def test_crash_reason_asks_to_split_the_command(tree, monkeypatch, capsys):
 def test_nonempty_dir_reason_tells_literal_rewrite(tree, monkeypatch, capsys):
     out = run_hook(monkeypatch, capsys, "rm -rf full", tree.as_posix())
     reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"]
-    assert reason == "Cannot delete a non-empty directory (full). " + hook.HOW_TO
+    assert reason == nonempty_reason("full")
     assert hook.HOW_TO == (
         "List its contents with `find <directory>`,"
         " pass the listed file paths to rm exactly as shown,"
@@ -354,3 +366,347 @@ def test_bash_tool_is_checked(tree, monkeypatch, capsys):
     }
     out = run_tool(monkeypatch, capsys, data)
     assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+START = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
+OLD = START.timestamp() - 1
+
+
+def git(cwd: Path, *args: str) -> None:
+    command = [shutil.which("git"), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*command, *args], cwd=cwd, check=True, capture_output=True)
+
+
+def make_repo(path: Path) -> Path:
+    path.mkdir(parents=True)
+    git(path, "init", "-q")
+    (path / ".gitignore").write_text("tmp/\n")
+    git(path, "add", ".gitignore")
+    git(path, "commit", "-q", "-m", "init")
+    return path
+
+
+def make_link(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(target), str(link))
+    else:
+        link.symlink_to(target, target_is_directory=True)
+
+
+def make_folder(path: Path) -> Path:
+    (path / "sub").mkdir(parents=True)
+    (path / "sub" / "a.txt").write_text("a")
+    return path
+
+
+def write_log(path: Path, *entries: object) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+    return path
+
+
+class Session:
+    """A linked worktree with a session's conversation logs."""
+
+    def __init__(self, base: Path, monkeypatch, capsys) -> None:
+        self.base = base
+        self.monkeypatch = monkeypatch
+        self.capsys = capsys
+        self.main = make_repo(base / "main")
+        self.worktree = base / "wt"
+        git(self.main, "worktree", "add", "-q", str(self.worktree))
+        self.folder = make_folder(self.worktree / "tmp" / "x")
+        entries = [{"type": "summary"}, {"timestamp": START.isoformat()}]
+        self.claude_log = write_log(
+            base / "home/.claude/projects/p/log.jsonl", *entries
+        )
+        self.codex_log = write_log(base / "home/.codex/sessions/log.jsonl", *entries)
+        self.old: set[Path] = set()
+
+    def run(self, *targets: object, **extra: object) -> str:
+        words = [t.as_posix() if isinstance(t, Path) else str(t) for t in targets]
+        data = {
+            "tool_name": "Bash",
+            "tool_input": {"command": "rm -rf " + " ".join(f"'{w}'" for w in words)},
+            "cwd": self.worktree.as_posix(),
+            "transcript_path": str(self.claude_log),
+            **extra,
+        }
+        return run_tool(
+            self.monkeypatch,
+            self.capsys,
+            {k: v for k, v in data.items() if v != "absent"},
+        )
+
+    def assert_denied(self, *targets: object, **extra: object) -> None:
+        decision = json.loads(self.run(*targets, **extra))["hookSpecificOutput"]
+        assert decision["permissionDecision"] == "deny"
+        words = [t.as_posix() if isinstance(t, Path) else str(t) for t in targets]
+        reasons = [nonempty_reason(w) for w in words]
+        assert decision["permissionDecisionReason"] in reasons
+
+
+@pytest.fixture
+def session(tmp_path: Path, monkeypatch, capsys) -> Session:
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    made = Session(tmp_path, monkeypatch, capsys)
+    # Linux, where CI runs, does not report when a file was created.
+    def created_at(path: str) -> float:
+        os.lstat(path)
+        old = {os.path.join(os.path.realpath(p.parent), p.name) for p in made.old}
+        return OLD if path in old else START.timestamp()
+
+    monkeypatch.setattr(hook, "created_at", created_at)
+    return made
+
+
+@pytest.mark.parametrize("log", ["claude_log", "codex_log"])
+def test_folder_made_in_session_is_allowed(session, log):
+    assert session.run("tmp/x", transcript_path=str(getattr(session, log))) == ""
+    assert session.run(session.folder / "sub") == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "bash -c 'rm -rf tmp/x'",
+        "timeout 10 rm -rf tmp/x",
+        "sudo -u root rm -rf tmp/x",
+        "cd tmp && rm -r x",
+        "rm -r tmp/*",
+        "rm -r tmp/{x,y}",
+    ],
+)
+def test_folder_made_in_session_is_allowed_through_other_forms(session, command):
+    make_folder(session.worktree / "tmp" / "y")
+    assert session.run(tool_input={"command": command}) == ""
+
+
+def test_folder_with_link_is_allowed_in_claude_code(session):
+    make_link(session.folder / "link", session.main)
+    # What the link points to is neither checked nor deleted.
+    session.old.add(session.main / ".gitignore")
+    assert session.run("tmp/x") == ""
+
+
+def test_clone_below_tmp_is_judged_by_the_outer_worktree(session):
+    clone = make_repo(session.folder / "clone")
+    make_folder(clone / "tmp" / "y")
+    for target in (session.folder, clone, clone / "tmp", clone / "tmp" / "y"):
+        assert session.run(target) == ""
+
+
+def test_tmp_outside_git_above_the_worktree_is_skipped(tmp_path, session):
+    # On Linux, /tmp makes `/` a candidate; git exits with 128 there.
+    worktree = tmp_path / "tmp" / "wt"
+    git(session.main, "worktree", "add", "-q", "--detach", str(worktree))
+    assert session.run(make_folder(worktree / "tmp" / "x")) == ""
+
+
+def test_tmp_that_is_not_below_a_repository_root_is_skipped(session):
+    worktree = session.main / "sub" / "tmp" / "wt"
+    git(session.main, "worktree", "add", "-q", "--detach", str(worktree))
+    assert session.run(make_folder(worktree / "tmp" / "x")) == ""
+
+
+def test_wildcards_in_the_name_are_literal(session):
+    kept = make_folder(session.worktree / "tmp" / "ab")
+    git(session.worktree, "add", "-f", str(kept))
+    session.assert_denied("tmp/ab")
+    # Tracked but gone, so that only git could still match the names with it.
+    shutil.rmtree(kept)
+    for name in ["a[b]"] if os.name == "nt" else ["a[b]", "a*"]:
+        assert session.run(make_folder(session.worktree / "tmp" / name)) == ""
+
+
+def test_git_environment_variables_are_ignored(session):
+    session.monkeypatch.setenv("GIT_DIR", str(session.main / ".git"))
+    assert session.run("tmp/x") == ""
+
+
+def test_tmp_itself_is_denied(session):
+    session.assert_denied("tmp")
+
+
+def test_folder_outside_tmp_is_denied(session):
+    (session.worktree / ".gitignore").write_text("tmp/\nbuild/\n")
+    make_folder(session.worktree / "build")
+    session.assert_denied("build")
+
+
+def test_path_through_link_out_of_tmp_is_denied(session):
+    make_folder(session.base / "outside" / "y")
+    make_link(session.worktree / "tmp" / "link", session.base / "outside")
+    session.assert_denied("tmp/link/y")
+
+
+def test_main_checkout_is_denied(session):
+    session.assert_denied(make_folder(session.main / "tmp" / "x"))
+
+
+def test_linked_worktree_below_tmp_of_main_checkout_is_denied(session):
+    worktree = session.main / "tmp" / "wt"
+    git(session.main, "worktree", "add", "-q", "--detach", str(worktree))
+    session.assert_denied(make_folder(worktree / "tmp" / "x"))
+
+
+def test_folder_not_ignored_is_denied(session):
+    (session.worktree / ".gitignore").write_text("")
+    session.assert_denied("tmp/x")
+
+
+def test_folder_with_tracked_file_is_denied(session):
+    git(session.worktree, "add", "-f", "tmp/x/sub/a.txt")
+    session.assert_denied("tmp/x")
+
+
+@pytest.mark.parametrize("old", ["tmp/x", "tmp/x/sub", "tmp/x/sub/a.txt", "tmp/x/link"])
+def test_anything_created_before_the_session_is_denied(session, old):
+    make_link(session.folder / "link", session.main)
+    session.old.add(session.worktree / old)
+    session.assert_denied("tmp/x")
+
+
+def test_folder_with_link_is_denied_outside_claude_code(session):
+    make_link(session.folder / "sub" / "link", session.main)
+    session.assert_denied("tmp/x", transcript_path=str(session.codex_log))
+
+
+def test_every_target_must_meet_the_conditions(session):
+    old = make_folder(session.worktree / "tmp" / "old")
+    session.old.add(old)
+    session.assert_denied("tmp/x", "tmp/old")
+    session.assert_denied("tmp/old", "tmp/x")
+
+
+def test_find_delete_is_still_denied(session):
+    out = session.run(tool_input={"command": "find tmp/x -delete"})
+    assert json.loads(out)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("value", ["absent", None, 5, "", "missing.jsonl", "."])
+def test_unreadable_transcript_is_denied(session, value):
+    session.assert_denied("tmp/x", transcript_path=value)
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [{"type": "summary"}, ["timestamp"], {"timestamp": 5}],
+        [{"message": {"timestamp": START.isoformat()}}],
+        [{"timestamp": "2027-01-01T12:00:00"}],
+        [{"timestamp": "yesterday"}],
+        [{"timestamp": "2027-01-01T12:00:00"}, {"timestamp": START.isoformat()}],
+        [{}] * 100 + [{"timestamp": START.isoformat()}],
+    ],
+)
+def test_undecided_start_time_is_denied(session, entries):
+    write_log(session.claude_log, *entries)
+    session.assert_denied("tmp/x")
+
+
+@pytest.mark.parametrize("stamp", ["2027-01-01T12:00:00.000Z", "2027-01-01T21:00:00+09:00"])
+def test_start_time_formats(tmp_path, stamp):
+    log = write_log(tmp_path / "log", *[{}] * 99, {"timestamp": stamp}, {"timestamp": "x"})
+    assert hook.session_start(str(log)) == START.timestamp()
+
+
+def test_line_that_is_not_json_is_skipped(session):
+    log = session.claude_log
+    log.write_text("{broken\n\n" + log.read_text(encoding="utf-8"), encoding="utf-8")
+    assert session.run("tmp/x") == ""
+
+
+def test_unknown_creation_time_is_denied(session):
+    def created_at(path: str) -> float:
+        raise AttributeError("st_birthtime")
+
+    session.monkeypatch.setattr(hook, "created_at", created_at)
+    session.assert_denied("tmp/x")
+
+
+def test_missing_git_is_denied(session):
+    session.monkeypatch.setattr(hook.shutil, "which", lambda name: None)
+    session.assert_denied("tmp/x")
+
+
+@pytest.mark.parametrize("failing", ["rev-parse", "check-ignore", "ls-files"])
+def test_unexpected_git_exit_code_is_denied(session, failing):
+    real = hook.SessionFolders._git
+
+    def run(self, root: Path, *args: str) -> tuple[int, str]:
+        return (3, "") if failing in args else real(self, root, *args)
+
+    session.monkeypatch.setattr(hook.SessionFolders, "_git", run)
+    session.assert_denied("tmp/x")
+
+
+def test_error_while_walking_is_denied(session):
+    real = hook.os.scandir
+
+    def scandir(path: str):
+        if os.path.basename(path) == "sub":
+            raise PermissionError(path)
+        return real(path)
+
+    session.monkeypatch.setattr(hook.os, "scandir", scandir)
+    session.assert_denied("tmp/x")
+
+
+def test_time_limit_covers_all_targets_of_one_run(session):
+    make_folder(session.worktree / "tmp" / "y")
+    assert session.run("tmp/x", "tmp/y") == ""
+    now = [0.0]
+    real = hook.SessionFolders._check
+
+    def check(self, path: str) -> bool:
+        allowed = real(self, path)
+        now[0] += hook.EXCEPTION_TIMEOUT
+        return allowed
+
+    session.monkeypatch.setattr(hook.time, "monotonic", lambda: now[0])
+    session.monkeypatch.setattr(hook.SessionFolders, "_check", check)
+    assert session.run("tmp/x") == ""
+    session.assert_denied("tmp/x", "tmp/y")
+
+
+def test_git_that_hangs_is_denied(session, tmp_path):
+    session.monkeypatch.setattr(hook, "EXCEPTION_TIMEOUT", 0.5)
+    killed = []
+
+    class Hanging:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def communicate(self, timeout: float) -> tuple[bytes, None]:
+            assert 0 < timeout <= 0.5
+            raise subprocess.TimeoutExpired("git", timeout)
+
+        def kill(self) -> None:
+            killed.append(True)
+
+    session.monkeypatch.setattr(hook.subprocess, "Popen", Hanging)
+    session.assert_denied("tmp/x")
+    assert killed
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Linux does not report creation times")
+@pytest.mark.parametrize("log", ["claude_log", "codex_log"])
+def test_real_creation_times(tmp_path, monkeypatch, capsys, log):
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    session = Session(tmp_path, monkeypatch, capsys)
+    if log == "claude_log":
+        make_link(session.folder / "junction", session.main)
+    # An update time before the session, as files taken out of git or an archive have.
+    os.utime(session.folder / "sub" / "a.txt", (0, 0))
+    path = getattr(session, log)
+    now = datetime.now(timezone.utc)
+    write_log(path, {"timestamp": (now - timedelta(hours=1)).isoformat()})
+    assert session.run("tmp/x", transcript_path=str(path)) == ""
+    write_log(path, {"timestamp": (now + timedelta(hours=1)).isoformat()})
+    session.assert_denied("tmp/x", transcript_path=str(path))

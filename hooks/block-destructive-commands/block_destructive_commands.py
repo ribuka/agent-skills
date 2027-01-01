@@ -16,6 +16,17 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 
 Files and empty directories can still be deleted with `rm` and `rmdir`.
 
+`rm -r` of a non-empty directory is allowed only for a folder below `tmp/` of a
+linked git worktree that git ignores, when the folder and everything in it were
+created after the session started (see `SessionFolders`). When any of this cannot
+be determined, the command is denied. Limits of this exception:
+
+- It knows only that a folder was created after the session started, not that this
+  session created it. Files of another session running in the same worktree, or
+  files another task created before an old session was resumed, can be deleted too.
+- It does not protect the only copy of a credential that was created in `tmp/`
+  during the session, or moved there from another drive.
+
 Reads the hook input (JSON) from stdin and prints a deny decision, or nothing.
 Input whose `tool_name` is present and is not `Bash` is not checked.
 """
@@ -24,7 +35,12 @@ import glob
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
+import time
+from datetime import datetime
+from itertools import islice
 from pathlib import Path
 
 # resolve() follows the junction the hook is installed through.
@@ -69,6 +85,188 @@ HOW_TO = (
     " then remove the emptied directories deepest first with rmdir. " + DELETE_RULES
 )
 
+# Seconds to decide on the exception in one hook run; the registered hook times out at 10.
+EXCEPTION_TIMEOUT = 5
+TRANSCRIPT_LINES = 100
+
+
+def session_start(transcript_path: str) -> float | None:
+    """Read when the session started from its conversation log.
+
+    Parameters
+    ----------
+    transcript_path : str
+        Conversation log (JSONL) of Claude Code or Codex.
+
+    Returns
+    -------
+    float or None
+        POSIX time of the first line with a top-level `timestamp` string, or
+        None when there is none or it has no time zone.
+    """
+    with open(transcript_path, "rb") as lines:
+        for line in islice(lines, TRANSCRIPT_LINES):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            timestamp = entry.get("timestamp") if isinstance(entry, dict) else None
+            if isinstance(timestamp, str):
+                start = datetime.fromisoformat(timestamp)
+                return None if start.tzinfo is None else start.timestamp()
+    return None
+
+
+def created_at(path: str) -> float:
+    """Return when a file, folder, or link itself was created.
+
+    Parameters
+    ----------
+    path : str
+        Path, whose last link is not followed.
+
+    Returns
+    -------
+    float
+        POSIX time. Raises AttributeError where the platform does not report it.
+    """
+    return os.lstat(path).st_birthtime
+
+
+class SessionFolders:
+    """Tell which non-empty folders `rm -r` may delete.
+
+    Parameters
+    ----------
+    transcript_path : object
+        `transcript_path` of the hook input, or None when it is absent.
+    """
+
+    def __init__(self, transcript_path: object = None) -> None:
+        self.transcript_path = transcript_path
+        self.deadline: float | None = None
+
+    def allows(self, path: str) -> bool:
+        """Tell whether a folder meets every condition of the exception.
+
+        Parameters
+        ----------
+        path : str
+            Absolute path of a non-empty folder.
+
+        Returns
+        -------
+        bool
+            False also when a condition cannot be determined.
+        """
+        if self.deadline is None:
+            self.deadline = time.monotonic() + EXCEPTION_TIMEOUT
+        try:
+            return self._check(path)
+        except Exception:  # noqa: BLE001 - whatever cannot be determined stays denied
+            return False
+
+    def _check(self, path: str) -> bool:
+        if not isinstance(self.transcript_path, str):
+            return False
+        start = session_start(self.transcript_path)
+        if start is None:
+            return False
+        folder = Path(os.path.realpath(path, strict=True))
+        root = self._linked_worktree(folder)
+        return (
+            root is not None
+            and self._is_untracked(root, folder)
+            and self._is_created_since(start, folder)
+        )
+
+    def _remaining(self) -> float:
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("checking the folder took too long")
+        return remaining
+
+    def _git(self, root: Path, *args: str) -> tuple[int, str]:
+        """Run git in a folder and return its exit code and output."""
+        git = shutil.which("git")
+        if git is None:
+            raise FileNotFoundError("git not found")
+        # GIT_DIR and the like would make git answer for another repository.
+        env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+        process = subprocess.Popen(
+            [git, "-C", str(root), *args],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+        )
+        try:
+            output, _ = process.communicate(timeout=self._remaining())
+        except BaseException:
+            # Unlike subprocess.run, do not wait for the output again: a child
+            # of git that survives the kill could hold it open past the deadline.
+            process.kill()
+            raise
+        return process.returncode, os.fsdecode(output)
+
+    def _linked_worktree(self, folder: Path) -> Path | None:
+        """Return the linked worktree whose `tmp/` contains the folder, if any."""
+        for tmp in reversed(folder.parents):
+            if tmp.name != "tmp":
+                continue
+            root = tmp.parent
+            # Run in the root: below tmp/, git would answer for a clone there.
+            code, output = self._git(
+                root, "rev-parse", "--show-toplevel", "--git-dir", "--git-common-dir"
+            )
+            if code == 128:  # Not a working tree, such as `/` for `/tmp`.
+                continue
+            if code != 0:
+                return None
+            toplevel, git_dir, common_dir = output.splitlines()
+            if not os.path.samefile(toplevel, root):
+                continue
+            # They are the same folder in the main checkout.
+            if os.path.samefile(root / git_dir, root / common_dir):
+                return None
+            return root
+        return None
+
+    def _is_untracked(self, root: Path, folder: Path) -> bool:
+        """Tell whether git ignores the folder and tracks nothing in it."""
+        name = folder.relative_to(root).as_posix()
+        # Without --no-index, check-ignore matches `*` in the name against tracked
+        # files, and it does not support --literal-pathspecs.
+        code, _ = self._git(root, "check-ignore", "-q", "--no-index", "--", name)
+        if code != 0:
+            return False
+        code, output = self._git(
+            root, "--literal-pathspecs", "ls-files", "-z", "--", name
+        )
+        return code == 0 and not output
+
+    def _is_created_since(self, start: float, folder: Path) -> bool:
+        """Tell whether the folder and everything in it were created since a time."""
+        projects = os.path.realpath(os.path.expanduser("~/.claude/projects"))
+        log = Path(os.path.realpath(self.transcript_path, strict=True))
+        # Git Bash's rm, which Claude Code uses, deletes a link and keeps its target.
+        links_allowed = log.is_relative_to(projects)
+        if created_at(str(folder)) < start:
+            return False
+        pending = [str(folder)]
+        while pending:
+            with os.scandir(pending.pop()) as entries:
+                for entry in entries:
+                    self._remaining()
+                    if created_at(entry.path) < start:
+                        return False
+                    if entry.is_symlink() or entry.is_junction():
+                        if not links_allowed:
+                            return False
+                    elif entry.is_dir(follow_symlinks=False):
+                        pending.append(entry.path)
+        return True
+
 
 def scan_raw(text: str) -> None:
     """Deny code that deletes a directory tree with a library call.
@@ -109,7 +307,7 @@ def expand_braces(word: str) -> list[str]:
     ]
 
 
-def check_target(target: str, cwd: str | None) -> None:
+def check_target(target: str, cwd: str | None, folders: SessionFolders) -> None:
     """Deny when a recursive delete target is, or may be, a non-empty directory.
 
     Parameters
@@ -118,6 +316,8 @@ def check_target(target: str, cwd: str | None) -> None:
         Operand of `rm -r`, with quotes removed.
     cwd : str or None
         Working directory, or None when it is unknown.
+    folders : SessionFolders
+        Tells which non-empty directories may be deleted.
     """
     if "$(" not in target:
         target = os.path.expandvars(target)
@@ -138,8 +338,16 @@ def check_target(target: str, cwd: str | None) -> None:
             if os.path.islink(match) or not os.path.isdir(match):
                 continue
             with os.scandir(match) as entries:
-                if next(entries, None) is not None:
-                    deny(f"Cannot delete a non-empty directory ({word}). {HOW_TO}")
+                if next(entries, None) is None:
+                    continue
+            if not folders.allows(match):
+                deny(
+                    f"Cannot delete a non-empty directory ({word})."
+                    " rm -r is allowed only for a folder below tmp/ of a linked git"
+                    " worktree that git ignores, when the folder and everything in it"
+                    " were created after this session started (outside Claude Code,"
+                    f" also only when it contains no links). Otherwise: {HOW_TO}"
+                )
 
 
 def is_recursive_rm(args: list[str]) -> bool:
@@ -165,7 +373,7 @@ def is_recursive_rm(args: list[str]) -> bool:
     return False
 
 
-def check_rm(args: list[str], cwd: str | None) -> None:
+def check_rm(args: list[str], cwd: str | None, folders: SessionFolders) -> None:
     """Check every operand of a recursive `rm`.
 
     Parameters
@@ -174,6 +382,8 @@ def check_rm(args: list[str], cwd: str | None) -> None:
         Arguments after `rm`.
     cwd : str or None
         Working directory, or None when it is unknown.
+    folders : SessionFolders
+        Tells which non-empty directories may be deleted.
     """
     if not is_recursive_rm(args):
         return
@@ -182,7 +392,7 @@ def check_rm(args: list[str], cwd: str | None) -> None:
         if not options_done and arg == "--":
             options_done = True
         elif options_done or not arg.startswith("-") or arg == "-":
-            check_target(arg, cwd)
+            check_target(arg, cwd, folders)
 
 
 def check_find(args: list[str]) -> None:
@@ -314,7 +524,16 @@ def check_git(args: list[str]) -> None:
 
 
 class DestructiveChecks(Checks):
-    """Deny commands that destroy work another task may need."""
+    """Deny commands that destroy work another task may need.
+
+    Parameters
+    ----------
+    folders : SessionFolders
+        Tells which non-empty directories `rm -r` may delete.
+    """
+
+    def __init__(self, folders: SessionFolders) -> None:
+        self.folders = folders
 
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
@@ -324,9 +543,9 @@ class DestructiveChecks(Checks):
             # The wrapper's arguments were not understood; check any rm it may run.
             for i, arg in enumerate(args):
                 if os.path.basename(arg) == "rm":
-                    check_rm(args[i + 1 :], cwd)
+                    check_rm(args[i + 1 :], cwd, self.folders)
         if name == "rm":
-            check_rm(args, cwd)
+            check_rm(args, cwd, self.folders)
         elif name == "find":
             check_find(args)
         elif name == "xargs":
@@ -353,7 +572,7 @@ class DestructiveChecks(Checks):
         scan_raw(text)
 
 
-def check_shell(text: str, cwd: str) -> None:
+def check_shell(text: str, cwd: str, transcript_path: object = None) -> None:
     """Check a whole shell command line.
 
     Parameters
@@ -362,8 +581,11 @@ def check_shell(text: str, cwd: str) -> None:
         Command text as given to the Bash tool.
     cwd : str
         Working directory.
+    transcript_path : object
+        `transcript_path` of the hook input, or None when it is absent.
     """
-    shell_commands.check_shell(text, cwd, [], DestructiveChecks())
+    folders = SessionFolders(transcript_path)
+    shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders))
 
 
 def main() -> None:
@@ -374,7 +596,9 @@ def main() -> None:
         return
     command = (data.get("tool_input") or {}).get("command") or ""
     try:
-        check_shell(command, data.get("cwd") or os.getcwd())
+        check_shell(
+            command, data.get("cwd") or os.getcwd(), data.get("transcript_path")
+        )
     except DeniedError as e:
         reason = str(e)
     except Exception as e:  # noqa: BLE001 - fail closed only for commands that look like deletes
