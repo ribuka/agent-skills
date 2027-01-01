@@ -321,31 +321,49 @@ The only definition of when a must finding may be left unfixed, in every mode.
 The only definition of what to propose for filing as Issues later, and how to
 report it, in every mode. Never create the Issues yourself.
 
-- **What to collect**, only these two kinds:
+- **What to collect:**
   - Valuable optional suggestions from cross-reviews that you did not adopt.
   - Local test failures not caused by the diff (**Local test failures** in
     [Verification](references/verification.md)).
-- **Format** of each candidate, two lines:
+  - Concrete problems you found while implementing, verifying, answering a
+    review, or diagnosing, that this pull request does not fix. A problem you
+    actually found counts even when the Issue's `## Out of scope` excludes
+    fixing it; an item that is only written there does not.
+  - Never leave such a problem only in a free-text note, the pull request's
+    description, or a reply to a review: it also gets a row here.
+  - Unmet or unverified acceptance criteria and declined must findings are not
+    candidates: report them in their own fields.
+- **Format**: one table, one row per candidate:
 
   ```text
-  - <summary> — <review comment URL>
-    起票の価値: <高|中|低>（<one-line reason>）
+  | # | 候補 | 価値 | 理由 | main での確認 | 出どころ |
+  |---|---|---|---|---|---|
+  | 1 | <what goes wrong, or what to change> | <高|中|低|不要> | <one-line reason> | <実行して確認|コードで確認|未確認> | <review comment URL, Issue or PR number, ...> |
   ```
 
-  For a local test failure, the first line is instead the
-  `local test failure: <test ID> — ...` line that
-  [Verification](references/verification.md) defines, with no review comment
-  URL.
-  - Choose `高`, `中`, or `低` from the impact on users, the effort, and any
-    urgency.
-  - When candidates would be done by the same work, add a line saying they can
-    be filed as one Issue (e.g. 「1 と 3 は 1 件にまとめられます」).
+  - Never leave a cell empty or write only `-`. Write `\|` for a `|` inside a
+    cell, and no line breaks.
+  - **価値**: you rate every candidate you report. Choose `高`, `中`, or `低`
+    from the impact on users, the effort, and any urgency. Use `不要` only when
+    you confirmed that nothing is left to file (already fixed, already filed,
+    or the finding was wrong), with the evidence (`<path>:<line>`, an Issue
+    number) in 理由.
+  - **main での確認**: how you checked whether the candidate applies to the
+    latest `origin/main` (before the merge, to the pull request's head for code
+    that only this pull request adds): `実行して確認` when you ran it,
+    `コードで確認` when you read the code or document concerned, `未確認` when
+    you did neither.
+  - For a local test failure, [Verification](references/verification.md)
+    defines 候補 and 出どころ.
+  - When candidates would be done by the same work, add a line below the table
+    saying they can be filed as one Issue (e.g. 「1 と 3 は 1 件にまとめられます」).
 - **Where to report**; only the place differs by mode:
   - Standalone: **起票候補** in the final report, whether the run ended with a
     merge or stopped without one (including to ask the user). With no
     candidates, write `**起票候補**: なし`.
-  - Worker, in both phases: `follow-up candidates:` in `worker_done`. With no
-    candidates, write `follow-up candidates: none`.
+  - Worker, in both phases: `follow-up candidates:` in `worker_done`, with
+    the table from the next line on. With no candidates, write
+    `follow-up candidates: none`.
 
 ## Settings
 

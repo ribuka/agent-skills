@@ -123,8 +123,9 @@ as usual.
 | cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated. In worker mode, report it as a blocker with the reason; in Standalone mode, report it to the user and ask how to proceed, as **Asking the user** in [standalone.md](standalone.md) says. |
 
 Report each follow-up candidate as **Follow-up candidates** in `SKILL.md`
-says, with this as its first line:
+says, with these two cells:
 
 ```text
-local test failure: <test ID> — failed in: <the run that failed, e.g. full suite on branch>; branch alone: <failed|passed>; main alone (<first 7 characters of the main SHA>): <failed|passed>
+候補: local test failure: <test ID>
+出どころ: failed in: <the run that failed, e.g. full suite on branch>; branch alone: <failed|passed>; main alone (<first 7 characters of the main SHA>): <failed|passed>
 ```

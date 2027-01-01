@@ -13,9 +13,13 @@ every other merge condition holds (sync, review, tests, CI).
 
    - **概要**：<残った作業を 1〜2 文で>
    - **起票を提案した理由**：<残った各条件と、満たせなかった・確かめられなかった理由>
+   - **起票の価値**：<高|中|低>（Coordinator の評価: <1 行の理由>）
    ```
 
-2. Record the comment URL, the criteria, the reasons, and the
+   Choose the value yourself from the impact on users, the effort, and any
+   urgency, as far as the handoff shows them.
+
+2. Record the comment URL, the criteria, the reasons, the value, and the
    merge-target head (full SHA) in the Run checkpoint, then merge. Keep
    `Closes #<issue>` in the PR body so the merge closes the original
    Issue; do not change it to `Refs`.
