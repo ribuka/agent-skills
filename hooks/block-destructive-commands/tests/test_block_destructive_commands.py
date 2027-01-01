@@ -757,3 +757,401 @@ def test_real_creation_times(tmp_path, monkeypatch, capsys, log):
     assert session.run("tmp/x", transcript_path=str(path)) == ""
     write_log(path, {"timestamp": (now + timedelta(hours=1)).isoformat()})
     session.assert_denied("tmp/x", transcript_path=str(path))
+
+
+TOOLS = ["Bash", "PowerShell"]
+POWERSHELL_HOW_TO = (
+    "List its contents with `(Get-ChildItem -LiteralPath <directory> -Recurse"
+    " -Force).FullName`, pass the listed file paths literally to `Remove-Item"
+    " -LiteralPath` without -Recurse, then remove the emptied directories deepest first"
+    " the same way. Do not use variables, wildcards, expressions, or pipes for the"
+    " targets, and do not change the directory in the same command."
+)
+UNCHECKED = f"Cannot check the targets of Remove-Item -Recurse. {POWERSHELL_HOW_TO}"
+UNPARSED = (
+    "Stopped because the command could not be parsed"
+    f" and it contains a recursive Remove-Item. {POWERSHELL_HOW_TO}"
+)
+
+
+def tool_reason(tree, monkeypatch, capsys, tool: str, command: str) -> str:
+    """Run the hook as a tool and return the reason, or "" when it is allowed."""
+    data = {
+        "tool_name": tool,
+        "tool_input": {"command": command.replace("<tree>", tree.as_posix())},
+        "cwd": tree.as_posix(),
+    }
+    out = run_tool(monkeypatch, capsys, data)
+    if not out:
+        return ""
+    decision = json.loads(out)["hookSpecificOutput"]
+    assert decision["permissionDecision"] == "deny"
+    assert decision["permissionDecisionReason"].isascii()
+    return decision["permissionDecisionReason"]
+
+
+# Denied for both tools, with the guidance for PowerShell.
+REMOVE_ITEM_DENIED = [
+    "Remove-Item -Recurse -Force full",
+    "Remove-Item -LiteralPath full -Recurse -Force",
+    "Remove-Item -LiteralPath:full -Recurse",
+    "Remove-Item -Path: full -Recurse",
+    "Remove-Item full -rec",
+    "Remove-Item full -Recurse:$true",
+    "Remove-Item full \u2013Recurse",
+    "REMOVE-ITEM full -RECURSE",
+    "ri -r full",
+    "rd -r full",
+    "rmdir -Recurse full",
+    "del -Recurse full",
+    "erase -Recurse full",
+    "Remove-Item -Recurse -- full",
+    "Remove-Item -Recurse empty, full",
+    "Remove-Item -Recurse 'empty','full'",
+    "Remove-Item -Recurse empty,\n  full",
+    "Remove-Item -Recurse full\\sub",
+    "Remove-Item -Recurse <tree>\\full",
+    "Remove-Item -Recurse -ErrorAction SilentlyContinue full",
+    "Remove-Item -Recurse -Filter x full",
+    "Remove-Item -Recurse -p full",
+    "Remove-Item -Recurse -Include *.txt -Path full",
+    "Remove-Item -Recurse full -WhatIf",
+    "Remove-Item -Recurse fu*",
+    "Remove-Item -Recurse 'full`[1`]'",
+    "Remove-Item -Recurse full 2>$null",
+    "Remove-Item -Recurse full *> $null",
+    'Remove-Item -Recurse "full"-Force',
+    "if (Test-Path full) { Remove-Item -LiteralPath full -Recurse }",
+    "if (Test-Path full) {Remove-Item -LiteralPath full -Recurse}",
+    "if ($x) { ls } Remove-Item -Recurse full",
+    "foreach ($i in 1, 2) { Remove-Item -Recurse full }",
+    "foreach ($i in Remove-Item -Recurse full) { $i }",
+    "try { ls } finally { Remove-Item -Recurse full }",
+    "try{ls}finally{Remove-Item -Recurse full}",
+    "& { param($p) Remove-Item $p -Recurse } full",
+    "& Remove-Item -Recurse full",
+    "$x = Remove-Item -Recurse full",
+    "$x=Remove-Item -Recurse full",
+    "return Remove-Item -Recurse full",
+    'echo "$(Remove-Item -Recurse full)"',
+    "@{ a = Remove-Item -Recurse full }",
+    "Remove-Item full `\n  -Recurse",
+    "Remove-Item full `\r\n  -Recurse",
+    "ls\r\nRemove-Item -Recurse full\r\nls",
+    "ls # it's\nRemove-Item -Recurse full",
+    "ls <# ' #>; Remove-Item -Recurse full",
+    "Set-Location full; Remove-Item -Recurse sub",
+    "Push-Location -LiteralPath full; Remove-Item -Recurse sub",
+    "cd empty || Remove-Item -Recurse full",
+]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("command", REMOVE_ITEM_DENIED)
+def test_recursive_remove_item_is_denied(tree, monkeypatch, capsys, tool, command):
+    reason = tool_reason(tree, monkeypatch, capsys, tool, command)
+    assert reason.endswith(POWERSHELL_HOW_TO)
+    assert "`find <directory>`" not in reason
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "target",
+    [
+        "(Join-Path a b)",
+        "-LiteralPath:(Join-Path a b)",
+        "@('a', 'b')",
+        "@targets",
+        "'a'.Trim()",
+        '"a$(ls)"',
+        "{full}",
+        "Registry::x",
+        "Temp:\\x",
+        "HKCU:\\x",
+    ],
+)
+def test_target_that_cannot_be_checked_is_denied(
+    tree, monkeypatch, capsys, tool, target
+):
+    command = f"Remove-Item -Recurse {target}"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == UNCHECKED
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("target", ["$x", "$env:TEMP\\x", '"$x\\y"', "$_", "${x}"])
+def test_variable_target_is_denied(tree, monkeypatch, capsys, tool, target):
+    command = f"Remove-Item -LiteralPath {target} -Recurse -Force"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == (
+        f"Cannot check the delete target ({target.strip(chr(34))})."
+        f" Write the target literally. {POWERSHELL_HOW_TO}"
+    )
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "move", ["Pop-Location", "popd", "cd missing", "cd $x", "cd (ls)", "'full' | cd"]
+)
+def test_relative_target_in_unknown_directory_is_denied(
+    tree, monkeypatch, capsys, tool, move
+):
+    command = f"{move}; Remove-Item -Recurse nonexistent"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command).endswith(
+        "The working directory is unknown (nonexistent). Use an absolute path."
+        f" {POWERSHELL_HOW_TO}"
+    )
+    command = f"{move}; Remove-Item -Recurse <tree>/empty"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == ""
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Get-ChildItem full | Remove-Item -Recurse",
+        "Get-ChildItem full |\n  Remove-Item -Recurse",
+        "Get-ChildItem full\n| Remove-Item -Recurse",
+        "Get-ChildItem full | rm -Recurse",
+    ],
+)
+def test_targets_from_a_pipe_are_denied(tree, monkeypatch, capsys, tool, command):
+    reason = tool_reason(tree, monkeypatch, capsys, tool, command)
+    is_bash_rm = tool == "Bash" and "rm " in command
+    how_to = hook.HOW_TO if is_bash_rm else POWERSHELL_HOW_TO
+    assert reason == UNCHECKED.replace(POWERSHELL_HOW_TO, how_to)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("name", hook.DELETE_NAMES)
+@pytest.mark.parametrize("end", ["-Recurse 'full", "`\n -Recurse `\n 'full"])
+def test_unclosed_quote_is_denied(tree, monkeypatch, capsys, tool, name, end):
+    reason = tool_reason(tree, monkeypatch, capsys, tool, f"{name} {end}")
+    if name == "rm":
+        assert reason.startswith("Stopped because the command could not be parsed")
+        assert reason.endswith(hook.HOW_TO if tool == "Bash" else POWERSHELL_HOW_TO)
+    elif name == "remove-item" and "`" not in end:
+        assert reason.endswith(POWERSHELL_HOW_TO if tool == "PowerShell" else hook.HOW_TO)
+    else:
+        assert reason == UNPARSED
+
+
+# `rm` is an alias in PowerShell and a program in Bash.
+RM_DENIED = [
+    "rm -r full",
+    "rm full -r",
+    "rm -r full\\sub",
+    'rm -r "full\\sub\\"; echo "deleted full\\sub\\"',
+    "Set-Location full; rm -r sub",
+    "(Set-Location full); rm -r sub",
+    "cd full | Out-Null; rm -r sub",
+    "if ($x) { cd full }; rm -r sub",
+    '"$(cd full)"; rm -r sub',
+    "{rm -r full}",
+    "rm -r \\",
+    "rm -r -LiteralPath \\",
+    "rm -r -Force -LiteralPath \\",
+    'rm -r -LiteralPath "\\"',
+]
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("command", RM_DENIED)
+def test_recursive_rm_is_denied(tree, monkeypatch, capsys, tool, command):
+    reason = tool_reason(tree, monkeypatch, capsys, tool, command)
+    assert reason.endswith(hook.HOW_TO if tool == "Bash" else POWERSHELL_HOW_TO)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Remove-Item -Recurse \\",
+        "Get-ChildItem \\\nRemove-Item -Recurse full",
+        "(Set-Location full); Remove-Item -LiteralPath sub -Recurse",
+        "& { Set-Location full }; Remove-Item -LiteralPath sub -Recurse",
+        "Remove-Item -Recurse FileSystem::<tree>/full",
+        "Remove-Item -Recurse Microsoft.PowerShell.Core\\FileSystem::<tree>/full",
+        "Set-Location FileSystem::<tree>/full; Remove-Item -Recurse sub",
+        "Remove-Item -Recurse -Path 'ful[l]'",
+    ],
+)
+def test_paths_are_read_as_powershell_does(tree, monkeypatch, capsys, tool, command):
+    reason = tool_reason(tree, monkeypatch, capsys, tool, command)
+    assert reason.startswith("Cannot delete a non-empty directory")
+    assert reason.endswith(POWERSHELL_HOW_TO)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_wildcard_matches_hidden_folders(tree, monkeypatch, capsys, tool):
+    (tree / "empty" / ".hidden" / "x").mkdir(parents=True)
+    command = "Remove-Item -Recurse empty\\*"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    "command",
+    [
+        "Remove-Item file.txt",
+        "Remove-Item -Recurse file.txt",
+        "Remove-Item -Recurse -Force empty",
+        "Remove-Item -Recurse nonexistent",
+        'Remove-Item -LiteralPath "nonexistent\\" -Recurse',
+        "Remove-Item -Recurse FileSystem::<tree>/empty",
+        "Remove-Item -Recurse -LiteralPath 'ful[l]'",
+        "Remove-Item -Recurse '~nobody'",
+        "Remove-Item full",
+        "Remove-Item -Force $x",
+        "Remove-Item -Recurse",
+        "Remove-Item -Recurse empty -ErrorAction full",
+        "Remove-Item -Recurse empty -ea:full",
+        "Remove-Item -Recurse empty -Exclude full, *.txt",
+        "Remove-Item empty -Recurse 2>full",
+        "Get-ChildItem -Recurse full",
+        "Get-ChildItem -Recurse -File full | Remove-Item",
+        "echo 'Remove-Item -Recurse full'",
+        'echo "Remove-Item -Recurse full"',
+        "echo Remove-Item -Recurse full",
+        "ls # Remove-Item -Recurse full",
+        "cd full; Remove-Item -Recurse nonexistent",
+        "",
+    ],
+)
+def test_harmless_powershell_is_allowed(tree, monkeypatch, capsys, tool, command):
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -r -i \\\n./empty",
+        "rm -rf \\\n./empty",
+        'echo "say \\" Remove-Item -Recurse full"',
+        'echo "say \\"Remove-Item -Recurse full\\" now"',
+        "git commit -F - <<'EOF'\nfix: Remove-Item -Recurse full\nEOF",
+        "(cd full && ls); rm -rf sub",
+        "rm -r empty/{a,b}",
+        "cd $x; rm -r <tree>/empty",
+    ],
+)
+def test_harmless_bash_is_allowed(tree, monkeypatch, capsys, command):
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
+@pytest.mark.parametrize("quote", ["'", '"'])
+def test_here_string_is_text(tree, monkeypatch, capsys, quote):
+    command = f"git commit -m @{quote}\nit's: Remove-Item -Recurse full\n{quote}@"
+    assert tool_reason(tree, monkeypatch, capsys, "PowerShell", command) == ""
+    command += "; Remove-Item -Recurse full"
+    assert tool_reason(tree, monkeypatch, capsys, "PowerShell", command)
+
+
+def test_rm_that_only_powershell_can_split_is_denied(tree, monkeypatch, capsys):
+    command = 'rm -rf full; echo "a\\"'
+    # Bash would run none of it, so `-rf` is not left to the Bash reading.
+    assert not hook.splits_in_bash(command)
+    reason = tool_reason(tree, monkeypatch, capsys, "Bash", command)
+    assert reason == nonempty_reason("full")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf full",
+        "rm --recursive full",
+        "git reset --hard",
+        "if ($x) {git reset --hard}",
+        "if ($x) { ls } else {git reset --hard}",
+        "$x = git stash clear",
+        "ls | xargs rm -r",
+        "find full -delete",
+        "bash -c 'rm -rf full'",
+        "cd full; bash -c 'rm -rf sub'",
+        "python -c \"import shutil; shutil.rmtree('full')\"",
+        "cmd /c rd /s /q full",
+        "git clean -fdx",
+        "ls 'a; npx rimraf full",
+    ],
+)
+def test_powershell_tool_keeps_the_other_checks(tree, monkeypatch, capsys, command):
+    reason = tool_reason(tree, monkeypatch, capsys, "PowerShell", command)
+    assert reason
+    assert hook.HOW_TO not in reason
+
+
+@pytest.mark.parametrize(
+    "command", ["git status", "git commit -m 'git reset --hard'", "rm -Force $x"]
+)
+def test_powershell_tool_allows_other_commands(tree, monkeypatch, capsys, command):
+    assert tool_reason(tree, monkeypatch, capsys, "PowerShell", command) == ""
+
+
+@pytest.mark.parametrize(
+    ("tool", "command", "with_link"),
+    [
+        ("Bash", "rm -r tmp/x", True),
+        ("Bash", "Remove-Item -Recurse tmp/x", False),
+        ("PowerShell", "rm -r tmp/x", False),
+    ],
+)
+def test_links_count_against_the_exception_in_powershell(
+    session, tool, command, with_link
+):
+    call = {"tool_name": tool, "tool_input": {"command": command}}
+    assert session.run(**call) == ""
+    make_link(session.folder / "link", session.main)
+    assert (session.run(**call) == "") == with_link
+
+
+def test_both_readings_share_one_decision(session):
+    checked = []
+    real = hook.SessionFolders._check
+
+    def check(self, path: str, links: bool) -> bool:
+        checked.append(path)
+        return real(self, path, links)
+
+    session.monkeypatch.setattr(hook.SessionFolders, "_check", check)
+    assert session.run(tool_input={"command": "rm -r tmp/x"}) == ""
+    assert len(checked) == 1
+
+
+def crash(*args: object) -> None:
+    raise IndexError("list index out of range")
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("name", hook.DELETE_NAMES)
+@pytest.mark.parametrize("end", ["-Recurse full", "full `\n  -Recurse"])
+def test_crash_of_the_powershell_reading_denies_deletes(
+    tree, monkeypatch, capsys, tool, name, end
+):
+    monkeypatch.setattr(hook, "check_powershell", crash)
+    reason = tool_reason(tree, monkeypatch, capsys, tool, f"{name} {end}")
+    if tool == "Bash" and f"{name} {end}" == "rm -Recurse full":
+        assert reason == nonempty_reason("full")
+    else:
+        assert reason.startswith("Stopped because the hook could not parse the command")
+    assert tool_reason(tree, monkeypatch, capsys, tool, "ls full") == ""
+
+
+def test_crash_of_the_powershell_reading_denies_risky_commands(
+    tree, monkeypatch, capsys
+):
+    monkeypatch.setattr(hook, "check_powershell", crash)
+    assert tool_reason(tree, monkeypatch, capsys, "PowerShell", "git status")
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", "git status") == ""
+
+
+def test_crash_of_the_bash_reading_leaves_the_powershell_reading(
+    tree, monkeypatch, capsys
+):
+    monkeypatch.setattr(hook, "check_shell", crash)
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", "ri -Recurse full")
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", "ri -Recurse 'full")
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", "ls 'full") == ""
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_deeply_nested_command_is_denied(tree, monkeypatch, capsys, tool):
+    command = "(" * 5000 + "ri -Recurse full" + ")" * 5000
+    assert tool_reason(tree, monkeypatch, capsys, tool, command)
