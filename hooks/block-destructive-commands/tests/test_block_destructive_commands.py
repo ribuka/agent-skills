@@ -987,6 +987,8 @@ def test_allowed_with_line_continuations(
         ("rm -Recurse -Force full", "full"),
         ("if ($x) {rm -r full}", "full"),
         ("Set-Location full; rm -r sub", "sub"),
+        ("cd full | Out-Null; rm -r sub", "sub"),
+        ("(cd full); Write-Host ok; rm -r sub", "sub"),
         ("Set-Location full\\sub; rm -r ..\\sub", "../sub"),
     ],
 )
@@ -1002,6 +1004,10 @@ def test_rm_in_powershell_is_denied(tree, monkeypatch, capsys, tool, command, wo
         "(cd full && ls); rm -rf sub",
         "(cd $unset_folder && ls); rm -rf nonexistent",
         "cd full | cat; rm -rf sub",
+        "(cd full && ls); rm -rf sub; echo 'Remove-Item -Recurse'",
+        "(cd full && ls); rm -rf sub; pwsh -c 'Get-Item empty'",
+        'echo "say \\" Remove-Item -Recurse full"',
+        'echo "say \\" ; Remove-Item -Recurse full ; \\" now"',
         'echo "say \\"Remove-Item -Recurse full\\" now; or \\"rm -r full\\""',
     ],
 )

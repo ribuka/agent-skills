@@ -63,11 +63,16 @@ from shell_commands import (  # noqa: E402
     Checks,
     DeniedError,
     deny,
+    mark_substitutions,
     parenthesis_end,
     print_denial,
     resolve_dir,
+    split_commands,
     split_git,
+    split_heredocs,
+    strip_prefix,
     to_native,
+    tokenize,
 )
 
 ASK_USER = " If it is really needed, ask the user to run it."
@@ -119,9 +124,12 @@ RECURSIVE_REMOVE_ITEM = re.compile(
     r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\b",
     re.IGNORECASE,
 )
-POWERSHELL_MOVE = re.compile(
-    r"(?<![\w-])(?:set-location|push-location|pop-location|sl|chdir)(?![\w-])",
-    re.IGNORECASE,
+# Names of commands that only PowerShell has, such as `Out-Null`.
+CMDLET = re.compile(
+    r"(?:add|clear|compare|compress|convert|convertfrom|convertto|copy|expand|export"
+    r"|foreach|format|get|import|invoke|join|measure|move|new|out|pop|push|read|remove"
+    r"|rename|resolve|select|set|sort|split|start|stop|tee|test|unblock|update|wait"
+    r"|where|write)-[a-z]+|gci|sl|chdir"
 )
 FILE_SYSTEM = re.compile(
     r"^(?:Microsoft\.PowerShell\.Core[\\/])?FileSystem::", re.IGNORECASE
@@ -420,8 +428,7 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
         Command text without heredoc bodies.
     backslash_escapes : bool
         True when the text may be for Bash, where `\\"` inside double quotes does
-        not close them. It is still read as the end of a path (`"tmp\\"`) when it is
-        the first one in the quotes and a word can end after it.
+        not close them.
 
     Returns
     -------
@@ -433,7 +440,6 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
     reader = -1  # The command that is known to be one of READS_ARGUMENTS.
     blocks: list[bool] = []  # For each open script block, whether it may not run.
     quote = ""
-    escaped = False  # Whether the double quotes contain `\"`.
     i = 0
     while i < len(text):
         c, following = text[i], text[i + 1 : i + 2]
@@ -459,18 +465,8 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
                 out.append("\"'\"'\"" if following == '"' else following)
                 i += 2
             elif c == "\\":
-                closes = (
-                    following == '"'
-                    and not escaped
-                    and (i + 2 == len(text) or text[i + 2] in " \t\r\n,;|&)}")
-                )
-                if backslash_escapes and not closes:
-                    escaped |= following == '"'
-                    out.append(c + following)
-                    i += 2
-                else:
-                    out.append("/")
-                    i += 1
+                out.append(c + following if backslash_escapes else "/")
+                i += 2 if backslash_escapes else 1
             else:
                 if c == '"':
                     quote = ""
@@ -491,7 +487,7 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
             out.append(" ")
             i = comment.end()
         elif c in "'\"":
-            quote, escaped = c, False
+            quote = c
             out.append(c)
             i += 1
         elif c == "\\":
@@ -691,22 +687,6 @@ def is_recursive_rm(args: list[str]) -> bool:
     return False
 
 
-def has_recursive_remove_item(text: str) -> bool:
-    """Tell whether a text seems to contain `Remove-Item -Recurse` or an alias.
-
-    Parameters
-    ----------
-    text : str
-        Command text, which may not be valid.
-
-    Returns
-    -------
-    bool
-        True when both are in one command.
-    """
-    return bool(RECURSIVE_REMOVE_ITEM.search(LINE_CONTINUATION.sub(" ", text)))
-
-
 def file_system_path(path: str) -> str:
     """Turn a path of PowerShell into one that the other functions resolve.
 
@@ -768,6 +748,39 @@ def parse_cmdlet(args: list[str]) -> tuple[bool, list[tuple[str, bool]]]:
         for p in path.split(COMMA)
         if p
     ]
+
+
+def is_powershell(text: str) -> bool:
+    """Tell whether a command line surely is for PowerShell.
+
+    Parameters
+    ----------
+    text : str
+        Command text as given to the tool.
+
+    Returns
+    -------
+    bool
+        True when it runs a command that only PowerShell has. Text inside quotes
+        and the commands of a nested shell do not count.
+    """
+    text = split_heredocs(text, [])
+    # When `\\"` ends a path ("tmp\\"), the quotes are closed only without escapes.
+    for backslash_escapes in (True, False):
+        marked, _ = mark_substitutions(read_powershell(text, backslash_escapes))
+        try:
+            items = split_commands(tokenize(marked))
+        except ValueError:
+            continue
+        for item in items:
+            command = strip_prefix(item)[0] if isinstance(item, list) else []
+            name = command[0].lower() if command else ""
+            if CMDLET.fullmatch(name) or (
+                name in REMOVE_ITEM and parse_cmdlet(command[1:])[0]
+            ):
+                return True
+        return False
+    return False
 
 
 def check_remove_item(
@@ -1023,18 +1036,21 @@ class PowerShellChecks(DestructiveChecks):
     certain : bool
         False when the command may be for Bash, so that `DestructiveChecks` reads it
         as well.
+    bash_rules : bool
+        True to keep Bash's rules where the shells contradict each other: escapes
+        inside double quotes, and `cd` in a pipeline or `(...)`.
     """
 
-    def __init__(self, folders: SessionFolders, certain: bool) -> None:
+    def __init__(
+        self, folders: SessionFolders, certain: bool, bash_rules: bool
+    ) -> None:
         super().__init__(folders)
         self.certain = certain
-        self.subshells = not certain
+        self.subshells = bash_rules
 
     def rewrite(self, text: str) -> str:
         """Turn PowerShell's syntax into that of Bash."""
-        if POWERSHELL_MOVE.search(text) or has_recursive_remove_item(text):
-            self.subshells = False  # Bash has none of these commands.
-        return read_powershell(text, backslash_escapes=not self.certain)
+        return read_powershell(text, backslash_escapes=self.subshells)
 
     def move(
         self, name: str, args: list[str], cwd: str | None
@@ -1067,7 +1083,7 @@ class PowerShellChecks(DestructiveChecks):
 
     def unparsed(self, text: str) -> None:
         """Check a command line that could not be split into words."""
-        if has_recursive_remove_item(text):
+        if RECURSIVE_REMOVE_ITEM.search(LINE_CONTINUATION.sub(" ", text)):
             deny(
                 "Stopped because the command could not be parsed"
                 f" and it contains a recursive Remove-Item. {POWERSHELL_HOW_TO}"
@@ -1096,7 +1112,8 @@ def check_shell(
     folders = SessionFolders(transcript_path)
     if not powershell:
         shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders))
-    checks = PowerShellChecks(folders, certain=powershell)
+    bash_rules = not powershell and not is_powershell(text)
+    checks = PowerShellChecks(folders, powershell, bash_rules)
     shell_commands.check_shell(text, cwd, [], checks)
 
 
