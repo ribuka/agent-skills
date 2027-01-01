@@ -101,7 +101,7 @@ HOW_TO = (
 
 POWERSHELL_HOW_TO = (
     "List its contents with"
-    " `Get-ChildItem -LiteralPath <directory> -Recurse -Force -Name`,"
+    " `(Get-ChildItem -LiteralPath <directory> -Recurse -Force).FullName`,"
     " pass the listed file paths literally to `Remove-Item -LiteralPath` without"
     " -Recurse, then remove the emptied directories deepest first the same way."
     " Do not use variables, wildcards, expressions, or pipes for the targets,"
@@ -119,6 +119,15 @@ RECURSIVE_REMOVE_ITEM = re.compile(
     r"\s-r(?:e(?:c(?:u(?:r(?:se?)?)?)?)?)?\b",
     re.IGNORECASE,
 )
+POWERSHELL_MOVE = re.compile(
+    r"(?<![\w-])(?:set-location|push-location|pop-location|sl|chdir)(?![\w-])",
+    re.IGNORECASE,
+)
+FILE_SYSTEM = re.compile(
+    r"^(?:Microsoft\.PowerShell\.Core[\\/])?FileSystem::", re.IGNORECASE
+)
+# Another provider (`Registry::x`) or a named drive (`Temp:/x`), not a drive letter.
+OTHER_PROVIDER = re.compile(r"::|^\w{2,}:")
 LINE_CONTINUATION = re.compile(r"`\r?\n")
 HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.DOTALL)
 BLOCK_COMMENT = re.compile(r"<#.*?#>", re.DOTALL)
@@ -411,7 +420,8 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
         Command text without heredoc bodies.
     backslash_escapes : bool
         True when the text may be for Bash, where `\\"` inside double quotes does
-        not close them.
+        not close them. It is still read as the end of a path (`"tmp\\"`) when it is
+        the first one in the quotes and a word can end after it.
 
     Returns
     -------
@@ -423,6 +433,7 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
     reader = -1  # The command that is known to be one of READS_ARGUMENTS.
     blocks: list[bool] = []  # For each open script block, whether it may not run.
     quote = ""
+    escaped = False  # Whether the double quotes contain `\"`.
     i = 0
     while i < len(text):
         c, following = text[i], text[i + 1 : i + 2]
@@ -448,8 +459,18 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
                 out.append("\"'\"'\"" if following == '"' else following)
                 i += 2
             elif c == "\\":
-                out.append(c + following if backslash_escapes else "/")
-                i += 2 if backslash_escapes else 1
+                closes = (
+                    following == '"'
+                    and not escaped
+                    and (i + 2 == len(text) or text[i + 2] in " \t\r\n,;|&)}")
+                )
+                if backslash_escapes and not closes:
+                    escaped |= following == '"'
+                    out.append(c + following)
+                    i += 2
+                else:
+                    out.append("/")
+                    i += 1
             else:
                 if c == '"':
                     quote = ""
@@ -470,7 +491,7 @@ def read_powershell(text: str, backslash_escapes: bool) -> str:
             out.append(" ")
             i = comment.end()
         elif c in "'\"":
-            quote = c
+            quote, escaped = c, False
             out.append(c)
             i += 1
         elif c == "\\":
@@ -585,7 +606,11 @@ def expand_braces(word: str) -> list[str]:
 
 
 def check_target(
-    target: str, cwd: str | None, folders: SessionFolders, powershell: bool = False
+    target: str,
+    cwd: str | None,
+    folders: SessionFolders,
+    powershell: bool = False,
+    wildcards: bool = True,
 ) -> None:
     """Deny when a recursive delete target is, or may be, a non-empty directory.
 
@@ -599,6 +624,8 @@ def check_target(
         Tells which non-empty directories may be deleted.
     powershell : bool
         True when PowerShell deletes the target.
+    wildcards : bool
+        False when the command does not expand wildcards in the target.
     """
     how_to = POWERSHELL_HOW_TO if powershell else HOW_TO
     advice = f" {how_to}" if powershell else ""
@@ -621,7 +648,9 @@ def check_target(
         # Quotes are already removed, so also check the literal path (`rm -rf 'a[1]'`).
         # A wildcard of PowerShell also matches names that start with a dot.
         matches = (
-            glob.glob(path, include_hidden=powershell) if glob.has_magic(path) else []
+            glob.glob(path, include_hidden=powershell)
+            if wildcards and glob.has_magic(path)
+            else []
         )
         for match in [path, *matches]:
             if os.path.islink(match) or not os.path.isdir(match):
@@ -662,7 +691,39 @@ def is_recursive_rm(args: list[str]) -> bool:
     return False
 
 
-def parse_cmdlet(args: list[str]) -> tuple[bool, list[str]]:
+def has_recursive_remove_item(text: str) -> bool:
+    """Tell whether a text seems to contain `Remove-Item -Recurse` or an alias.
+
+    Parameters
+    ----------
+    text : str
+        Command text, which may not be valid.
+
+    Returns
+    -------
+    bool
+        True when both are in one command.
+    """
+    return bool(RECURSIVE_REMOVE_ITEM.search(LINE_CONTINUATION.sub(" ", text)))
+
+
+def file_system_path(path: str) -> str:
+    """Turn a path of PowerShell into one that the other functions resolve.
+
+    Parameters
+    ----------
+    path : str
+        Path as written in the command, with quotes removed.
+
+    Returns
+    -------
+    str
+        The path separated by `/`, without the name of the file system provider.
+    """
+    return FILE_SYSTEM.sub("", path).replace("\\", "/")
+
+
+def parse_cmdlet(args: list[str]) -> tuple[bool, list[tuple[str, bool]]]:
     """Read the arguments of Remove-Item or Set-Location.
 
     Parameters
@@ -672,9 +733,11 @@ def parse_cmdlet(args: list[str]) -> tuple[bool, list[str]]:
 
     Returns
     -------
-    tuple[bool, list[str]]
+    tuple[bool, list[tuple[str, bool]]]
         Whether `-Recurse` is among them, and the paths: positional arguments and
-        the values of `-Path` and `-LiteralPath`, one for each array element.
+        the values of `-Path` and `-LiteralPath`, one for each array element, with
+        whether wildcards in it are expanded (not for `-LiteralPath`). `\\` is
+        replaced with `/`, and the name of the file system provider is removed.
     """
     recursive = False
     paths = []
@@ -686,7 +749,7 @@ def parse_cmdlet(args: list[str]) -> tuple[bool, list[str]]:
         option = re.fullmatch(r"[-\u2013-\u2015]([a-zA-Z]+)(:?)(.*)", arg, re.DOTALL)
         if option is None:
             if arg != "--":
-                paths.append(arg)
+                paths.append((arg, True))
             continue
         name, colon, value = option[1].lower(), option[2], option[3]
         names = SWITCHES + VALUE_PARAMETERS
@@ -698,8 +761,13 @@ def parse_cmdlet(args: list[str]) -> tuple[bool, list[str]]:
             value = args[i]
             i += 1
         if name in PATH_PARAMETERS:
-            paths.append(value)
-    return recursive, [p for path in paths for p in path.split(COMMA) if p]
+            paths.append((value, name == "path"))
+    return recursive, [
+        (file_system_path(p), wildcards)
+        for path, wildcards in paths
+        for p in path.split(COMMA)
+        if p
+    ]
 
 
 def check_remove_item(
@@ -721,13 +789,16 @@ def check_remove_item(
         return
     # `@name` passes the elements of a variable.
     if not targets or any(
-        re.search(SUBST_MARKER, t) or re.fullmatch(r"@\w+", t) for t in targets
+        re.search(SUBST_MARKER, t)
+        or re.fullmatch(r"@\w+", t)
+        or ("$" not in t and OTHER_PROVIDER.search(t))
+        for t, _ in targets
     ):
         deny(
             f"Cannot check the targets of Remove-Item -Recurse. {POWERSHELL_HOW_TO}"
         )
-    for target in targets:
-        check_target(target.replace("\\", "/"), cwd, folders, powershell=True)
+    for target, wildcards in targets:
+        check_target(target, cwd, folders, True, wildcards)
 
 
 def check_rm(args: list[str], cwd: str | None, folders: SessionFolders) -> None:
@@ -903,7 +974,7 @@ class DestructiveChecks(Checks):
         # Bash's rules drop `\` from the path, so it may name another directory;
         # `PowerShellChecks` decides then.
         _, paths = parse_cmdlet(args)
-        return True, resolve_dir(paths[0], cwd) or cwd if paths else cwd
+        return True, resolve_dir(paths[0][0], cwd) or cwd if paths else cwd
 
     def command(
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
@@ -957,10 +1028,12 @@ class PowerShellChecks(DestructiveChecks):
     def __init__(self, folders: SessionFolders, certain: bool) -> None:
         super().__init__(folders)
         self.certain = certain
-        self.subshells = False
+        self.subshells = not certain
 
     def rewrite(self, text: str) -> str:
         """Turn PowerShell's syntax into that of Bash."""
+        if POWERSHELL_MOVE.search(text) or has_recursive_remove_item(text):
+            self.subshells = False  # Bash has none of these commands.
         return read_powershell(text, backslash_escapes=not self.certain)
 
     def move(
@@ -971,7 +1044,7 @@ class PowerShellChecks(DestructiveChecks):
             return super().move(name, args, cwd)
         _, paths = parse_cmdlet(args)
         if paths:
-            return True, resolve_dir(paths[0].replace("\\", "/"), cwd)
+            return True, resolve_dir(paths[0][0], cwd)
         if name == "cd":
             return super().move(name, [], cwd)
         return True, cwd if name == "push-location" else None
@@ -980,21 +1053,21 @@ class PowerShellChecks(DestructiveChecks):
         self, name: str, args: list[str], cwd: str | None, wrapped: bool
     ) -> None:
         """Check one simple command."""
-        if name in REMOVE_ITEM:
+        if name in REMOVE_ITEM or (
+            name == "rm" and self.certain and parse_cmdlet(args)[0]
+        ):
             check_remove_item(args, cwd, self.folders)
             return
         words = [arg.replace(COMMA, ",") for arg in args]
         if name == "rm":
             # Whether `a, b` is an array depends on the shell, so check both readings.
             words += [e for a in args if COMMA in a for e in a.split(COMMA) if e]
-            words = [w.replace("\\", "/") for w in words]
+            words = [file_system_path(w) for w in words]
         super().command(name, words, cwd, wrapped)
-        if name == "rm" and self.certain:
-            check_remove_item(args, cwd, self.folders)
 
     def unparsed(self, text: str) -> None:
         """Check a command line that could not be split into words."""
-        if RECURSIVE_REMOVE_ITEM.search(LINE_CONTINUATION.sub(" ", text)):
+        if has_recursive_remove_item(text):
             deny(
                 "Stopped because the command could not be parsed"
                 f" and it contains a recursive Remove-Item. {POWERSHELL_HOW_TO}"

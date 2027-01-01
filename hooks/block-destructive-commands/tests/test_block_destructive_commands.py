@@ -849,6 +849,23 @@ REMOVE_ITEM_DENIED = [
     ("Remove-Item -Recurse C#app", full("C#app")),
     ("Remove-Item -Recurse dot\\*", full("dot/*")),
     ("pwsh -c {ri -r full}", full("full")),
+    ("(Set-Location full); Remove-Item -Recurse sub", full("sub")),
+    ("(cd full); Remove-Item -Recurse sub", full("sub")),
+    ("(cd full); Remove-Item `\n -Recurse sub", full("sub")),
+    ("(Set-Location full); Remove-Item -Recurse empty, full", full("full")),
+    ("Remove-Item -LiteralPath 'FileSystem::<tree>/full' -Recurse", full("<tree>/full")),
+    ("Remove-Item filesystem::full\\sub -Recurse", full("full/sub")),
+    (
+        "Remove-Item Microsoft.PowerShell.Core\\FileSystem::full -Recurse",
+        full("full"),
+    ),
+    ("Set-Location FileSystem::full; Remove-Item -Recurse sub", full("sub")),
+    ("Remove-Item -Recurse Registry::HKCU\\x", UNCHECKED),
+    ("Remove-Item -Recurse Temp:\\x", UNCHECKED),
+    ('Remove-Item -Recurse "full\\"', full("full/")),
+    ('Remove-Item "full\\" -Recurse; Write-Host "a\\"', full("full/")),
+    ('Remove-Item "empty\\","full\\" -Recurse', full("full/")),
+    ("Remove-Item -Path 'ful[l]' -Recurse", full("ful[l]")),
     ("Pop-Location; Remove-Item -Recurse nonexistent", unknown_cwd("nonexistent")),
     ("Set-Location $x; Remove-Item -Recurse nonexistent", unknown_cwd("nonexistent")),
     ("try { Set-Location empty } catch { }; Remove-Item -Recurse full", full("full")),
@@ -887,6 +904,7 @@ def test_remove_item_is_denied(tree, monkeypatch, capsys, tool, command, reason)
     for name in ("a b/x", "it's/x", "C#app/x", "dot/.git/x"):
         (tree / name).mkdir(parents=True)
     out = run_as(monkeypatch, capsys, tree, tool, command)
+    reason = reason.replace("<tree>", tree.as_posix())
     assert denial(out) == f"{reason} {hook.POWERSHELL_HOW_TO}"
 
 
@@ -909,6 +927,7 @@ POWERSHELL_ALLOWED = [
     "Remove-Item empty -Recurse -ea full",
     "Remove-Item empty -Recurse -Exclude empty, full -Filter full",
     "Get-ChildItem -Recurse full",
+    "(Get-ChildItem -LiteralPath full -Recurse -Force).FullName",
     "Get-ChildItem full -Recurse | Where-Object { $_.Name -eq 'ri' }",
     "Write-Output 'Remove-Item -Recurse full'",
     'Write-Output "Remove-Item -Recurse full"',
@@ -922,6 +941,11 @@ POWERSHELL_ALLOWED = [
     "Remove-Item `\n  -Recurse `\n  empty",
     "# Remove-Item -Recurse full",
     "Set-Location full\\sub; rm -r nonexistent",
+    'Remove-Item -LiteralPath "nonexistent\\" -Recurse',
+    'Remove-Item "empty\\" -Recurse; Write-Host "a\\"',
+    "Remove-Item -LiteralPath 'ful[l]' -Recurse",
+    "Remove-Item -lp 'fu*' -Recurse",
+    "Remove-Item -Recurse FileSystem::empty",
 ]
 
 
@@ -972,6 +996,19 @@ def test_rm_in_powershell_is_denied(tree, monkeypatch, capsys, tool, command, wo
     assert reason == f"{full(word)} {how_to}"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "(cd full && ls); rm -rf sub",
+        "(cd $unset_folder && ls); rm -rf nonexistent",
+        "cd full | cat; rm -rf sub",
+        'echo "say \\"Remove-Item -Recurse full\\" now; or \\"rm -r full\\""',
+    ],
+)
+def test_bash_keeps_its_own_rules(tree, monkeypatch, capsys, command):
+    assert run_as(monkeypatch, capsys, tree, "Bash", command) == ""
+
+
 @pytest.mark.parametrize("command", ["rm \\\n -rf nonexistent", "rm -rf \\\n empty"])
 def test_bash_line_continuation_is_not_a_folder(tree, monkeypatch, capsys, command):
     assert run_as(monkeypatch, capsys, tree, "Bash", command) == ""
@@ -980,6 +1017,17 @@ def test_bash_line_continuation_is_not_a_folder(tree, monkeypatch, capsys, comma
 def test_rm_after_set_location_to_empty_folder_is_allowed(tree, monkeypatch, capsys):
     command = "Set-Location empty; rm -r full"
     assert run_as(monkeypatch, capsys, tree, "Bash", command) == ""
+
+
+def test_powershell_guidance_tells_absolute_paths():
+    assert hook.POWERSHELL_HOW_TO == (
+        "List its contents with"
+        " `(Get-ChildItem -LiteralPath <directory> -Recurse -Force).FullName`,"
+        " pass the listed file paths literally to `Remove-Item -LiteralPath` without"
+        " -Recurse, then remove the emptied directories deepest first the same way."
+        " Do not use variables, wildcards, expressions, or pipes for the targets,"
+        " and do not change the directory in the same command."
+    )
 
 
 def test_rm_from_pipe_is_denied_in_powershell_tool(tree, monkeypatch, capsys):

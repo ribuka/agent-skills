@@ -142,8 +142,8 @@ class Checks:
         the programs do. False keeps the decisions that
         block-destructive-commands made before the parser was shared.
     subshells : bool
-        True when the parts of a pipeline cannot change the directory of the
-        commands after it, as in Bash. False for a shell that may be PowerShell.
+        True when a pipeline and `(...)` cannot change the directory of the
+        commands after them, as in Bash. False in PowerShell.
     """
 
     exact = False
@@ -811,7 +811,9 @@ def check_shell(
             saved.append(cwds)
         elif item == ")":
             if saved:
-                cwds = saved.pop()
+                inside, cwds = cwds, saved.pop()
+                if not checks.subshells:
+                    cwds = list(dict.fromkeys(cwds + inside))
         elif isinstance(item, list):
             if item[0] in BLOCK_OPENERS:
                 depth += 1
