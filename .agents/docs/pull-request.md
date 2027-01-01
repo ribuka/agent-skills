@@ -8,7 +8,7 @@
 - Do not request a cross-review for a version bump (`bump-version` skill).
 - Request a re-review only after pushing a commit that fixes review findings, after fixing must findings in the pull request description or the Issue without a commit, or when a sync with `main` changed the implementation in substance. Otherwise do not request one (e.g. when the previous review had no findings, or when you only explained or disputed a finding without fixing anything).
 - Reply on the pull request to every finding, stating what changed or why it was deferred.
-- Changes to `skills/pr-cross-review/` itself take effect on the review run immediately (the skill is symlinked). If the change breaks the review run, report it instead of working around it.
+- A review run uses the `pr-cross-review` skill in the main checkout (the skill is symlinked from there), so changes to `skills/pr-cross-review/` made in another worktree are not used for the review of their own pull request. If a change to the skill breaks a review run, report it instead of working around it.
 
 ## Merge conditions
 

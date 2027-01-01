@@ -152,9 +152,19 @@ write the request and the record from [finding.md](references/finding.md),
 in the language of the repository's recent issues, to files under the
 system temp directory. Then:
 
-- If `CONFIRM_BEFORE_PUBLISH` is `true`, show the requests and ask for
-  approval per finding with a multiple-choice question; drop the rejected
-  ones.
+- If `CONFIRM_BEFORE_PUBLISH` is `true`, ask for approval with a
+  multiple-choice question, one question per finding:
+  - Put the whole text of that finding's request in the question text itself
+    (Claude Code: `question` of `AskUserQuestion`), after one first line that
+    says what approval is asked for. Never replace it with a summary, an
+    excerpt, or a file path, and never rely on text written before the tool
+    call: it may reach the user only as a short summary. Leave the record
+    out.
+  - If the tool is unavailable or the call fails, write the same text with
+    numbered options as the final message, end the turn, and wait for the
+    user's reply.
+  - File only what the user approved. Drop the rejected ones and the ones the
+    user did not answer.
 - Ensure the label exists:
   `gh label create <ISSUE_LABEL> --description "Found by lookback" --force`.
 - For each finding, highest score first:
