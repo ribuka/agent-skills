@@ -2402,6 +2402,7 @@ def test_issue_references_are_fetched_once_and_never_as_pull_requests(tmp_path: 
     ("``a ` Closes #1 `` ``Closes `#2` `` Closes #3", ["owner/repo 3"]),
     # Inline code may span lines, but ends at a blank line.
     ("``a\nCloses #1\nb`` `a\r\nCloses #2\r\nb` Closes #3", ["owner/repo 3"]),
+    ("``a\nCloses #1\n`` `\nCloses #2\n` Closes #3", ["owner/repo 3"]),
     ("a ` b\n\nCloses #1\n\nc ` d\r\n\r\n`` Closes #2\r\n\r\n``", ["owner/repo 1", "owner/repo 2"]),
     # GitHub does not link a reference on the next line either.
     ("Closes\n#1 Closes:\n\n#2 Closes:  #3", ["owner/repo 3"]),
