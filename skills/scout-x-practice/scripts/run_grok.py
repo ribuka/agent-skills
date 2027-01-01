@@ -10,8 +10,11 @@ reads the post IDs and provisional marks that Grok lists. Searches that came bac
 short Grok run that ends in the middle of the time they did not see. Post times are computed from the IDs, so
 duplicates and posts outside the window are dropped here, not by Grok.
 
---estimate instead searches once per phrase for the newest posts, and computes
+--estimate instead searches once per --topic for the newest posts, and computes
 from their times how many posts a day there are.
+
+A --topic is one exact phrase, or a combination of phrases that a post must all
+contain, separated by a "+" with spaces around it: "Orca + group chat".
 
 Settings come from config.conf, overridden per key by config.local.conf
 (git-ignored, optional). Grok runs in a new empty directory outside any
@@ -83,6 +86,7 @@ GROK_OPTIONS = ("--no-auto-update", "--no-subagents", "--max-turns", "30",
                 "--deny", "WebFetch", "--deny", "Bash", "--deny", "Edit",
                 "--deny", "Read", "--deny", "Grep", "--output-format", "streaming-json")
 
+PHRASE_SEPARATOR = re.compile(r"(?<!\S)\+(?!\S)")  # not the signs in "C++ agent"
 DEFINITION = re.compile(r"([A-Z_]+)\s*=\s*(.+)")
 SCRIPT_OPERATORS = re.compile(r"\b(?:since|until|since_time|until_time|within_time):")
 COUNT_LINE = re.compile(r"[\s*`-]*search\s+(\d+)\s*:\s*(\d+)", re.IGNORECASE)
@@ -175,10 +179,26 @@ class Parser(argparse.ArgumentParser):
         raise ConfigError(message)
 
 
-def topic_options(options: argparse.Namespace) -> tuple[list[str], int]:
-    """Return the phrases and the days to search, or ([], 0) without a topic.
+def topic_phrases(topic: str) -> list[str]:
+    """Return the phrases of a --topic value: one, or all those of a combination."""
+    return [phrase.strip() for phrase in PHRASE_SEPARATOR.split(topic)]
 
-    Raise ConfigError for a value or combination that is not allowed.
+
+def topic_query(topic: str) -> str:
+    """Return the search words for a --topic value: every phrase in quotes."""
+    return " ".join(f'"{phrase}"' for phrase in topic_phrases(topic))
+
+
+def topic_text(topic: str) -> str:
+    """Return a --topic value as plain words, without the separators."""
+    return " ".join(topic_phrases(topic))
+
+
+def topic_options(options: argparse.Namespace) -> tuple[list[str], int]:
+    """Return the --topic values and the days to search, or ([], 0) without a topic.
+
+    The values have exactly one space on each side of a separator. Raise
+    ConfigError for a value or a set of options that is not allowed.
     """
     if not options.topic:
         for name in ("estimate", "days"):
@@ -195,9 +215,12 @@ def topic_options(options: argparse.Namespace) -> tuple[list[str], int]:
         if any(char in '"{}' or unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in topic):
             raise ConfigError(f"--topic {topic!r} contains a double quote, a brace, "
                               "or a control character")
-        topics.append(topic.strip())
-        if not 1 <= len(topics[-1]) <= MAX_TOPIC_CHARS:
+        if not 1 <= len(topic.strip()) <= MAX_TOPIC_CHARS:
             raise ConfigError(f"--topic {topic!r} is not 1 to {MAX_TOPIC_CHARS} characters long")
+        phrases = topic_phrases(topic)
+        if not all(phrases):
+            raise ConfigError(f"--topic {topic!r} has no phrase before or after a +")
+        topics.append(" + ".join(phrases))
     if len({topic.casefold() for topic in topics}) < len(topics):
         raise ConfigError("--topic given twice with the same phrase (upper and lower case "
                           "are the same)")
@@ -282,12 +305,14 @@ def check_keyword_query(query: str, where: str) -> None:
 def build_searches(path: Path, start: int, end: int, topics: Sequence[str] = ()) -> list[Search]:
     """Return the searches of a query file for the window from start to end (Unix seconds).
 
-    With topics, {TOPIC} stands for any of the phrases and {TOPIC_TEXT} for the first one.
+    With topics, {TOPIC} stands for any of them and {TOPIC_TEXT} for the words of the first one.
     """
     given: dict[str, str] = {}
     if topics:
-        given = {"TOPIC": "(" + " OR ".join(f'"{topic}"' for topic in topics) + ")",
-                 "TOPIC_TEXT": topics[0]}
+        # Next to an OR, a combination needs its own parentheses.
+        queries = [f"({topic_query(topic)})" if len(topics) > 1 and len(topic_phrases(topic)) > 1
+                   else topic_query(topic) for topic in topics]
+        given = {"TOPIC": "(" + " OR ".join(queries) + ")", "TOPIC_TEXT": topic_text(topics[0])}
     names = dict(given)
     searches: list[Search] = []
     for where, line in config_lines(path):
@@ -326,15 +351,15 @@ def build_searches(path: Path, start: int, end: int, topics: Sequence[str] = ())
 
 
 def estimate_searches(topics: Sequence[str], start: int, end: int) -> list[Search]:
-    """Return one search per phrase for its newest posts."""
+    """Return one search per --topic value for its newest posts."""
     return [Search(number=number, name=f"estimate-{number}", mode="Latest",
-                   query=f'"{topic}" -filter:replies', since=start, until=end)
+                   query=f"{topic_query(topic)} -filter:replies", since=start, until=end)
             for number, topic in enumerate(topics, 1)]
 
 
 def fill_subject(template: str, topics: Sequence[str]) -> str:
     """Return the instructions for Grok with what to collect filled in."""
-    subject = TOPIC_SUBJECT.format(topic=topics[0]) if topics else SUBJECT
+    subject = TOPIC_SUBJECT.format(topic=topic_text(topics[0])) if topics else SUBJECT
     return (template.replace("{SUBJECT}", subject)
             .replace("{EVALUATION}", TOPIC_EVALUATION if topics else ""))
 
@@ -591,7 +616,7 @@ def read_lines(posts: list[int]) -> list[str]:
 
 def estimate_report(topics: list[str], searches: list[Search], listing: Listing,
                     results: list[RunResult], start: int, end: int) -> list[str]:
-    """Return the output lines for an estimate, with the posts a day of each phrase."""
+    """Return the output lines for an estimate, with the posts a day of each --topic value."""
     lines = run_lines(searches, listing, results)
     found: set[int] = set()
     for topic, search in zip(topics, searches):
@@ -711,11 +736,12 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--keep-log", action="store_true",
                         help="keep the raw output of Grok also after a successful run")
     parser.add_argument("--topic", action="append", default=[], metavar="PHRASE",
-                        help="collect posts about this phrase instead of coding agents "
+                        help="collect posts about this phrase, or with \"PHRASE + PHRASE\" posts "
+                             "that contain all of the phrases, instead of coding agents "
                              f"(1 to {MAX_TOPICS} times)")
     parser.add_argument("--days", help=f"with --topic: how many days back to search, 1 to {MAX_DAYS}")
     parser.add_argument("--estimate", action="store_true",
-                        help="with --topic: only estimate the posts a day of each phrase "
+                        help="with --topic: only estimate the posts a day of each one "
                              f"(--days is {ESTIMATE_DAYS} when left out)")
     try:
         options = parser.parse_args(arguments)
