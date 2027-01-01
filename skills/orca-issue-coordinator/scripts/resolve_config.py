@@ -6,7 +6,7 @@ Precedence (highest first):
   1. command-line flags (--impl-model, --impl-effort, --merge-model, --merge-effort,
      --pre-dispatch-check-model, --pre-dispatch-check-effort, --max-impl-workers,
      --max-merge-workers, --fresh-worker-context-tokens, --pre-dispatch-check,
-     --quota-check, --auto-restart)
+     --quota-check, --auto-start-over-on-review-limit)
   2. <skill-dir>/config.local.conf (git-ignored, optional; overrides single keys)
   3. <skill-dir>/config.conf (tracked; the only source of the defaults)
 
@@ -16,7 +16,7 @@ key, a duplicate key, an empty value, or a line without `=` is an error naming
 the file and line. Model and effort keys (implementation, merge preparation, and
 the pre-dispatch check) use CLAUDE_ or CODEX_ prefixes; MAX_IMPL_WORKERS,
 MAX_MERGE_WORKERS, FRESH_WORKER_CONTEXT_TOKENS, PRE_DISPATCH_CHECK, QUOTA_CHECK,
-and AUTO_RESTART (the last three `true` or `false`) are shared.
+and AUTO_START_OVER_ON_REVIEW_LIMIT (the last three `true` or `false`) are shared.
 --serial (a flag only, never a config key) selects the serial mode: one worker
 at a time, each Issue merged before the next is dispatched.
 
@@ -35,7 +35,7 @@ from pathlib import Path
 PHASE_KEYS = ("IMPL_MODEL", "IMPL_EFFORT", "MERGE_MODEL", "MERGE_EFFORT",
               "PRE_DISPATCH_CHECK_MODEL", "PRE_DISPATCH_CHECK_EFFORT")
 INTEGER_KEYS = ("MAX_IMPL_WORKERS", "MAX_MERGE_WORKERS", "FRESH_WORKER_CONTEXT_TOKENS")
-BOOLEAN_KEYS = ("PRE_DISPATCH_CHECK", "QUOTA_CHECK", "AUTO_RESTART")
+BOOLEAN_KEYS = ("PRE_DISPATCH_CHECK", "QUOTA_CHECK", "AUTO_START_OVER_ON_REVIEW_LIMIT")
 BOOLEANS = ("true", "false")
 SHARED_KEYS = (*INTEGER_KEYS, *BOOLEAN_KEYS)
 SETTINGS = (*PHASE_KEYS, *SHARED_KEYS)
@@ -160,8 +160,8 @@ def main() -> int:
               + ("(from argument)" if opts.serial else "(default)"))
         t, ts = resolved["FRESH_WORKER_CONTEXT_TOKENS"]
         print(f"fresh-worker-context-tokens: {t}  (from {ts})")
-        r, rs = resolved["AUTO_RESTART"]
-        print(f"auto-restart: {r}  (from {rs})")
+        r, rs = resolved["AUTO_START_OVER_ON_REVIEW_LIMIT"]
+        print(f"auto-start-over-on-review-limit: {r}  (from {rs})")
         q, qs = resolved["QUOTA_CHECK"]
         print(f"quota-check: {q}  (from {qs})")
         if q == "true":

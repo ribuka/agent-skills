@@ -45,7 +45,7 @@ When the PR's current head (`gh pr view <pr> --json headRefOid --jq .headRefOid`
 is not `head=`, the diagnosis does not cover it: do not ask, and repeat **1. Diagnosis** for the new head.
 
 When the diagnosis says `recommend=restart` and the checkpoint's recorded
-settings have `AUTO_RESTART: true`, do not ask: tell the user that the PR is
+settings have `AUTO_START_OVER_ON_REVIEW_LIMIT: true`, do not ask: tell the user that the PR is
 started over automatically, with the `review-diagnosis:` line, record
 `answer=auto-restart`, and follow **仕切り直す** below. Otherwise, ask.
 
