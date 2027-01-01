@@ -66,14 +66,15 @@ config files yourself), then:
 | `warning:` | Something that makes the list less reliable |
 | `posts:` | Posts listed, duplicates, outside the window, candidates, out of scope |
 | `candidate:` | One post to read: ID, time, provisional mark, searches that found it |
-| `read:` | The candidates again, in groups for step 2 |
-| `sample:` | A few posts that Grok marked out of scope |
+| `read:` | The posts to read, in groups for step 2: the candidates again, and in topic mode also every post in the window that Grok marked out of scope |
+| `sample:` | Only without a topic: a few posts that Grok marked out of scope |
+| `out-of-scope:` | Only in the main search of topic mode: every post in the window that Grok marked out of scope; they are in the `read:` lines too |
 | `estimate:` | Only with `--estimate`, one per phrase: number, posts in the window, estimated posts per day, time of the oldest of them, `seen=part` when the search was full (the estimate then comes from the time back to the oldest post) or `seen=all`, and the phrase |
 | `estimate-posts:` | Only with `--estimate`: the number of a phrase and its posts in the window, including ones Grok marked out of scope |
 
 With `--estimate`, the `read:` lines hold the posts of all `estimate-posts:`
-lines, and the `search:`, `posts:`, `candidate:`, and `sample:` lines are not
-printed.
+lines, and the `search:`, `posts:`, `candidate:`, `sample:`, and `out-of-scope:`
+lines are not printed.
 
 `log:` names a directory with Grok's raw output (after a failure, or with
 `--keep-log`); delete it when you no longer need it.
@@ -104,7 +105,8 @@ add `--topic "<phrase>" --days <days>` to check them.
 
 ### 2. Read
 
-Read every `read:` line, and the `sample:` line, with one call per line:
+Read every `read:` line, and the `sample:` line if there is one, with one call
+per line:
 
 ```bash
 uv run --no-project ~/.agents/skills/read-x-post/scripts/read_x_post.py <ID>...

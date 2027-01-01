@@ -73,7 +73,7 @@ RESULT_LIMIT = 10  # the most posts one search returns
 FULL_FROM = 8
 SPARE_CALLS = 3  # X calls beyond the plan before a run is stopped
 READ_BATCH = 20  # posts per read-x-post call
-SAMPLE_SIZE = 5  # out-of-scope posts to read as a check
+SAMPLE_SIZE = 5  # out-of-scope posts to read as a check without a topic
 POLL_SECONDS = 0.5
 MAX_REASON_CHARS = 300
 SNOWFLAKE_EPOCH_MS = 1288834974657
@@ -614,8 +614,11 @@ def estimate_report(topics: list[str], searches: list[Search], listing: Listing,
 
 
 def report(searches: list[Search], listing: Listing, results: list[RunResult],
-           start: int, end: int) -> list[str]:
-    """Return the output lines for the collected posts."""
+           start: int, end: int, every_post: bool) -> list[str]:
+    """Return the output lines for the collected posts.
+
+    With every_post, the posts marked out of scope are all to be read too, not only a sample.
+    """
     found: dict[int, dict[int, str]] = {}
     for search in searches:
         for post, mark in listing.posts.get(search.number, {}).items():
@@ -625,6 +628,7 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
     order = list(MARKS)
     marks = {post: min(found[post].values(), key=order.index) for post in inside}
     kept = [post for post in inside if marks[post] != "X"]
+    dropped = [post for post in inside if marks[post] == "X"]
 
     lines = []
     for search in searches:
@@ -640,15 +644,16 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
     lines += run_lines(searches, listing, results)
     lines.append(f"posts: listed={listed} duplicates={listed - len(found)} "
                  f"outside-window={len(found) - len(inside)} candidates={len(kept)} "
-                 f"out-of-scope={len(inside) - len(kept)}")
+                 f"out-of-scope={len(dropped)}")
     for post in kept:
         numbers = ",".join(str(number) for number in sorted(found[post]))
         lines.append(f"candidate: {post} {iso(post_time(post))} {MARKS[marks[post]]} "
                      f"searches={numbers}")
-    lines += read_lines(kept)
-    dropped = spread([post for post in inside if marks[post] == "X"], SAMPLE_SIZE)
+    lines += read_lines(inside if every_post else kept)
     if dropped:
-        lines.append("sample: " + " ".join(map(str, dropped)))
+        name, shown = (("out-of-scope", dropped) if every_post
+                       else ("sample", spread(dropped, SAMPLE_SIZE)))
+        lines.append(f"{name}: " + " ".join(map(str, shown)))
     return lines
 
 
@@ -742,7 +747,7 @@ def main(arguments: list[str] | None = None) -> int:
         if options.estimate:
             lines += estimate_report(topics, searches, listing, results, start, end)
         else:
-            lines += report(searches, listing, results, start, end)
+            lines += report(searches, listing, results, start, end, every_post=bool(topics))
         code = 0
     except RunError as error:
         lines, code = failure_lines(error), 1

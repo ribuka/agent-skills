@@ -400,8 +400,59 @@ def test_topic_run_reports_like_a_normal_run(
     assert values(lines, "window") == ["2027-01-09T08:00Z..2027-01-16T08:00Z"]
     assert values(lines, "queries") == ["given=6 run=6 unchanged=6"]
     assert len(values(lines, "search")) == 6 and len(values(lines, "candidate")) == 10
-    assert values(lines, "sample") == [str(post_id(END - 60))]
-    assert not values(lines, "estimate") and not values(lines, "warning")
+    marked_out = post_id(END - 60)
+    assert values(lines, "read") == [
+        " ".join(str(post) for post, _ in [*full(END - 7 * DAY + 5000), (marked_out, "X")])]
+    assert values(lines, "out-of-scope") == [str(marked_out)]
+    assert not any(values(lines, key) for key in ("sample", "estimate", "warning"))
+
+
+def topic_lines(fake: Fake, capsys: pytest.CaptureFixture[str],
+                posts: dict[int, list[tuple[int, str]]]) -> list[str]:
+    """Return the output of a 7-day main search whose searches listed these posts."""
+    fake.local("EXTRA_SEARCHES=0\n")
+    searches = run_grok.build_searches(fake.root / "topic-queries.conf", END - 7 * DAY, END, ["x"])
+    fake.runs(good_run(searches, listing_text(
+        {search.number: posts.get(search.number, []) for search in searches})))
+    return output(capsys, 0, "--topic", "x", "--days", "7")
+
+
+def test_topic_run_reads_every_post_in_the_window(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    kept = [post_id(END - 5 * DAY + index * 1000) for index in range(15)]
+    # Between the kept posts in time, and more than a sample or one line would hold.
+    dropped = [post_id(END - 5 * DAY + index * 1000 + 500) for index in range(8)]
+    outside = post_id(END - 8 * DAY)
+    lines = topic_lines(fake, capsys, {
+        1: [(post, "A") for post in reversed(kept[:8])],
+        2: [(post, "?") for post in kept[8:]],
+        3: [(post, "X") for post in reversed(dropped)],
+        4: [(dropped[0], "X"), (outside, "X"), (kept[0], "B")]})
+    read = [value.split() for value in values(lines, "read")]
+    assert [len(line) for line in read] == [20, 3]
+    assert [int(post) for line in read for post in line] == sorted([*kept, *dropped])
+    assert values(lines, "out-of-scope") == [" ".join(map(str, dropped))]
+    assert values(lines, "posts") == [
+        "listed=26 duplicates=2 outside-window=1 candidates=15 out-of-scope=8"]
+    assert [int(value.split()[0]) for value in values(lines, "candidate")] == kept
+    assert not values(lines, "sample")
+
+
+def test_topic_run_without_out_of_scope_posts(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    post, outside = post_id(END - DAY), post_id(END - 8 * DAY)
+    lines = topic_lines(fake, capsys, {1: [(post, "A"), (outside, "X")]})
+    assert values(lines, "read") == [str(post)]
+    assert not values(lines, "out-of-scope") and not values(lines, "sample")
+
+
+def test_topic_post_with_different_marks_is_a_candidate_read_once(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    both, dropped = post_id(END - 2 * DAY), post_id(END - DAY)
+    lines = topic_lines(fake, capsys, {1: [(both, "X")], 3: [(dropped, "X")], 4: [(both, "A")]})
+    assert values(lines, "candidate") == [f"{both} 2027-01-14T08:00Z practice searches=1,4"]
+    assert values(lines, "out-of-scope") == [str(dropped)]
+    assert values(lines, "read") == [f"{both} {dropped}"]
 
 
 def test_estimate(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
