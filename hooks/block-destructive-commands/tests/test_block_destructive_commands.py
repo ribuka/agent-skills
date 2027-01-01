@@ -1145,6 +1145,91 @@ def test_harmless_bash_is_allowed(tree, monkeypatch, capsys, command):
     assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
 
 
+# Each command, and the plain one-line command that it means.
+READ_AS_BASH_DENIED = [
+    ("rm -rf \\\n  ./full", "rm -rf ./full"),
+    ("rm \\\n  -rf full", "rm -rf full"),
+    ("git reset \\\n  --hard", "git reset --hard"),
+    ("find . \\\n  -delete", "find . -delete"),
+    ('bash -lc "rm -rf full"', "rm -rf full"),
+    ("echo a#b; rm -rf full", "rm -rf full"),
+    ("X+=1 rm -rf full", "rm -rf full"),
+    ("sudo --user x git reset --hard", "git reset --hard"),
+    ('rm -rf "fu\\\nll"', "rm -rf full"),
+    ("bash <<EOF\nrm -rf \\\n  full\nEOF", "rm -rf full"),
+]
+
+
+@pytest.mark.parametrize(("command", "plain"), READ_AS_BASH_DENIED)
+def test_bash_is_read_as_the_shell_does(tree, monkeypatch, capsys, command, plain):
+    reason = tool_reason(tree, monkeypatch, capsys, "Bash", command)
+    assert reason
+    assert reason == tool_reason(tree, monkeypatch, capsys, "Bash", plain)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rm -rf full#x",
+        "rm -rf \\\n  ./empty",
+        'bash -lc "rm -rf empty"',
+        "git commit -m 'rm -rf \\\n full'",
+        "cat <<'EOF'\nrm -rf \\\n full\nEOF",
+    ],
+)
+def test_bash_that_deletes_nothing_is_allowed(tree, monkeypatch, capsys, command):
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize(
+    ("command", "denied"),
+    [
+        ("Remove-Item -Recurse '[!]x'", True),
+        ("Remove-Item -Recurse '[!]*'", True),
+        ("Set-Location '[!]x'; Remove-Item -Recurse sub", True),
+        ("Remove-Item -Recurse '[!]y'", False),
+        ("Remove-Item -Recurse -LiteralPath '[!]x'", False),
+        ("Remove-Item -Recurse '`[!]x'", False),
+    ],
+)
+def test_bracketed_exclamation_mark_is_literal(
+    tree, monkeypatch, capsys, tool, command, denied
+):
+    (tree / "!x" / "sub" / "deep").mkdir(parents=True)
+    assert bool(tool_reason(tree, monkeypatch, capsys, tool, command)) == denied
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "printf 'rm \\\\\\n  -rf full' > s.sh; bash -c \"$(cat s.sh)\"",
+        "printf 'git reset --hard' > s.sh; bash -lc \"cd . && $(cat s.sh)\"",
+        "cat > s.sh <<'EOF'\nrm -rf full\nEOF\nsh -c \"`cat s.sh`\"",
+        "printf 'rm -rf full' > s.sh; bash -c \"bash -c '$(cat s.sh)'\"",
+        "printf 'rm -rf full' > s.sh; bash -c \"eval '$(cat s.sh)'\"",
+        "printf 'x; rm -rf full' > s.sh; bash -c \"echo $(cat s.sh)\"",
+        'git status; bash -lc "echo $(date)"',
+    ],
+)
+def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, command):
+    reason = tool_reason(tree, monkeypatch, capsys, "Bash", command)
+    assert reason.startswith("Cannot check what ")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -c "echo $(date)"',
+        "git status; bash -c 'echo $(date)'",
+        'git status; bash s.sh "$(date)"',
+        'git status; powershell -Command "ls \'$(cygpath -w x)\'"',
+    ],
+)
+def test_harmless_substitution_is_allowed(tree, monkeypatch, capsys, command):
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
 @pytest.mark.parametrize("quote", ["'", '"'])
 def test_here_string_is_text(tree, monkeypatch, capsys, quote):
     command = f"git commit -m @{quote}\nit's: Remove-Item -Recurse full\n{quote}@"
@@ -1173,6 +1258,8 @@ def test_rm_that_only_powershell_can_split_is_denied(tree, monkeypatch, capsys):
         "ls | xargs rm -r",
         "find full -delete",
         "bash -c 'rm -rf full'",
+        'bash -lc "rm -rf full"',
+        "sudo --user x git reset --hard",
         "cd full; bash -c 'rm -rf sub'",
         "python -c \"import shutil; shutil.rmtree('full')\"",
         "cmd /c rd /s /q full",

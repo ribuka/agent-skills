@@ -10,6 +10,9 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 - Deletes whose targets cannot be checked at all: `find -delete` (unless `-empty`),
   `find -exec rm -r`, `xargs rm -r`, `git clean`, `shutil.rmtree`,
   `Remove-Item -Recurse`, `rd /s`, `rimraf`, `fs.rm(..., {recursive: true})`.
+- `bash -c` with a command substitution that the calling shell expands, such as
+  `bash -c "$(cat x.sh)"`, when the whole command line also contains a word such as
+  `rm` or `git`. The output becomes code wherever it is, so it cannot be checked.
 - git commands that discard uncommitted changes: `git reset --hard`,
   `git checkout` with paths (`-- <path>`, `.`) or `-f`, `git switch
   --discard-changes`/`-f`, and `git restore` unless it only unstages
@@ -77,11 +80,14 @@ from powershell_commands import (  # noqa: E402
     bind,
 )
 from shell_commands import (  # noqa: E402
+    SHELLS,
+    SUBST_MARKER,
     Checks,
     DeniedError,
     Found,
     deny,
     print_denial,
+    shell_script,
     split_git,
     to_native,
 )
@@ -689,13 +695,16 @@ class DestructiveChecks(Checks):
 
     Parameters
     ----------
+    text : str
+        Whole command string as given to the tool.
     folders : SessionFolders
         Tells which non-empty directories `rm -r` may delete.
     rules : Rules
         Rules for the shell that runs the command.
     """
 
-    def __init__(self, folders: SessionFolders, rules: Rules) -> None:
+    def __init__(self, text: str, folders: SessionFolders, rules: Rules) -> None:
+        self.risky = RISKY_WORD.search(text) is not None
         self.folders = folders
         self.rules = rules
 
@@ -721,6 +730,15 @@ class DestructiveChecks(Checks):
                     )
         elif name == "git":
             check_git(args)
+        elif name in SHELLS and self.risky:
+            # The shell parses the output again, so a `;` in it starts another command
+            # even where the substitution looks like an argument.
+            if any(re.search(SUBST_MARKER, script) for script in shell_script(args)):
+                deny(
+                    f"Cannot check what {name} -c runs, because its commands contain"
+                    " a command substitution that is expanded first."
+                    " Write the commands literally."
+                )
 
     def code(self, text: str) -> None:
         """Check code passed to an interpreter."""
@@ -786,6 +804,10 @@ def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
     if not literal and glob.has_magic(path):
         # A backquote makes the next character literal, and so do two of them.
         pattern = re.sub(r"`+(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
+        # `[!]` is `!` in PowerShell. Python would look for a later `]`.
+        pattern = re.sub(
+            r"\[[^\]]+\]", lambda m: "!" if m[0] == "[!]" else m[0], pattern
+        )
         # `[!a]` is `!` or `a` in PowerShell, not "other than `a`". Repeating the last
         # character in front keeps a range such as `[!-z]`.
         pattern = re.sub(r"\[(![^\]]*([^\]]))\]", r"[\2\1]", pattern)
@@ -988,7 +1010,7 @@ def check_powershell(
         If the text cannot be split into words. Nothing has been checked then.
     """
     cwds: list[str | None] = [cwd]
-    checks = DestructiveChecks(folders, POWERSHELL_RULES)
+    checks = DestructiveChecks(text, folders, POWERSHELL_RULES)
     for command in powershell_commands.split_commands(text):
         name = command.name
         if name in MOVE_NAMES or name in POP_NAMES:
@@ -1042,7 +1064,8 @@ def check_shell(text: str, cwd: str, folders: SessionFolders) -> None:
     folders : SessionFolders
         Tells which non-empty directories may be deleted.
     """
-    shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders, BASH_RULES))
+    checks = DestructiveChecks(text, folders, BASH_RULES)
+    shell_commands.check_shell(text, cwd, [], checks)
 
 
 def find_recursive_delete(text: str) -> str | None:
@@ -1133,7 +1156,7 @@ def check_tool(tool: str, text: str, cwd: str, transcript_path: object) -> None:
         deny(unparsed)
     if not is_bash:
         stripped = shell_commands.split_heredocs(text, [])
-        DestructiveChecks(folders, POWERSHELL_RULES).unparsed(stripped)
+        DestructiveChecks(text, folders, POWERSHELL_RULES).unparsed(stripped)
     elif not bash_crashed:
         check_shell(text, cwd, folders)
     if name is not None:

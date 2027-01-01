@@ -30,25 +30,33 @@ PREFIXES = {
 }
 # Options of a prefix that take a separate value, and positional arguments before the program.
 PREFIX_OPTIONS = {
-    "sudo": {"-u", "-g", "-C", "-D", "-h", "-p", "-r", "-t", "-T", "-U"},
+    "sudo": {
+        "-u",
+        "-g",
+        "-C",
+        "-D",
+        "-h",
+        "-p",
+        "-r",
+        "-t",
+        "-T",
+        "-U",
+        "--user",
+        "--group",
+        "--close-from",
+        "--chdir",
+        "--host",
+        "--prompt",
+        "--role",
+        "--type",
+        "--command-timeout",
+        "--other-user",
+    },
     "env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"},
     "nice": {"-n", "--adjustment"},
     "timeout": {"-s", "-k", "--signal", "--kill-after"},
     "exec": {"-a"},
     "time": {"-f", "-o", "--format", "--output"},
-}
-# Long options of sudo that take a value, understood only with `Checks.exact`.
-SUDO_LONG_OPTIONS = {
-    "--user",
-    "--group",
-    "--close-from",
-    "--chdir",
-    "--host",
-    "--prompt",
-    "--role",
-    "--type",
-    "--command-timeout",
-    "--other-user",
 }
 PREFIX_POSITIONALS = {"timeout": 1}
 CHDIR_OPTIONS = {"env": {"-C", "--chdir"}, "sudo": {"-D", "--chdir"}}
@@ -132,18 +140,7 @@ class Found(NamedTuple):
 
 
 class Checks:
-    """What a hook checks while `check_shell` walks a command line.
-
-    Attributes
-    ----------
-    exact : bool
-        True to read line continuations, `#` inside a word, `X+=value`, `bash -lc`,
-        and the options of wrappers (clustered, abbreviated, sudo's long ones) as
-        the programs do. False keeps the decisions that
-        block-destructive-commands made before the parser was shared.
-    """
-
-    exact = False
+    """What a hook checks while `check_shell` walks a command line."""
 
     def prefix(self, words: list[str]) -> None:
         """Check the words before a program, also when no program follows.
@@ -274,14 +271,13 @@ def split_heredocs(text: str, heredocs: list[tuple[str, str, bool]]) -> str:
     return "\n".join(kept)
 
 
-def mark_substitutions(
-    text: str, quotes: bool = True, exact: bool = False
-) -> tuple[str, list[str]]:
+def mark_substitutions(text: str, quotes: bool = True) -> tuple[str, list[str]]:
     """Replace each command substitution the shell runs with a marker word.
 
     ``$(...)`` and backquotes run unless they are inside single quotes or a
     comment. Each one becomes ``$__HOOK_SUBST_<n>__``, a variable that is never
-    set, so a path built from it stays unknown.
+    set, so a path built from it stays unknown. Comments and line continuations
+    are removed.
 
     Parameters
     ----------
@@ -289,8 +285,6 @@ def mark_substitutions(
         Shell command text.
     quotes : bool
         False for a heredoc body, where quotes are literal characters.
-    exact : bool
-        See `Checks`.
 
     Returns
     -------
@@ -307,7 +301,7 @@ def mark_substitutions(
             out.append(c)
             i += 1
         elif c == "\\":
-            if not (exact and text.startswith("\\\n", i)):
+            if not text.startswith("\\\n", i):
                 out.append(text[i : i + 2])
             i += 2
         elif quotes and c == "'" and not double:
@@ -322,11 +316,7 @@ def mark_substitutions(
             quotes
             and c == "#"
             and not double
-            and (
-                (not out or out[-1][-1] in " \t\n;&|()")
-                if exact
-                else (i == 0 or text[i - 1] in " \t\n;&|()")
-            )
+            and (not out or out[-1][-1] in " \t\n;&|()")
         ):
             end = text.find("\n", i)
             i = len(text) if end < 0 else end
@@ -371,15 +361,13 @@ def split_operators(token: str) -> list[str]:
     return operators
 
 
-def tokenize(text: str, exact: bool = False) -> list[str]:
+def tokenize(text: str) -> list[str]:
     """Split shell text into words and operators (newline is an operator).
 
     Parameters
     ----------
     text : str
-        Shell command text without heredoc bodies.
-    exact : bool
-        See `Checks`.
+        Shell command text without heredoc bodies and comments.
 
     Returns
     -------
@@ -394,9 +382,8 @@ def tokenize(text: str, exact: bool = False) -> list[str]:
     lexer = shlex.shlex(text, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
-    if exact:
-        # Comments are already removed; any `#` left belongs to a word.
-        lexer.commenters = ""
+    # Comments are already removed; any `#` left belongs to a word.
+    lexer.commenters = ""
     tokens = []
     for token in lexer:
         if token and all(c in PUNCTUATION for c in token):
@@ -522,17 +509,13 @@ def split_option(
     return option, None, False
 
 
-def strip_prefix(
-    command: list[str], exact: bool = False
-) -> tuple[list[str], bool, str | None]:
+def strip_prefix(command: list[str]) -> tuple[list[str], bool, str | None]:
     """Remove keywords, variable assignments and wrappers such as `sudo` and `timeout`.
 
     Parameters
     ----------
     command : list[str]
         Simple command.
-    exact : bool
-        See `Checks`.
 
     Returns
     -------
@@ -544,9 +527,7 @@ def strip_prefix(
     wrapped, chdir = False, None
     while command:
         name = os.path.basename(command[0]).lower()
-        if command[0] in KEYWORDS or re.match(
-            r"^\w+\+?=" if exact else r"^\w+=", command[0]
-        ):
+        if command[0] in KEYWORDS or re.match(r"^\w+\+?=", command[0]):
             command = command[1:]
             continue
         if name not in PREFIXES:
@@ -554,23 +535,15 @@ def strip_prefix(
         wrapped = True
         command = command[1:]
         takes_value = PREFIX_OPTIONS.get(name, set())
-        if exact and name == "sudo":
-            takes_value = takes_value | SUDO_LONG_OPTIONS
         # `env -` empties the environment, like `env -i`.
-        while command and command[0].startswith("-") and (exact or command[0] != "-"):
+        while command and command[0].startswith("-"):
             option = command[0]
             command = command[1:]
             if option == "--":
                 break
-            value = None
-            if exact:
-                option, value, takes_next = split_option(option, takes_value)
-                if takes_next:
-                    value, command = (command[0] if command else ""), command[1:]
-            elif option in takes_value:
+            option, value, takes_next = split_option(option, takes_value)
+            if takes_next:
                 value, command = (command[0] if command else ""), command[1:]
-            elif "=" in option:
-                option, value = option.split("=", 1)
             if option in CHDIR_OPTIONS.get(name, set()):
                 chdir = value or ""
         command = command[PREFIX_POSITIONALS.get(name, 0) :]
@@ -657,11 +630,11 @@ def check_command(
             receiver, body, expands = found.heredocs[int(heredoc.group(1))]
             heredocs.append((receiver, body))
             if expands:
-                for inner in mark_substitutions(body, False, checks.exact)[1]:
+                for inner in mark_substitutions(body, False)[1]:
                     check_shell(inner, cwd, found.heredocs, checks)
             continue
         for index in re.findall(SUBST_MARKER, word):
-            if checks.exact and int(index) >= len(found.substitutions):
+            if int(index) >= len(found.substitutions):
                 continue  # From the text around a `bash -c`, and checked with it.
             check_shell(
                 found.substitutions[int(index)], cwd, found.heredocs, checks
@@ -669,7 +642,7 @@ def check_command(
         if not word.startswith(REDIRECT):
             words.append(word)
 
-    command, wrapped, chdir = strip_prefix(words, checks.exact)
+    command, wrapped, chdir = strip_prefix(words)
     checks.prefix(words[: len(words) - len(command)])
     after = cwd
     if chdir is not None:
@@ -691,11 +664,7 @@ def check_command(
     checks.command(name, args, cwd, wrapped)
 
     if name in SHELLS:
-        if checks.exact:
-            scripts = shell_script(args)
-        else:
-            scripts = [args[i + 1] for i, arg in enumerate(args[:-1]) if arg == "-c"]
-        for script in scripts:
+        for script in shell_script(args):
             check_shell(script, cwd, found.heredocs, checks)
     if name in INTERPRETERS:
         checks.code(" ".join(args))
@@ -727,10 +696,10 @@ def check_shell(
         Checks of the calling hook.
     """
     stripped = split_heredocs(text, heredocs)
-    marked, substitutions = mark_substitutions(stripped, exact=checks.exact)
+    marked, substitutions = mark_substitutions(stripped)
     found = Found(substitutions, heredocs)
     try:
-        tokens = tokenize(marked, checks.exact)
+        tokens = tokenize(marked)
     except ValueError:
         checks.unparsed(stripped)
         check_command(re.findall(r"\$__HOOK_\w+", marked), cwd, found, checks)
