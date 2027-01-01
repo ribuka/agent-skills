@@ -10,6 +10,8 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 - Deletes whose targets cannot be checked at all: `find -delete` (unless `-empty`),
   `find -exec rm -r`, `xargs rm -r`, `git clean`, `shutil.rmtree`,
   `Remove-Item -Recurse`, `rd /s`, `rimraf`, `fs.rm(..., {recursive: true})`.
+- `bash -c` whose commands contain a command substitution, when the whole command
+  line also contains a word such as `rm` or `git`. What it runs cannot be checked.
 - git commands that discard uncommitted changes: `git reset --hard`,
   `git checkout` with paths (`-- <path>`, `.`) or `-f`, `git switch
   --discard-changes`/`-f`, and `git restore` unless it only unstages
@@ -77,11 +79,14 @@ from powershell_commands import (  # noqa: E402
     bind,
 )
 from shell_commands import (  # noqa: E402
+    SHELLS,
+    SUBST_MARKER,
     Checks,
     DeniedError,
     Found,
     deny,
     print_denial,
+    shell_script,
     split_git,
     to_native,
 )
@@ -689,13 +694,16 @@ class DestructiveChecks(Checks):
 
     Parameters
     ----------
+    text : str
+        Whole command string as given to the tool.
     folders : SessionFolders
         Tells which non-empty directories `rm -r` may delete.
     rules : Rules
         Rules for the shell that runs the command.
     """
 
-    def __init__(self, folders: SessionFolders, rules: Rules) -> None:
+    def __init__(self, text: str, folders: SessionFolders, rules: Rules) -> None:
+        self.risky = RISKY_WORD.search(text) is not None
         self.folders = folders
         self.rules = rules
 
@@ -721,6 +729,13 @@ class DestructiveChecks(Checks):
                     )
         elif name == "git":
             check_git(args)
+        elif name in SHELLS and self.risky:
+            # The output may be a script that an earlier command on this line wrote.
+            if any(re.search(SUBST_MARKER, script) for script in shell_script(args)):
+                deny(
+                    f"Cannot check the commands that {name} -c runs, because they"
+                    " contain a command substitution. Write the commands literally."
+                )
 
     def code(self, text: str) -> None:
         """Check code passed to an interpreter."""
@@ -992,7 +1007,7 @@ def check_powershell(
         If the text cannot be split into words. Nothing has been checked then.
     """
     cwds: list[str | None] = [cwd]
-    checks = DestructiveChecks(folders, POWERSHELL_RULES)
+    checks = DestructiveChecks(text, folders, POWERSHELL_RULES)
     for command in powershell_commands.split_commands(text):
         name = command.name
         if name in MOVE_NAMES or name in POP_NAMES:
@@ -1046,7 +1061,8 @@ def check_shell(text: str, cwd: str, folders: SessionFolders) -> None:
     folders : SessionFolders
         Tells which non-empty directories may be deleted.
     """
-    shell_commands.check_shell(text, cwd, [], DestructiveChecks(folders, BASH_RULES))
+    checks = DestructiveChecks(text, folders, BASH_RULES)
+    shell_commands.check_shell(text, cwd, [], checks)
 
 
 def find_recursive_delete(text: str) -> str | None:
@@ -1137,7 +1153,7 @@ def check_tool(tool: str, text: str, cwd: str, transcript_path: object) -> None:
         deny(unparsed)
     if not is_bash:
         stripped = shell_commands.split_heredocs(text, [])
-        DestructiveChecks(folders, POWERSHELL_RULES).unparsed(stripped)
+        DestructiveChecks(text, folders, POWERSHELL_RULES).unparsed(stripped)
     elif not bash_crashed:
         check_shell(text, cwd, folders)
     if name is not None:

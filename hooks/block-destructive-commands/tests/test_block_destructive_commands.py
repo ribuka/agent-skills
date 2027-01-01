@@ -1200,6 +1200,32 @@ def test_bracketed_exclamation_mark_is_literal(
     assert bool(tool_reason(tree, monkeypatch, capsys, tool, command)) == denied
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "printf 'rm \\\\\\n  -rf full' > s.sh; bash -c \"$(cat s.sh)\"",
+        "printf 'git reset --hard' > s.sh; bash -lc \"cd . && $(cat s.sh)\"",
+        "cat > s.sh <<'EOF'\nrm -rf full\nEOF\nsh -c \"`cat s.sh`\"",
+    ],
+)
+def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, command):
+    reason = tool_reason(tree, monkeypatch, capsys, "Bash", command)
+    assert reason.startswith("Cannot check the commands that ")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        'bash -c "echo $(date)"',
+        "git status; bash -c 'echo $(date)'",
+        'git status; bash s.sh "$(date)"',
+        'git status; powershell -Command "ls \'$(cygpath -w x)\'"',
+    ],
+)
+def test_harmless_substitution_is_allowed(tree, monkeypatch, capsys, command):
+    assert tool_reason(tree, monkeypatch, capsys, "Bash", command) == ""
+
+
 @pytest.mark.parametrize("quote", ["'", '"'])
 def test_here_string_is_text(tree, monkeypatch, capsys, quote):
     command = f"git commit -m @{quote}\nit's: Remove-Item -Recurse full\n{quote}@"
