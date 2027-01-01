@@ -140,7 +140,11 @@ footer and the count line, and the body file are in
 [references/options.md](references/options.md).
 
 The run can take up to about 30 minutes, or about 65 minutes in a Claude Code
-cloud session, so run it in the background if your tooling supports that.
+cloud session, so run it in the background if your tooling supports that. Give
+your tool a longer timeout than that: a shorter one stops the script before it
+can report the result. In a cloud session the time is the setting
+`CLOUD_REVIEW_TIMEOUT_SECONDS` plus a few minutes; go by it when the user
+changed it.
 
 Do not redirect the script's output to a file in the working tree (for
 example `> review_out.txt`). Use your tool's background-execution output

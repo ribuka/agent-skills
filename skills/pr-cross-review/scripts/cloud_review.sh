@@ -257,6 +257,8 @@ run_cloud_review() {
         echo other >"$failure_kind_file"
         echo "info: an earlier run already requested this review; waiting for its result" >&2
     else
+        # Before the checks below can end the run: the head may come back later.
+        rm -f -- "$cloud_request_file"
         prepare_review_context "$repo" "$pr_number" codex "$cloud_extra_review"
         hex=$(od -An -v -N16 -tx1 /dev/urandom | tr -d ' \n')
         cloud_request_id="${hex:0:8}-${hex:8:4}-${hex:12:4}-${hex:16:4}-${hex:20:12}"

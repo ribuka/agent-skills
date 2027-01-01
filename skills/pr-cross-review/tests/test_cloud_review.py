@@ -188,6 +188,16 @@ def test_posted_review_is_reported_like_a_local_one(cloud: Cloud) -> None:
     assert not cloud.saved().exists()
 
 
+def test_earlier_review_of_the_same_head_is_not_the_result(cloud: Cloud) -> None:
+    """A re-review without a new commit: only the comment ID tells the two reviews apart."""
+    cloud.reviews((0, 1, HEAD, "Codex", "must=1 optional=0"), (30, 2, HEAD, "Codex", "must=0 optional=0"))
+    result = cloud.run()
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        f"review-posted: {comment_url(2)}", "review-count: 2/3", "review-findings: must=0 optional=0"]
+
+
 def test_review_of_the_head_pushed_meanwhile_is_the_result(cloud: Cloud) -> None:
     """The reviewer takes the head at its own start, which can be newer than the request."""
     cloud.write("heads", f"0\t{HEAD}\n30\t{OTHER}\n")
@@ -347,15 +357,28 @@ def test_stopped_wait_is_continued_without_a_second_request(cloud: Cloud) -> Non
     assert len(cloud.posts()) == 1
 
 
-@pytest.mark.parametrize("change", ["head", "extra", "expired", "broken"])
-def test_request_that_does_not_fit_is_replaced(cloud: Cloud, change: str) -> None:
+def save_request(cloud: Cloud, **changes: str) -> None:
+    """Write the record of an earlier request, which this run could continue without the changes."""
     saved = {"request_id": "0" * 8 + "-0000-0000-0000-" + "0" * 12, "run_id": "777", "started_at": str(START),
-             "head": HEAD, "extra_review": "false", "known_ids": ""}
-    saved.update({"head": {"head": OTHER}, "extra": {"extra_review": "true"}, "broken": {"request_id": "$(x)"}}
-                 .get(change, {}))
+             "head": HEAD, "extra_review": "false", "known_ids": "", **changes}
     cloud.saved().parent.mkdir()
     cloud.saved().write_text("".join(f"{key}={value}\n" for key, value in saved.items()), encoding="utf-8",
                              newline="\n")
+
+
+def test_request_that_does_not_fit_is_dropped_before_the_checks(cloud: Cloud) -> None:
+    """It must not be continued later when the head comes back, even if no new request was made."""
+    save_request(cloud, head=OTHER)
+    cloud.reviews(*((0, number, OTHER, "Codex", "must=1 optional=0") for number in (1, 2, 3)))
+
+    assert_failed(cloud.run(), 1, "not-started")
+    assert cloud.posts() == [] and not cloud.saved().exists()
+
+
+@pytest.mark.parametrize("change", ["head", "extra", "expired", "broken"])
+def test_request_that_does_not_fit_is_replaced(cloud: Cloud, change: str) -> None:
+    save_request(cloud, **{"head": {"head": OTHER}, "extra": {"extra_review": "true"},
+                           "broken": {"request_id": "$(x)"}}.get(change, {}))
     now = TIMEOUT if change == "expired" else 10
     cloud.set_clock(now)
     cloud.reviews((now + 15, 5, HEAD, "Codex", "must=0 optional=0"))
