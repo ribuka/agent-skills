@@ -113,7 +113,7 @@ ending every turn and right after every
   reasons, value, and merge-target head as a full SHA), any head approved with **Merge as is**,
   `declined must findings:` and `follow-up candidates:` from each handoff,
   unchanged, any problem outside the PR's scope that a handoff describes only
-  outside that field, `ci-reruns: <test ID> x<count> ...`
+  in free text, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
   for each unfound-terminal release

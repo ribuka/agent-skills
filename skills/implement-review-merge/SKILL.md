@@ -348,7 +348,7 @@ report it, in every mode. Never create the Issues yourself.
     you confirmed that nothing is left to file (already fixed, already filed,
     or the finding was wrong), with the evidence (`<path>:<line>`, an Issue
     number) in 理由.
-  - **main での確認**: how you confirmed that the candidate applies to the
+  - **main での確認**: how you checked whether the candidate applies to the
     latest `origin/main` (before the merge, to the pull request's head for code
     that only this pull request adds): `実行して確認` when you ran it,
     `コードで確認` when you read the code or document concerned, `未確認` when
@@ -362,7 +362,8 @@ report it, in every mode. Never create the Issues yourself.
     merge or stopped without one (including to ask the user). With no
     candidates, write `**起票候補**: なし`.
   - Worker, in both phases: `follow-up candidates:` in `worker_done`, with
-    the table from the next line on. With no candidates, write `follow-up candidates: none`.
+    the table from the next line on. With no candidates, write
+    `follow-up candidates: none`.
 
 ## Settings
 

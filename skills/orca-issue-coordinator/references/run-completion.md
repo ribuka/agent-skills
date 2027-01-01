@@ -33,11 +33,16 @@ per candidate, numbered anew. With no candidates, write `**起票候補**: な�
 |---|---|
 | Each row of `follow-up candidates:` in an Issue's handoffs (as saved in the Run checkpoint) | The worker's |
 | Each row of `follow-up candidates:` in a review diagnosis (as saved in the Run checkpoint) | The diagnosis worker's |
-| A problem that a handoff or a diagnosis describes only outside that field | Yours |
+| A problem outside the PR's scope that a handoff or a diagnosis describes only in free text | Yours |
 | A test rerun in CI (`ci-reruns:`, step 14) that no worker reported | Yours |
 | A PR merged with remaining criteria (**Unmet or unverified acceptance criteria**) | The one in its draft comment |
 | A problem you noticed yourself during the Run | Yours |
 
+- **Not candidates:** what a handoff reports in a field of its own
+  (`declined must findings:`, `unmet/unverified acceptance criteria:`,
+  `restated acceptance criteria:`, unresolved must findings, blockers) is not
+  free text and gets no row. Remaining criteria get a row only for a PR merged
+  with a draft comment.
 - **Every row has a value and no empty cell.** Write `\|` for a `|` inside a
   cell. `高`, `中`, and `低` weigh the
   impact on users, the effort, and any urgency. Keep a value that a row already
@@ -79,8 +84,8 @@ not investigate code" and covers nothing else:
 - Write the result in `main での確認`:
   - It still applies: `コードで確認`. Keep a worker's `実行して確認` when the
     code it names did not change since.
-  - It no longer applies: also change 価値 to `不要`, with the checked location
-    (e.g. `<path>:<line>`) in 理由, and keep the row.
+  - It no longer applies: `コードで確認` too. Change 価値 to `不要`, with the
+    checked location (e.g. `<path>:<line>`) in 理由, and keep the row.
   - The check could not settle it, or the candidate names nothing to check:
     `未確認`.
 - For a test failure, keep the worker's `main での確認`; a test that was only
