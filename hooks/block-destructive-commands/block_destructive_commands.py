@@ -145,10 +145,19 @@ def find_git() -> str | None:
         Absolute path of git, or None when it is not found.
     """
     for directory in os.get_exec_path():
-        if os.path.isabs(directory):
-            git = shutil.which(os.path.join(directory, "git"))
-            if git is not None:
-                return git
+        # Before Python 3.13, isabs accepts `\bin`, which depends on the current drive.
+        if not os.path.isabs(directory) or (
+            os.name == "nt" and not os.path.splitdrive(directory)[0]
+        ):
+            continue
+        try:
+            if os.path.samefile(directory, os.getcwd()):
+                continue
+        except OSError:
+            continue
+        git = shutil.which(os.path.join(directory, "git"))
+        if git is not None:
+            return git
     return None
 
 

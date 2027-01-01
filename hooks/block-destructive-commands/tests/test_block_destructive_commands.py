@@ -541,7 +541,9 @@ def test_git_in_the_current_directory_is_not_run(session):
         (session.worktree / name).chmod(0o755)
     session.monkeypatch.chdir(session.worktree)
     session.monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-    path = os.pathsep.join([".", "", os.environ["PATH"]])
+    here = str(session.worktree)
+    entries = [".", "", here, os.path.splitdrive(here)[1], os.environ["PATH"]]
+    path = os.pathsep.join(entries)
     session.monkeypatch.setenv("PATH", path)
     found = hook.find_git()
     assert os.path.isabs(found)
