@@ -79,8 +79,11 @@ Run it once, with the phrases that are left and the period:
 uv run --no-project ~/.agents/skills/scout-x-practice/scripts/run_grok.py --topic "<phrase>" --topic "<phrase>" --days <days>
 ```
 
-Then read the posts as step 2 of `SKILL.md` says, except those you already read
-for the estimate.
+Then read every post of the `read:` lines as step 2 of `SKILL.md` says, except
+those you already read for the estimate. These lines also hold the posts that
+Grok marked out of scope (`out-of-scope:`); there is no `sample:` line. Treat them
+like the others: only one whose opening plainly fails the criteria of step 5
+below can be dropped there.
 
 When it exits 1, do what `run-next:` says. Unless a main search that it has you
 run again succeeds, report from the posts of the estimate alone, and say plainly
@@ -88,9 +91,9 @@ that the main search failed and why.
 
 ## 5. Select
 
-Judge every post you read by "Which posts count" in
-[selection.md](selection.md), including what it excludes and how it treats the
-`sample:` posts, with these changes:
+Judge every post you read, whatever Grok's mark, by the same criteria: "Which
+posts count" in [selection.md](selection.md), including what it excludes, with
+these changes:
 
 - A third kind of post counts besides practice and commentary. **Evaluation:**
   the poster really used it, and states concretely a strength, a complaint, a
@@ -118,4 +121,6 @@ counts. Rate each one, evaluations included, by the scale out of 5 at the end of
    columns, the order, the headings, and empty tables, follow "Other posts that
    count" in step 5 of `SKILL.md`; what it says about picks and about the
    comparison with the repository does not apply.
-4. **Collection:** what "Collection" in step 5 of `SKILL.md` lists.
+4. **Collection:** what "Collection" in step 5 of `SKILL.md` lists, but in place
+   of the sampled posts, the number of posts that Grok marked out of scope
+   (`out-of-scope:`) and how many of them count by step 5 above.
