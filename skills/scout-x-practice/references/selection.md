@@ -40,8 +40,9 @@ the posts that count.
    quoted post and the links in it, then search the web. Read it when it is on
    X. If it cannot be found, say so in the report. Never use Grok for this.
 
-Rating out of 5: 5 can be copied as written and shows results; 3 is concrete but
-leaves out steps or results; 1 barely meets the criteria.
+Rate every post that counts, picked or not, out of 5: 5 can be copied as written
+and shows results; 3 is concrete but leaves out steps or results; 1 barely meets
+the criteria.
 
 ## Comparing
 

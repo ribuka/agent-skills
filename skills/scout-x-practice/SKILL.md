@@ -135,11 +135,26 @@ before the question of step 6 in the same turn:
 1. **Picks:** a table with time (local), account, practice or commentary, what
    they do and how, a rating out of 5 with its reason, and the link. For
    commentary, also the original person and their post.
-2. **Comparison:** a table of practice / what the repository has now (with the
+2. **Other posts that count:** every post that meets "Which posts count" in
+   [selection.md](references/selection.md) and is not a pick, including the
+   sampled posts that Grok wrongly excluded. List all of them, however many:
+   `MAX_COMMENTARY` and the limit of one post per person apply only to the
+   picks. Leave out the posts that do not count. Include this item also when
+   step 4 is skipped.
+   - Make two tables, practice and commentary, each in time order (oldest
+     first), with the number of its rows in its heading. Write "none" in place
+     of a table without posts, or for the whole item when both are empty.
+   - Columns: time (local); post (the account name, linked to the post); what
+     they do and how, in one line (for commentary, also whose way of working
+     it is); and the rating out of 5, without its reason.
+   - Do not look for the original post of a commentary post listed here.
+   - Say in one sentence that these posts were not compared with the
+     repository.
+3. **Comparison:** a table of practice / what the repository has now (with the
    file) / verdict.
-3. **Proposal:** at most `MAX_PROPOSALS`, each with what would change, the
+4. **Proposal:** at most `MAX_PROPOSALS`, each with what would change, the
    benefit, and the cost; or "none" and why.
-4. **Collection:** candidates, posts read and unread, partly read posts with
+5. **Collection:** candidates, posts read and unread, partly read posts with
    the part that was read, posts outside the window, full searches and how much
    of the window the Latest searches really saw, whether all queries ran
    unchanged, warnings, and how many of the sampled out-of-scope posts were
