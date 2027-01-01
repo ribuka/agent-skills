@@ -34,6 +34,7 @@ per candidate, numbered anew. With no candidates, write `**起票候補**: な�
 | Each row of `follow-up candidates:` in an Issue's handoffs (as saved in the Run checkpoint) | The worker's |
 | Each row of `follow-up candidates:` in a review diagnosis (as saved in the Run checkpoint) | The diagnosis worker's |
 | A problem outside the PR's scope that a handoff or a diagnosis describes only in free text | Yours |
+| Each `outside-diff` must finding in a review diagnosis that its `follow-up candidates:` lacks (read the saved diagnosis file) | Yours; `不要` when the diagnosis judged the finding wrong |
 | A test rerun in CI (`ci-reruns:`, step 14) that no worker reported | Yours |
 | A PR merged with remaining criteria (**Unmet or unverified acceptance criteria**) | The one in its draft comment |
 | A problem you noticed yourself during the Run | Yours |

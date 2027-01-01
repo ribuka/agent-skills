@@ -168,6 +168,8 @@ def test_every_followup_candidate_gets_a_value() -> None:
     references = SKILL_DIR / "references"
     assert "**起票の価値**：<高|中|低>（Coordinator の評価: " in flat(references / "remaining-criteria.md")
     assert "`follow-up candidates:` with the table" in flat(references / "review-limit.md")
+    # A diagnosis that forgot the field is not repeated, so its findings are read from the text.
+    assert "Each `outside-diff` must finding in a review diagnosis that its `follow-up candidates:` lacks" in completion
 
 
 def test_only_the_pre_dispatch_check_gets_an_inline_spec() -> None:
