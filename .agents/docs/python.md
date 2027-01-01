@@ -7,6 +7,7 @@
   - Third-party packages are allowed only in tests and CI tooling (`.github/scripts/`), installed via `uv run --with`.
 - Keep each script a single self-contained file runnable by path. Do not create packages or shared modules across skills or hooks.
   - The only exception is `hooks/_shared/shell_commands.py`, the shell command parser the hooks share. Do not add other shared modules.
+  - A hook may keep a large, separate part of its own script in a second module in its own directory (e.g. `hooks/block-destructive-commands/powershell_commands.py`). Import it from the script's resolved path; no other hook or skill may import it.
 - Start every script with a module docstring stating its purpose.
 - Add type hints for all new function parameters and return types.
 - Match the existing docstring and formatting style of the file you edit.
