@@ -473,6 +473,10 @@ def test_estimate_of_a_full_search(fake: Fake, capsys: pytest.CaptureFixture[str
     ["--estimate", "--topic", "a\nb"],
     ["--estimate", "--topic", "a\x07b"],
     ["--estimate", "--topic", "a\u2028b"],
+    ["--estimate", "--topic", "Claude Projects\n"],
+    ["--estimate", "--topic", "\tClaude Projects"],
+    ["--estimate", "--topic"],
+    ["--topic", "x", "--days"],
     ["--estimate", "--topic", "Claude", "--topic", " cLAUDE "],
     ["--estimate", "--topic", "a", "--topic", "b", "--topic", "c", "--topic", "d"],
 ])

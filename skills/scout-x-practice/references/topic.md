@@ -48,7 +48,9 @@ uv run --no-project ~/.agents/skills/scout-x-practice/scripts/run_grok.py --esti
 Drop a phrase when any of these holds:
 
 - Fewer than half of its posts (`estimate-posts:`) that you could read are about
-  the topic.
+  the topic. Count every post whose opening shows what it is about, also ones
+  that fail the criteria of step 5 below (e.g. promotion): those you dropped
+  while reading still belong to the total.
 - It has `returned=0`.
 - None of its posts could be read.
 - Its number is in a `query-not-run-as-given:` line.

@@ -41,6 +41,7 @@ import time
 import unicodedata
 from collections.abc import Iterator, Sequence
 from pathlib import Path
+from typing import NoReturn
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SETUP_GUIDE = "references/grok-setup.md"
@@ -167,26 +168,36 @@ class Listing:
 
 # --- arguments, settings, and queries -----------------------------------------
 
+class Parser(argparse.ArgumentParser):
+    """An argument parser whose errors are reported like those of the settings."""
+
+    def error(self, message: str) -> NoReturn:
+        raise ConfigError(message)
+
+
 def topic_options(options: argparse.Namespace) -> tuple[list[str], int]:
     """Return the phrases and the days to search, or ([], 0) without a topic.
 
     Raise ConfigError for a value or combination that is not allowed.
     """
-    topics = [topic.strip() for topic in options.topic]
-    if not topics:
+    if not options.topic:
         for name in ("estimate", "days"):
             if getattr(options, name) not in (False, None):
                 raise ConfigError(f"--{name} needs --topic")
         return [], 0
-    if len(topics) > MAX_TOPICS:
-        raise ConfigError(f"--topic given {len(topics)} times; at most {MAX_TOPICS} are allowed")
-    for topic in topics:
-        if not 1 <= len(topic) <= MAX_TOPIC_CHARS:
-            raise ConfigError(f"--topic {topic!r} is not 1 to {MAX_TOPIC_CHARS} characters long")
+    if len(options.topic) > MAX_TOPICS:
+        raise ConfigError(f"--topic given {len(options.topic)} times; "
+                          f"at most {MAX_TOPICS} are allowed")
+    topics = []
+    # Checked before strip(), which would silently drop a line break or tab at the ends.
+    for topic in options.topic:
         # Zl and Zp are the line breaks that are not control characters (Cc).
         if any(char in '"{}' or unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in topic):
             raise ConfigError(f"--topic {topic!r} contains a double quote, a brace, "
                               "or a control character")
+        topics.append(topic.strip())
+        if not 1 <= len(topics[-1]) <= MAX_TOPIC_CHARS:
+            raise ConfigError(f"--topic {topic!r} is not 1 to {MAX_TOPIC_CHARS} characters long")
     if len({topic.casefold() for topic in topics}) < len(topics):
         raise ConfigError("--topic given twice with the same phrase (upper and lower case "
                           "are the same)")
@@ -689,7 +700,7 @@ def collect(searches: list[Search], template: str, config: dict[str, str],
 def main(arguments: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = Parser(description=__doc__.splitlines()[0])
     parser.add_argument("--plan", action="store_true",
                         help="print the instructions for Grok and exit without running it")
     parser.add_argument("--keep-log", action="store_true",
@@ -701,8 +712,8 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--estimate", action="store_true",
                         help="with --topic: only estimate the posts a day of each phrase "
                              f"(--days is {ESTIMATE_DAYS} when left out)")
-    options = parser.parse_args(arguments)
     try:
+        options = parser.parse_args(arguments)
         topics, days = topic_options(options)
         config = load_config(SKILL_DIR)
         end = int(time.time())
