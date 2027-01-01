@@ -8,10 +8,14 @@ mean the same as in `SKILL.md`.
 
 Mark only confirmed merged Issues as complete. Report the
 outcome and PR for each Issue.
-For each `review-limit:` line with `answer=auto-restart`, say that the PR was
-started over without a question, and report only what happened: the closed PR
-(`closed-pr=`), the Issues, and the new PR (of `new-task=`), or where it
-stopped and the reason. With `closed-pr=none`, the PR was not closed.
+For each `review-limit:` line with `answer=auto-restart`, say that `AUTO_RESTART`
+chose to start over without a question, and how far it got:
+- `closed-pr=none`: it failed before the PR was confirmed closed; give the
+  reason and the PR's current state.
+- `closed-pr=` set, `new-task=none`: the PR was closed, but the new
+  implementation did not start; give the reason and the Issues.
+- Both set: the closed PR, the Issues, and the new PR with its outcome.
+
 List any open Issues outside the fixed set that you noticed during the
 Run as outside this Run's scope, with their numbers and titles.
 Collect each Issue handoff's `follow-up candidates:` (as saved in the

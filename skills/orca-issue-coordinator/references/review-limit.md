@@ -87,7 +87,7 @@ Record the answer in the `review-limit:` line, then follow it.
 2. On `review-reset: failed <reason>`, keep the PR blocked and report it to
    the user. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`,
    confirm with `gh pr view <pr> --json state --jq .state` that the PR is
-   `CLOSED`.
+   `CLOSED`, and record it as `closed-pr=` in the checkpoint at once.
 3. Start a new Implementation Task in the same Run, as `SKILL.md` steps 4, 6,
    and 7 say, with `--worktree new-top-level --name issue-<n>-v2` (`-v3` and
    so on if the name is taken). With several Issues, one Task implements them
@@ -95,8 +95,8 @@ Record the answer in the `review-limit:` line, then follow it.
    - Write a new brief file (`brief-<issue>-v2.md`). Keep the earlier brief's
      user decisions, `brief-note` changes, and **Last** criteria; add nothing
      from the diagnosis, because the worker works from the rewritten Issue.
-   - Record the closed PR and the new Task in the checkpoint. The new PR has
-     its own review count.
+   - Record the new Task as `new-task=` in the checkpoint once it started. The
+     new PR has its own review count.
 4. Every Task that waits for the earlier Task's PR (its functional
    dependents, ordered Tasks, and **Last** Tasks) now waits for the new PR to
    be merged. Orca already shows the earlier Task as completed; do not
