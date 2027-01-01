@@ -67,7 +67,7 @@ Step numbers and bold names that this file does not define are those of
   ask the Coordinator for the handoff with the ORCA Orchestration `ask`
   command and end the turn; continue only after the answer wakes you. Then
   rebuild the state, as Merge preparation does:
-  `gh pr view <pr-number>` (without `--comments`),
+  `gh api --method GET "repos/{owner}/{repo}/pulls/<pr-number>" --jq '{title, body, state, merged, base: .base.sha, head: .head.sha}'`,
   `bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr-number>`,
   the latest review comment only, and `git status` for changes left
   uncommitted. Use the larger of the handed-off and printed review

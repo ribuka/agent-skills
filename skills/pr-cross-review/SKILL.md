@@ -40,9 +40,9 @@ the reference).
   the count includes all of them, and a `warning:` line on stderr lists the
   earlier comment URLs.
   Read only that comment and address it:
-  `gh api repos/{owner}/{repo}/issues/comments/<id> --jq .body`, where `<id>`
-  is the number after `#issuecomment-` in the URL. Do not read all PR comments
-  (`gh pr view --comments`); they include every earlier review.
+  `gh api --method GET "repos/{owner}/{repo}/issues/comments/<id>" --jq .body`,
+  where `<id>` is the number after `#issuecomment-` in the URL. Do not read all
+  PR comments; they include every earlier review.
 - Failure: non-zero exit with an `error:` line on stderr in most cases, followed
   by the tail of the reviewer's log when the reviewer ran. The last two lines on
   stdout are `review-failure: <kind>` and `review-next: <instruction>`. Do what

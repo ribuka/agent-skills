@@ -28,20 +28,31 @@ diagnosed too.
 ### 1. Read
 
 - The pull request:
-  `gh pr view <pr> --json title,body,state,baseRefOid,headRefOid,closingIssuesReferences`.
-- The body of every issue it closes (`closingIssuesReferences`):
-  `gh issue view <n> --json title,body`. Without one, the issue is `none`, and
+  `gh api --method GET "repos/{owner}/{repo}/pulls/<pr>" --jq '{title, body, state, merged, base: .base.sha, head: .head.sha}'`.
+- The body of every issue it closes:
+  `gh api --method GET "repos/{owner}/{repo}/issues/<n>" --jq '{title, body, is_pr: (.pull_request != null)}'`.
+  - Those are the issues that the pull request's body names right after a
+    closing keyword on the same line: `close`, `closes`, `closed`, `fix`,
+    `fixes`, `fixed`, `resolve`, `resolves`, or `resolved`, in any case, with
+    an optional `:`, then `#<n>`, `<owner>/<repo>#<n>`, or the issue's URL. One
+    issue per keyword; ignore code and HTML comments.
+  - Leave out another repository's issues, a number you already have, and a
+    number whose `is_pr` is `true`: never treat a pull request as an issue.
+  - When one cannot be read, stop and report it: diagnose nothing and change
+    nothing (in `prepare`, end with `review-reset: failed <reason>`).
+
+  Without one, the issue is `none`, and
   the pull request's body stands in for the issue below.
 - The review count and limit:
   `bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr>`
   (`review-count: <count>/<max>`).
 - Every cross-review and the replies to them, oldest first:
-  `gh api --paginate "repos/{owner}/{repo}/issues/<pr>/comments"`. A
+  `gh api --method GET --paginate "repos/{owner}/{repo}/issues/<pr>/comments"`. A
   cross-review is a comment whose footer has
   `Posted via pr-cross-review skill`.
 - The parts of the diff that the findings are about:
   `git fetch origin pull/<pr>/head`, then
-  `git diff $(git merge-base <baseRefOid> <headRefOid>)..<headRefOid> -- <path>`.
+  `git diff $(git merge-base <base> <head>)..<head> -- <path>`.
   To see what a review was answered with, read the commits after its
   `Reviewed commit:`.
 
@@ -145,10 +156,11 @@ nothing and end with that line.
    - under `## Background`, the closed pull request's number and branch name,
      for reference.
 2. Append the mark `<!-- review-reset: closed-pr=<pr> -->` as the last line
-   of each issue's body (`gh issue edit <n> --body-file <file>`), and read the
-   body back to confirm that it is there.
-3. Comment the reason on the pull request (`gh pr comment <pr> --body-file <file>`),
-   then close it without merging (`gh pr close <pr>`). Do not delete its
+   of each issue's body (`gh api --method PATCH "repos/{owner}/{repo}/issues/<n>" -F body=@<file> --jq .html_url`),
+   and read the body back to confirm that it is there.
+3. Comment the reason on the pull request (`gh api --method POST "repos/{owner}/{repo}/issues/<pr>/comments" -F body=@<file> --jq .html_url`),
+   then close it without merging
+   (`gh api --method PATCH "repos/{owner}/{repo}/pulls/<pr>" -f state=closed --jq .state`). Do not delete its
    branch or its worktree.
 4. End with this line, naming every issue:
 

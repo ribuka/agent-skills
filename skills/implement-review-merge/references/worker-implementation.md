@@ -4,8 +4,7 @@ Step numbers and bold names that this file does not define are those of
 `SKILL.md`; its **Execution modes** says which file defines the others.
 
 Execute steps 1–7, then wait for CI on the PR's
-final head with step 9's CI procedure (`wait_ci_registration.py`, then
-`gh pr checks --watch`). Confirm CI completion
+final head with step 9's CI procedure (`wait_ci.py`). Confirm CI completion
 (success or failure) on the final head before `worker_done`; never hand
 off with `CI pending`. Report monitor-error as a blocker. On a failed
 check, read only the failed part (`gh run view <run-id> --log-failed`,

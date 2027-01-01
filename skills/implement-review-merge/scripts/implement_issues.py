@@ -179,7 +179,9 @@ def comment_on_issue(gh: str, repo: Path, issue: int, body_file: Path) -> bool:
     The body goes in a file, never on the command line: `gh` may be a `.cmd` shim,
     and cmd.exe cuts arguments at newlines.
     """
-    completed = subprocess.run([gh, "issue", "comment", str(issue), "--body-file", str(body_file)],
+    completed = subprocess.run([gh, "api", "--method", "POST",
+                                f"repos/{{owner}}/{{repo}}/issues/{issue}/comments",
+                                "-F", f"body=@{body_file}"],
                                cwd=repo, capture_output=True, text=True, check=False)
     return completed.returncode == 0
 

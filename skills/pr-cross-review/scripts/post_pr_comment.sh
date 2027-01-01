@@ -2,12 +2,12 @@
 # Post one issue-level comment to a pull request of the current checkout's
 # repository, at most once per review run.
 #
-# This is a deliberately narrow wrapper around `gh pr comment`, handed to the
+# This is a deliberately narrow wrapper around one `gh api` call, handed to the
 # reviewer agent that run_review.sh launches,
 # instead of raw `gh`/network access. Compared to calling `gh` directly, it:
 #   - always targets the current checkout's own repository (derived from
-#     `gh repo view`), so it cannot be pointed at an unrelated repository;
-#   - only ever runs the single `gh pr comment` write action -- it has no
+#     its git remote by `gh`), so it cannot be pointed at an unrelated repository;
+#   - only ever runs one write action, creating a comment -- it has no
 #     code path for editing/deleting comments, merging, closing, or
 #     changing labels/reviewers;
 #   - refuses to run unless the target PR actually exists in this repo;
@@ -119,9 +119,9 @@ if ! [[ "$findings_line" =~ ^review-findings:\ must=[0-9]+\ optional=[0-9]+$ ]];
     exit 1
 fi
 
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+repo=$(gh api --method GET "repos/{owner}/{repo}" --jq .full_name)
 # Verify that the PR exists in this repository before posting.
-gh pr view "$pr_number" --repo "$repo" --json url >/dev/null
+gh api --method GET "repos/${repo}/pulls/${pr_number}" --jq .html_url >/dev/null
 
 # The footer format is parsed by list_review_history in common.sh; keep both in sync.
 printf '\n\n_Reviewed by %s. Posted via pr-cross-review skill._\n' "$agent_label" >>"$comment_file"
@@ -145,4 +145,5 @@ case "$lookup_status" in
     *) exit "$lookup_status" ;;
 esac
 
-GH_APP_PROFILE="$agent" gh pr comment "$pr_number" --repo "$repo" --body-file "$comment_file"
+GH_APP_PROFILE="$agent" gh api --method POST "repos/${repo}/issues/${pr_number}/comments" \
+    -F body=@"$comment_file" --jq .html_url

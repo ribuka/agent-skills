@@ -65,7 +65,7 @@ done
 
 load_config MAX_REVIEWS
 
-if ! repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner); then
+if ! repo=$(gh api --method GET "repos/{owner}/{repo}" --jq .full_name); then
     echo "error: failed to resolve the repository of the current checkout" >&2
     exit 2
 fi
@@ -75,8 +75,7 @@ if ! review_history=$(list_review_history "$repo" "$pr_number"); then
 fi
 
 if ! pr_head=$(
-    gh pr view "$pr_number" --repo "$repo" --json headRefOid,baseRefName \
-        --jq '.headRefOid + " " + .baseRefName'
+    gh api --method GET "repos/${repo}/pulls/${pr_number}" --jq '.head.sha + " " + .base.ref'
 ) || ! [[ "$pr_head" =~ ^${sha_pattern}\ .+$ ]]; then
     echo "error: failed to query the head of PR #${pr_number}" >&2
     exit 2

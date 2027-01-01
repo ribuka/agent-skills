@@ -5,8 +5,9 @@ Step numbers and bold names that this file does not define are those of
 
 Execute steps 8–9 only after the Coordinator
 requests it. This usually starts in a new conversation: rebuild the
-state from the Coordinator's handoff, `gh pr view <pr-number>` (without
-`--comments`), and the `pr-cross-review` status script
+state from the Coordinator's handoff, the pull request
+(`gh api --method GET "repos/{owner}/{repo}/pulls/<pr-number>" --jq '{title, body, state, merged, base: .base.sha, head: .head.sha}'`),
+and the `pr-cross-review` status script
 (`bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh <pr-number>`)
 before step 8. Read only the latest review comment, and use the larger
 of the handed-off review count and the printed `review-count: <count>/<max>`.

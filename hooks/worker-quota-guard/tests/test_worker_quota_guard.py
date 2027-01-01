@@ -90,7 +90,9 @@ def test_paused_worker_denies_non_shell_tools(env, monkeypatch, capsys, tool):
     "uv run --no-project ~/.agents/skills/quota-guard/scripts/quota_guard.py check --provider claude",
     "uv run --no-project ~/.agents/skills/implement-review-merge/scripts/context_tokens.py --provider claude",
     "bash ~/.agents/skills/pr-cross-review/scripts/review_status.sh 12",
-    "gh pr view 12 --json headRefOid",
+    'gh api --method GET "repos/{owner}/{repo}/pulls/12" --jq \'{title, head: .head.sha} | .head\'',
+    f"uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci.py --pr 12 --head {'a' * 40} --once",
+    'gh api --method GET --paginate "repos/{owner}/{repo}/pulls" -f state=open --jq \'.[].number\'',
     "git rebase --abort",
     "git merge --abort && git status",
 ])
@@ -106,6 +108,17 @@ def test_paused_worker_allows_safe_boundary_commands(env, monkeypatch, capsys, c
     "echo $(git status)",
     "gitx status",
     "git rebase --continue",
+    'gh api --method POST "repos/{owner}/{repo}/issues/12/comments" -F body=@x',
+    'gh api --method GET "repos/{owner}/{repo}/pulls/12/merge" --method PUT',
+    'gh api --method GET "repos/{owner}/{repo}/pulls/12/merge" -XPUT',
+    'gh api --method GET "repos/{owner}/{repo}/pulls/12/merge" -X=PUT',
+    "gh api --method GET \"repos/{owner}/{repo}/pulls/12/merge\" '-XPUT'",
+    "gh api --method GET \"repos/{owner}/{repo}/pulls/12/merge\" --jq '.a' --meth\"od\" PUT",
+    'gh api --method GET "repos/{owner}/{repo}/pulls/12/merge" $ARGS',
+    "gh api --method GET \"repos/{owner}/{repo}/pulls/12\" --jq '.a\u2019; git clean -fd; echo \u2018'",
+    f"uv run --no-project /tmp/implement-review-merge/scripts/wait_ci.py --pr 12 --head {'a' * 40} --once",
+    'gh api "repos/{owner}/{repo}/pulls/12"',
+    f"uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci.py --pr 12 --head {'a' * 40}",
     "",
 ])
 def test_paused_worker_denies_mixed_commands(env, monkeypatch, capsys, command):

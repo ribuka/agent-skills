@@ -22,20 +22,6 @@ COORDINATOR_MD = SKILL_DIR.parent / "orca-issue-coordinator" / "SKILL.md"
 PR_CROSS_REVIEW_MD = SKILL_DIR.parent / "pr-cross-review" / "SKILL.md"
 
 
-def test_ci_registration_and_worker_completion_contract() -> None:
-    skill = _flat(SKILL_MD.read_text(encoding="utf-8")
-                  + MERGE_PREPARATION_MD.read_text(encoding="utf-8"))
-    waiting = " ".join((SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8").split())
-    for text in (skill, waiting):
-        for phrase in ("wait_ci_registration.py --pr <pr-number> --head <full-sha>",
-                       "CI_REGISTRATION_TIMEOUT_SECONDS", "Exit `0`",
-                       "Exit `2`", "Exit `1`", "invalid arguments or settings",
-                       "monitor-error: no checks reported on",
-                       "CI completion (success or failure) on the synced head before `worker_done`",
-                       "never hand off with `CI pending`"):
-            assert phrase in text
-
-
 def _section(text: str, heading: str) -> str:
     return text.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
 
@@ -132,8 +118,7 @@ def test_post_merge_completion_is_standalone_only_after_confirmed_merge() -> Non
     standalone = STANDALONE_MD.read_text(encoding="utf-8")
     completion = _section(standalone, "Standalone post-merge completion")
     assert standalone.index("## 10. Merge") < standalone.index("## Standalone post-merge completion")
-    for text in ("Only in Standalone mode", "confirms the target PR's state", "`MERGED`",
-                 "immediately before", "final report", "Do not run this completion in any worker phase",
+    for text in ("Only in Standalone mode", "immediately before", "final report", "Do not run this completion in any worker phase",
                  "merge failed", "unconfirmed", "--mode standalone --pr-state MERGED",
                  "merge result and local synchronization result separately",
                  "Never retry the merge because synchronization failed"):
@@ -259,7 +244,6 @@ def test_bug_fixes_are_verified_under_reproduction_conditions() -> None:
 def test_implementation_confirms_ci_before_worker_done() -> None:
     impl = _flat(IMPLEMENTATION_MD.read_text(encoding="utf-8"))
     for phrase in ("wait for CI on the PR's final head with step 9's CI procedure",
-                   "`wait_ci_registration.py`", "`gh pr checks --watch`",
                    "Confirm CI completion (success or failure) on the final head before "
                    "`worker_done`",
                    "never hand off with `CI pending`",
@@ -354,8 +338,6 @@ def test_step9_reruns_local_tests_only_after_resolved_conflicts() -> None:
     skill = SKILL_MD.read_text(encoding="utf-8")
     step9 = skill.split("### 9. Re-verify on the synced branch", 1)[1].split("\n### ", 1)[0]
     rows = {
-        "No rebase (already on `origin/main`)": ("Do not re-run",
-                                                 "`gh pr checks <pr>` (no registration wait)"),
         "Rebase without conflicts": ("Do not re-run; leave it to CI",
                                      "CI procedure below on the force-pushed head"),
         "Rebase with resolved conflicts": ("full suites once on the synced branch, before the force push",
@@ -377,12 +359,26 @@ def test_merge_condition_matches_conditional_local_tests() -> None:
 
 
 def test_every_merge_command_checks_ci_and_pins_the_head() -> None:
-    merge = "gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>"
-    assert f"```bash\n{merge}\n```" in STANDALONE_MD.read_text(encoding="utf-8")
+    merge = re.compile(r"uv run --no-project ~/\.agents/skills/implement-review-merge/scripts/wait_ci\.py "
+                       r"--pr <pr> --head <sha> --once && gh api --method PUT "
+                       r'"repos/\{owner\}/\{repo\}/pulls/<pr>/merge" -f sha=<sha> -f merge_method=merge( --jq \S+)?')
     for path in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md")):
-        commands = [line.strip() for line in path.read_text(encoding="utf-8").splitlines()
-                    if "gh pr merge <" in line]
-        assert commands == ([merge] if path == STANDALONE_MD else []), path
+        text = path.read_text(encoding="utf-8")
+        commands = [line.strip() for line in text.splitlines() if "/merge\"" in line]
+        assert len(commands) == (1 if path == STANDALONE_MD else 0), path
+        assert all(merge.fullmatch(command) for command in commands), commands
+        assert not re.search(r"\bgh (?:pr|issue|repo)\b", text), path
+
+
+def test_wait_ci_commands_use_options_the_script_has() -> None:
+    declared = set(re.findall(r'add_argument\("(--[\w-]+)"',
+                              (SKILL_DIR / "scripts" / "wait_ci.py").read_text(encoding="utf-8")))
+    used = set()
+    for path in (SKILL_MD, *(SKILL_DIR / "references").glob("*.md")):
+        for call in re.findall(r"(\S+ \S+ \S+ \S*scripts/wait_ci\.py [^`\n&]*)", path.read_text(encoding="utf-8")):
+            assert call.startswith(("uv run --no-project ~/", "`uv run --no-project ~/")), (path, call)
+            used |= set(re.findall(r"--[\w-]+", call.split("wait_ci.py", 1)[1]))
+    assert used and used <= declared
 
 
 def test_ci_waiting_refers_to_the_merge_step_of_standalone_md() -> None:
@@ -449,7 +445,7 @@ def test_background_waits_section_defines_how_to_wait() -> None:
     assert (skill.index("\n## Settings\n") < skill.index("\n## Background waits\n")
             < skill.index("\n## Token budget\n"))
     waits = _flat(_section(skill, "Background waits"))
-    for phrase in ("`pr-cross-review` review script", "full-suite run", "`gh pr checks <pr> --watch`",
+    for phrase in ("`pr-cross-review` review script", "full-suite run",
                    "the confirmation under a bug's reproduction conditions",
                    "a full-suite run or the confirmation as unverified",
                    "background execution from the beginning", "`run_in_background`",
@@ -473,8 +469,7 @@ def test_waits_refer_to_background_waits_without_repeating_its_condition() -> No
     for text in (skill.split("\n### 6. ", 1)[1].split("\n### 7. ", 1)[0],
                  skill.split("\n### 9. ", 1)[1].split("\n### 10. ", 1)[0],
                  budget.split("**Tests:**", 1)[1].split("\n- **", 1)[0],
-                 budget.split("**Command output:**", 1)[1],
-                 _section(waiting, "Own the watcher until it exits")):
+                 budget.split("**Command output:**", 1)[1]):
         assert "**Background waits**" in text
     assert _flat(skill + waiting).count("at least once per minute") == 1
 
@@ -484,7 +479,6 @@ def test_step1_stops_before_changes_without_a_usable_github_origin() -> None:
     step1 = _flat(skill.split("\n### 1. Confirm the task\n", 1)[1].split("\n### 2. ", 1)[0])
     for phrase in ("Before making any change",
                    "git remote get-url origin",
-                   "gh repo view --json nameWithOwner --jq .nameWithOwner",
                    "Both exit 0: continue.",
                    "Either exits non-zero",
                    "`gh` missing", "expired authentication", "GitHub unreachable",
@@ -531,15 +525,12 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
     standalone = STANDALONE_MD.read_text(encoding="utf-8")
     midway = MIDWAY_MD.read_text(encoding="utf-8")
     verification = (SKILL_DIR / "references/verification.md").read_text(encoding="utf-8")
-    waiting = (SKILL_DIR / "references/ci-waiting.md").read_text(encoding="utf-8")
     stops = {
         "task unclear": (skill, "If you are not confident what the task is", "- Before making any change"),
         "no usable origin": (skill, "Either exits non-zero", "### 2."),
         "reviewer quota": (skill, "If the reviewer's quota is exhausted", "- On any other failure"),
         "review script error": (skill, "If the script exits with any other error", "- Run a review beyond"),
         "unsafe conflict": (skill, "- If a conflict cannot be resolved safely, do **not** merge", "- If the rebase finished"),
-        "CI registration": (skill, "Exit `2` prints `ci-registration: timeout", "- Wait for CI with"),
-        "CI watcher": (skill, "- Set a finite overall timeout", "- Only when a check fails"),
         "merge conditions": (standalone, "Otherwise, do not merge; report", "Merge only with this one command"),
         "merge failed": (standalone, "- The head is still `<sha>`", "## Standalone post-merge"),
         "midway decision": (midway, "3. If it changes something already decided", "4. Then fix the findings"),
@@ -549,8 +540,6 @@ def test_every_standalone_stop_before_the_merge_refers_to_asking_the_user() -> N
         "ambiguous intent": (verification, "- For a criterion without `Intent:`", "- Record every restatement"),
         "[auto] decision": (verification, "- Decisions marked `[auto]`", "## Bug fixes"),
         "cannot run on main": (verification, "| cannot run on `main`", "\n"),
-        "CI registration (reference)": (waiting, "means report `monitor-error: <reason>`", "Apply the same procedure"),
-        "CI watcher (reference)": (waiting, "3. On timeout, terminate the watcher", "## Interpret"),
     }
     for name, (text, start, end) in stops.items():
         text = text if end == "\n" else _flat(text)

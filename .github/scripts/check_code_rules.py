@@ -32,7 +32,7 @@ SLICE_MARKER = re.compile(r"^\n*(#{1,6} |\d+\. |(- )?\*\*)")
 SLICE_LIMITS = {
     "skills/ci-trimmer/tests/test_ci_trimmer_docs.py": 13,
     "skills/detoxer/tests/test_detoxer_docs.py": 36,
-    "skills/implement-review-merge/tests/test_implement_review_merge_docs.py": 74,
+    "skills/implement-review-merge/tests/test_implement_review_merge_docs.py": 73,
     "skills/lookback/tests/test_lookback_docs.py": 9,
     "skills/refine-issue/tests/test_refine_issue_docs.py": 22,
     "skills/review-reset/tests/test_review_reset_docs.py": 1,
