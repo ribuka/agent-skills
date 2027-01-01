@@ -131,6 +131,8 @@ RECURSIVE_DELETE = re.compile(
     rf"[^;|&\n]*?(?<![{DASHES}\w])[{DASHES}]r",
     re.IGNORECASE,
 )
+# Wildcards that are known to match the same names in PowerShell and in Python.
+SIMPLE_PATTERN = re.compile(r"(?:[^\[\]?`]|\[\w+\])*")
 # Text for which the hook fails closed.
 RISKY_WORD = re.compile(
     r"\b(rm|find|xargs|git|rmtree|remove-item|rd|rimraf)\b", re.IGNORECASE
@@ -763,11 +765,6 @@ def is_full_path(path: str) -> bool:
     )
 
 
-def has_wildcard(path: str) -> bool:
-    """Tell whether `-Path` reads a path as a pattern, in which backquotes escape."""
-    return "`" in path or glob.has_magic(path)
-
-
 def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
     """Return the paths that a path stands for: itself, and what its wildcards match.
 
@@ -786,11 +783,12 @@ def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
         Paths, which may not exist.
     """
     paths = [os.path.join(cwd or "", path)]
-    if not literal and has_wildcard(path):
+    if not literal and glob.has_magic(path):
         # A backquote makes the next character literal, and so do two of them.
         pattern = re.sub(r"`+(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
-        # `[!a]` is `!` or `a` in PowerShell, not "other than `a`".
-        pattern = re.sub(r"\[!([^\]]+)\]", r"[\1!]", pattern)
+        # `[!a]` is `!` or `a` in PowerShell, not "other than `a`". Repeating the last
+        # character in front keeps a range such as `[!-z]`.
+        pattern = re.sub(r"\[(![^\]]*([^\]]))\]", r"[\2\1]", pattern)
         pattern = os.path.join(glob.escape(cwd or ""), pattern)
         paths += glob.glob(pattern, include_hidden=True)
     return paths
@@ -863,12 +861,13 @@ def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | N
         return [None]
     if cwd is None and not is_full_path(path):
         return [None]
-    if literal or not has_wildcard(path):
+    if literal or not glob.has_magic(path):
         path = os.path.join(cwd or "", path)
         return [os.path.normpath(path) if os.path.isdir(path) else None]
     found = matching_folders(path, cwd)
-    if "?" in path:
-        # `?` does not match every character that it matches in Python.
+    if not SIMPLE_PATTERN.fullmatch(path):
+        # PowerShell may find other folders than Python for `?`, a backquote, or
+        # another `[ ]`, so nothing is ruled out.
         return [None, cwd, *found]
     if len(found) > 1:
         return [cwd]  # PowerShell moves only when a single folder matches.
