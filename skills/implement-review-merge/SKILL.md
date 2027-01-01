@@ -71,7 +71,7 @@ that is not a section of this file is defined in the file listed with it:
 
   ```bash
   git remote get-url origin
-  gh repo view --json nameWithOwner --jq .nameWithOwner
+  gh api --method GET "repos/{owner}/{repo}" --jq .full_name
   ```
 
   - Both exit 0: continue.
@@ -117,7 +117,15 @@ Push the branch to `origin`.
 
 ### 5. Open or update the pull request
 
-- First pass: create the pull request.
+- Write every description and comment to a temporary file that git ignores
+  (e.g. under `tmp/`) with your file-writing tool, and delete it after use.
+- First pass: create the pull request. If the command fails, you may run it
+  again: GitHub never opens a second pull request for the same head and base.
+
+  ```bash
+  gh api --method POST "repos/{owner}/{repo}/pulls" -f title="<title>" -f head=<branch> -f base=main -F body=@<file> --jq .html_url
+  ```
+
   - Never include session URLs (e.g. `https://claude.ai/code/session_...`)
     in the description; omit a trailing session link. A "Generated with
     Claude Code" line is fine.
@@ -144,9 +152,11 @@ Push the branch to `origin`.
       model ID if you know it, otherwise `unknown`.
     - The output line does not need to appear in your reply to the user.
   - When you update an existing pull request, leave these three lines as they
-    are.
-- After a review: reply to the review comment, stating how each finding was
-  addressed (or why it was not). For each optional suggestion not adopted,
+    are. To replace its description:
+    `gh api --method PATCH "repos/{owner}/{repo}/pulls/<pr>" -F body=@<file> --jq .html_url`.
+- After a review: reply to the review comment with
+  `gh api --method POST "repos/{owner}/{repo}/issues/<pr>/comments" -F body=@<file> --jq .html_url`,
+  stating how each finding was addressed (or why it was not). For each optional suggestion not adopted,
   explain why in the PR reply; do not create Issues automatically.
 
 ### 6. Cross-review
@@ -158,9 +168,9 @@ Run the `pr-cross-review` skill for the pull request.
 - On success it prints `review-posted: <comment-url>` and
   `review-count: <count>/<max>`, followed by
   `review-findings: must=<n> optional=<n>`. Keep the counts, and read only that
-  comment: `gh api repos/{owner}/{repo}/issues/comments/<id> --jq .body`,
+  comment: `gh api --method GET "repos/{owner}/{repo}/issues/comments/<id>" --jq .body`,
   where `<id>` is the number after `#issuecomment-` in the URL. Do not read
-  all PR comments with `gh pr view --comments`.
+  all PR comments.
 - If the reviewer's quota is exhausted, the script exits 75 and prints
   `reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`,
   and `reviewer-quota-reset: <reset-time>`.
@@ -249,7 +259,7 @@ step 8 resolved conflicts:
 
 | Step 8 result | Local tests | CI |
 |---|---|---|
-| No rebase (already on `origin/main`) | Do not re-run; the code is what the pre-push run tested. | No new push: confirm the current head's completed checks with `gh pr checks <pr>` (no registration wait). |
+| No rebase (already on `origin/main`) | Do not re-run; the code is what the pre-push run tested. | No new push: confirm the current head's completed checks by running the script below with `--once`. On exit `8`, run it without `--once`. |
 | Rebase without conflicts | Do not re-run; leave it to CI. | Run the CI procedure below on the force-pushed head. |
 | Rebase with resolved conflicts | Run the full suites once on the synced branch, before the force push. | Run the CI procedure below on the force-pushed head. |
 
@@ -261,28 +271,17 @@ step 8 resolved conflicts:
 
 Keep test and CI output small (see **Token budget**); never read full logs:
 
-- After every push, before starting the watcher, run:
-  `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci_registration.py --pr <pr-number> --head <full-sha>`.
-  It checks the expected head and a nonempty check set every 5 seconds.
-  `CI_REGISTRATION_TIMEOUT_SECONDS` (see **Settings**) is a positive
-  integer.
-  Exit `0` prints `ci-registration: registered <sha>`: start the watcher.
-  Exit `2` prints `ci-registration: timeout after <seconds>s (head <sha>)`:
-  report `monitor-error: no checks reported on <sha> after <seconds>s`.
-  Exit `1` prints `error: <reason>` (invalid arguments or settings, or gh
-  failure/missing): report `monitor-error: <reason>`. In worker mode report
-  these blockers to the Coordinator; in Standalone mode, stop and ask how to
-  proceed as **Asking the user** says. Use this registration script in Standalone mode too.
-  Registration polling is allowed only inside this script.
-- Wait for CI with `gh pr checks <pr> --watch --interval 10` using only
-  GitHub CLI's built-in features; never pipe to an external `jq` or write
-  a custom CI polling loop.
-- Set a finite overall timeout before starting, then run the watcher and
-  wait for it as **Background waits** says. Stop and report
-  `monitor-error: <reason>` on a monitoring error or timeout; in Standalone
-  mode, ask how to proceed as **Asking the user** says. A tool yielding
-  a session ID is not a timeout. Follow [CI waiting](references/ci-waiting.md)
-  for process ownership, exit codes, and verification before merging.
+- After every push, run this script once, as **Background waits** says:
+  `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci.py --pr <pr-number> --head <full-sha>`.
+  It waits until the pull request is at that head, its checks are registered,
+  and all of them finished. Follow [CI waiting](references/ci-waiting.md) for
+  its exit codes and what to do after each.
+- Only this script may poll CI, in every mode: never write a CI polling loop,
+  and never pipe to an external `jq`.
+- On exit `1` or `2`, stop and report `monitor-error: <the line it printed>`;
+  in worker mode to the Coordinator as a blocker, in Standalone mode ask how
+  to proceed as **Asking the user** says. A tool yielding a session ID is not
+  a timeout.
 - Only when a check fails, run `gh run view <run-id> --log-failed` and read only
   the part you need (e.g. the tail), not the whole log.
 
@@ -379,8 +378,8 @@ error naming the file and line.
 The only definition of how to wait for a long-running process, in every mode:
 
 - **Targets:** the `pr-cross-review` review script (step 6), every full-suite
-  run (**Token budget**, Tests), the CI watcher
-  `gh pr checks <pr> --watch` (step 9), and the confirmation under a bug's
+  run (**Token budget**, Tests), the CI wait
+  `wait_ci.py` without `--once` (step 9), and the confirmation under a bug's
   reproduction conditions (step 2).
 - **Start:** start a target with the shell tool's background execution from
   the beginning, and pass its overall deadline as the tool's timeout. The
@@ -390,7 +389,7 @@ The only definition of how to wait for a long-running process, in every mode:
   `pr-cross-review` skill states; for the confirmation, set twice the
   duration you estimate from the small-data runs. Run in the foreground only
   what surely ends well within the tool's foreground limit (e.g.
-  `wait_ci_registration.py`, related tests alone).
+  `wait_ci.py --once`, related tests alone).
 - **When to wait:** wait for a target right after starting it, except the
   confirmation: after starting it, go on with the next steps (cross-review,
   CI) and wait for it only at the point
@@ -409,7 +408,7 @@ The only definition of how to wait for a long-running process, in every mode:
 - **Without notifications** (e.g. Codex's `codex exec`): while waiting, check the
   same process's output and exit status at least once per minute until it
   exits. Never write a `sleep`/`tail` loop here either.
-- Never start a second watcher for the same process. When the deadline
+- Never start a second process for the same wait. When the deadline
   expires, stop the process and report it: a full-suite run or the
   confirmation as unverified, CI as `monitor-error`, the review script as a
   script error (step 7).

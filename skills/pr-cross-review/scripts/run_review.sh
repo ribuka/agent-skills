@@ -131,7 +131,7 @@ if add_configured_launch_options "$reviewer"; then
 fi
 
 prepare_body_file "$pr_number" "$reviewer"
-repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+repo=$(gh api --method GET "repos/{owner}/{repo}" --jq .full_name)
 prepare_review_context "$repo" "$pr_number" "$reviewer" "$extra_review"
 fetch_review_context "$repo" "$pr_number"
 build_review_prompt "$repo" "$pr_number" "$reviewer" "$extra_instructions" "$sandbox"

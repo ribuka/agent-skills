@@ -34,15 +34,18 @@ Merge only with this one command, where `<sha>` is the full SHA of the head
 whose CI step 9 confirmed:
 
 ```bash
-gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>
+uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci.py --pr <pr> --head <sha> --once && gh api --method PUT "repos/{owner}/{repo}/pulls/<pr>/merge" -f sha=<sha> -f merge_method=merge --jq .merged
 ```
 
-- Always use `--merge`; never `--squash`, `--rebase`, `--auto`, or `--admin`.
-- If `gh pr checks <pr>` exits non-zero (including `8`, pending), nothing is
+- Write the same `<sha>` in both places. Always use `merge_method=merge`;
+  never `squash` or `rebase`, and never another command to merge.
+- If `wait_ci.py` exits non-zero (including `8`, pending), nothing is
   merged: go back to [CI waiting](ci-waiting.md).
-- If `gh pr merge` fails, re-read the head with
-  `gh pr view <pr> --json headRefOid --jq .headRefOid`. Never retry without
-  `--match-head-commit`.
+- If the merge call itself fails, read the pull request with
+  `gh api --method GET "repos/{owner}/{repo}/pulls/<pr>" --jq '{merged, head: .head.sha}'`.
+  Never retry without `sha`.
+  - `merged` is `true`: it was merged, and only the response was lost. Go on
+    with **Standalone post-merge completion**.
   - The head differs from `<sha>`: bring that head into the local branch and
     repeat steps 6–9 on it. Never just replace `<sha>` with the new head.
   - The head is still `<sha>`: do not retry; stop and ask the user as
@@ -51,9 +54,9 @@ gh pr checks <pr> && gh pr merge <pr> --merge --match-head-commit <sha>
 
 ## Standalone post-merge completion
 
-Only in Standalone mode, after step 10 confirms the target PR's state is
-`MERGED` with `gh pr view <pr> --json state --jq .state`, and immediately before
-the final report, run:
+Only in Standalone mode, after step 10 confirms that the target PR is merged
+(`gh api --method GET "repos/{owner}/{repo}/pulls/<pr>" --jq .merged` prints
+`true`), and immediately before the final report, run:
 
 ```bash
 uv run --no-project ~/.agents/skills/implement-review-merge/scripts/post_merge.py --repo <working-repository-path> --mode standalone --pr-state MERGED
@@ -110,7 +113,7 @@ a turn that ends with a question in prose looks finished.
     option. Do not go on before it.
 - Call the tool once per stop. Put everything you need to ask in that call.
 - Give 2–4 options, the recommended one first, the same as in the whole
-  question. Never offer what this skill forbids (e.g. merging with `--admin`,
+  question. Never offer what this skill forbids (e.g. merging with failed CI,
   a review beyond the limit, or raising the review limit in the settings).
 - If the tool is unavailable or the call fails, write the whole question as
   the final message and end the turn.

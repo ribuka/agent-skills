@@ -73,10 +73,10 @@ The body file is removed after a successful post and kept on failure.
 Before launching the reviewer, the script fetches the review context and puts
 it in the prompt, which tells the reviewer not to look it up again nor to
 re-run the test suite or linters: the PR's title and body, its linked issues in
-the same repository (`closingIssuesReferences`), on a re-review the body of the
+the same repository (**Linked issues** below), on a re-review the body of the
 latest cross-review (any agent), and the diff range with its `git diff --stat`. Every review, first or not, computes
-the merge base with `git merge-base <baseRefOid> <headRefOid>`; when that
-fails, the script runs `git fetch --no-tags --quiet origin <baseRefName>` once
+the merge base with `git merge-base <base commit> <head commit>`; when that
+fails, the script runs `git fetch --no-tags --quiet origin <base branch>` once
 and tries again. The range is:
 
 | Review | Range |
@@ -95,6 +95,14 @@ written as `(diff stat unavailable)`. A failed GitHub lookup prints `error: fail
 #<pr>`, and a merge base that is still missing prints `error: failed to find
 the merge base of <base> and <head>`; both exit 2 without launching the
 reviewer.
+
+**Linked issues** are those the PR's body names right after a closing keyword
+(`close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves`,
+`resolved`, in any case, with an optional `:`), as `#<n>`,
+`<owner>/<repo>#<n>`, or the issue's URL: one reference per keyword, and none
+in code or HTML comments. A number that is a pull request is skipped; an issue
+that cannot be read is a failed lookup. An issue linked only on the PR's page
+is not found.
 
 The prompt reaches the reviewer through stdin (a temp file that is always
 removed), not the command line, so a long context cannot exceed the Windows

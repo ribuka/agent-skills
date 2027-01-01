@@ -99,45 +99,50 @@ context_lookup() {
 }
 
 gh() {
-    case "$1 $2" in
-        "repo view")
+    # Every call is `gh api --method <method> [--paginate] <endpoint> [-F <field>] --jq <filter>`.
+    local filter=${@: -1}
+    case "${*:1:4}" in
+        "api --method GET repos/{owner}/{repo}")
             : >"$REVIEW_REPO_LOOKUP_FILE"
             printf '%s\n' 'owner/repo'
             ;;
-        "pr view")
-            case "$*" in
-                *"--json headRefOid "*) context_lookup head || return 4; printf '%s\n' "$REVIEW_HEAD_COMMIT" ;;
-                *"--json headRefOid,baseRefName "*)
+        "api --method GET repos/owner/repo/pulls/123")
+            case "$filter" in
+                .head.sha) context_lookup head || return 4; printf '%s\n' "$REVIEW_HEAD_COMMIT" ;;
+                '.head.sha + " " + .base.ref')
                     context_lookup head || return 4
                     printf '%s main\n' "$REVIEW_HEAD_COMMIT"
                     ;;
-                *"--json title "*) context_lookup pr-title && printf '%s\n' "$REVIEW_PR_TITLE" ;;
-                *"--json body "*)
+                .title) context_lookup pr-title && printf '%s\n' "$REVIEW_PR_TITLE" ;;
+                '.body // ""')
                     context_lookup pr-body || return 1
                     if [ -f "$REVIEW_PR_BODY_FILE" ]; then cat "$REVIEW_PR_BODY_FILE"; else printf 'PR body\n'; fi
                     ;;
-                *"--json closingIssuesReferences "*)
-                    context_lookup issues && printf '%s' "$REVIEW_ISSUE_REFS"
-                    ;;
-                *"--json baseRefName,baseRefOid "*) context_lookup base && printf 'main %s\n' "$REVIEW_BASE_COMMIT" ;;
-                *"--json url"*) return 0 ;;
+                .base.repo.full_name*) context_lookup issues && printf '%s' "$REVIEW_ISSUE_REFS" ;;
+                '.base.ref + " " + .base.sha') context_lookup base && printf 'main %s\n' "$REVIEW_BASE_COMMIT" ;;
+                .html_url) return 0 ;;
                 *) return 1 ;;
             esac
             ;;
-        "issue view")
-            context_lookup issue || return 1
-            case "$*" in
-                *"--json title "*) printf 'Issue %s title\n' "$3" ;;
-                *"--json body "*) printf 'ISSUE-BODY-%s\n' "$3" ;;
-                *) return 1 ;;
-            esac
-            ;;
-        "pr comment") printf 'posted-body: %s\n' "$(head -n 1 "${@: -1}")" ;;
-        "api repos/"*)
+        "api --method GET repos/owner/repo/issues/comments/"*)
             context_lookup previous-review || return 1
-            printf 'PREVIOUS-REVIEW-%s\n' "${2##*/}"
+            printf 'PREVIOUS-REVIEW-%s\n' "${4##*/}"
             ;;
-        "api --paginate")
+        "api --method GET repos/owner/repo/issues/"*)
+            context_lookup issue || return 1
+            case "$filter" in
+                # Number 99 is a pull request.
+                *.pull_request*) if [ "${4##*/}" = 99 ]; then echo pull; else echo issue; fi ;;
+                .title) printf 'Issue %s title\n' "${4##*/}" ;;
+                '.body // ""') printf 'ISSUE-BODY-%s\n' "${4##*/}" ;;
+                *) return 1 ;;
+            esac
+            ;;
+        "api --method POST repos/owner/repo/issues/123/comments")
+            [ "$5" = "-F" ] && [[ "$6" == body=@* ]] || return 1
+            printf 'posted-body: %s\n' "$(head -n 1 "${6#body=@}")"
+            ;;
+        "api --method GET --paginate")
             printf 'call\n' >>"$REVIEW_API_FILE"
             if [ "$REVIEW_API_FAILURE_AFTER" = "true" ] && [ -f "$REVIEW_STATE_FILE" ]; then
                 return 22
@@ -745,7 +750,7 @@ def test_unchanged_head_at_the_limit_needs_an_extra_review(
 
 @pytest.mark.parametrize("target", REVIEWERS)
 def test_failure_without_an_error_line_before_the_launch(tmp_path: Path, target: str) -> None:
-    """A failed `gh pr view` (e.g. an unknown PR) ends the run with its own status, and is still not-started."""
+    """A failed lookup of the PR (e.g. an unknown number) ends the run with its own status, and is still not-started."""
     result = run_review_script(tmp_path, target, post_comment=True, context_fail="head")
 
     assert result.returncode == 4
@@ -1043,24 +1048,18 @@ def test_review_script_reports_quota_without_comment(tmp_path: Path, target: str
 
 POST_HARNESS = r"""
 gh() {
-    case "$1 $2" in
-        "repo view") printf '%s\n' 'owner/repo' ;;
-        "pr view") return 0 ;;
-        "api --paginate")
+    case "${*:1:4}" in
+        "api --method GET repos/{owner}/{repo}") printf '%s\n' 'owner/repo' ;;
+        "api --method GET repos/owner/repo/pulls/123") return 0 ;;
+        "api --method GET --paginate")
             [ "$POST_HISTORY_FAIL" != "true" ] || return 22
             cat "$POST_HISTORY_FILE"
             ;;
-        "pr comment")
+        "api --method POST repos/owner/repo/issues/123/comments")
             printf 'call\n' >>"$POST_CALLS_FILE"
-            while [ "$#" -gt 0 ]; do
-                if [ "$1" = "--body-file" ]; then
-                    echo "gh-app-profile: $GH_APP_PROFILE" >&2
-                    cat "$2"
-                    return 0
-                fi
-                shift
-            done
-            return 1
+            [ "$5" = "-F" ] && [[ "$6" == body=@* ]] && [ "$7 $8" = "--jq .html_url" ] || return 1
+            echo "gh-app-profile: $GH_APP_PROFILE" >&2
+            cat "${6#body=@}"
             ;;
         *) return 1 ;;
     esac
@@ -1077,7 +1076,7 @@ def comment_url(comment_id: int) -> str:
 
 
 def post_calls(tmp_path: Path) -> int:
-    """Return how many times post_pr_comment.sh ran `gh pr comment`."""
+    """Return how many times post_pr_comment.sh posted a comment."""
     calls = tmp_path / "post-calls"
     return len(calls.read_text(encoding="utf-8").splitlines()) if calls.exists() else 0
 
@@ -2348,13 +2347,8 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
         pytest.skip("jq is needed to exercise the GitHub CLI filter (available in CI)")
     fixture = {
         "title": 'Say "hi" & go',
-        "body": "PR body",
-        "baseRefName": "main",
-        "baseRefOid": BASE_COMMIT,
-        "closingIssuesReferences": [
-            {"number": 45, "repository": {"name": "repo", "owner": {"login": "Owner"}}},
-            {"number": 7, "repository": {"name": "elsewhere", "owner": {"login": "owner"}}},
-        ],
+        "body": "Closes #45, closes owner/elsewhere#7",
+        "base": {"ref": "main", "sha": BASE_COMMIT, "repo": {"full_name": "Owner/repo"}},
     }
     fixtures = tmp_path / "pr.json"
     fixtures.write_text(json.dumps(fixture), encoding="utf-8")
@@ -2379,6 +2373,47 @@ def test_review_context_filters_with_real_jq(tmp_path: Path) -> None:
     assert '<issue number="45"' in result.stdout
     assert '<issue number="7"' not in result.stdout
     assert '<diff range="c..b">' in result.stdout
+
+
+def test_issue_references_are_fetched_once_and_never_as_pull_requests(tmp_path: Path) -> None:
+    """A repeated number appears once, and a number that is a pull request (99) does not appear."""
+    result = run_review_script(
+        tmp_path, "codex", post_comment=True,
+        issue_refs="owner/repo 45\nowner/repo 99\nOwner/Repo 45\nowner/repo 46\n",
+    )
+    assert result.returncode == 0, result.stderr
+    assert re.findall(r'^<issue number="(\d+)"', result.stdout, re.M) == ["45", "46"]
+
+
+@pytest.mark.parametrize(("body", "refs"), [
+    (None, []),
+    ("no reference, only #3 and closes nothing", []),
+    ("close #1 closes #2 closed #3 fix #4 fixes #5 fixed #6 resolve #7 resolves #8 resolved #9",
+     [f"owner/repo {number}" for number in range(1, 10)]),
+    ("CLOSES #1\r\nFixes: #2\r\n（Closes #3）。", ["owner/repo 1", "owner/repo 2", "owner/repo 3"]),
+    ("Closes other/project#4 and fixes https://github.com/owner/repo/issues/5",
+     ["other/project 4", "owner/repo 5"]),
+    # One reference per keyword.
+    ("Closes #1, #2", ["owner/repo 1"]),
+    ("Closes #1 Closes #1", ["owner/repo 1", "owner/repo 1"]),
+    ("bugfixes #1, closes#2, closes::#3, closes the issue #4, Closes #5abc, closes #0", []),
+    ("`Closes #1` ``` Closes #2 ```\n```text\nCloses #3\n```\n<!-- Closes\nCloses #4 -->\nCloses `x` #5", []),
+    ("`code` Closes #1 `code`", ["owner/repo 1"]),
+])
+def test_closing_issues_filter_with_real_jq(body: str | None, refs: list[str]) -> None:
+    """Execute the filter that finds the issues a PR body closes."""
+    jq = shutil.which("jq")
+    if jq is None:
+        pytest.skip("jq is needed to exercise the GitHub CLI filter (available in CI)")
+    pull = {"body": body, "base": {"repo": {"full_name": "owner/repo"}}}
+    result = subprocess.run(
+        [find_bash(), "-c", 'source "$COMMON_SCRIPT"; "$JQ_EXECUTABLE" -r "$closing_issues_filter"'],
+        env={**os.environ, "COMMON_SCRIPT": (SCRIPTS_DIR / "common.sh").as_posix(),
+             "JQ_EXECUTABLE": Path(jq).as_posix()},
+        input=json.dumps(pull), capture_output=True, text=True, encoding="utf-8", check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == refs
 
 
 @pytest.mark.parametrize(

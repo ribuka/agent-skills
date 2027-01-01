@@ -301,4 +301,5 @@ def test_comment_passes_the_body_as_a_file(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(implement_issues.subprocess, "run", run)
     body = tmp_path / "comment.md"
     assert implement_issues.comment_on_issue("gh", tmp_path, 7, body) is True
-    assert calls == [["gh", "issue", "comment", "7", "--body-file", str(body)]]
+    assert calls == [["gh", "api", "--method", "POST", "repos/{owner}/{repo}/issues/7/comments",
+                      "-F", f"body=@{body}"]]

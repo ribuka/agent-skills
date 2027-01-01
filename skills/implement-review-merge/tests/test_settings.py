@@ -28,11 +28,12 @@ def test_shipped_config_sets_every_key(config: ModuleType) -> None:
 def test_without_local_config_uses_config_conf(config: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "config.conf").write_text(
         "SYNC_LOCAL_MAIN_AFTER_MERGE=false\nAUTO_START_OVER_ON_REVIEW_LIMIT=true\nCI_REGISTRATION_TIMEOUT_SECONDS=42\n"
+        "CI_TIMEOUT_SECONDS=43\n"
         "UNATTENDED_TIMEOUT_SECONDS=60\nUNATTENDED_CLAUDE_PERMISSION_MODE=acceptEdits\n"
         "UNATTENDED_CODEX_SANDBOX=workspace-write\n", encoding="utf-8")
     assert config.read_config(tmp_path) == {
         "SYNC_LOCAL_MAIN_AFTER_MERGE": False, "AUTO_START_OVER_ON_REVIEW_LIMIT": True,
-        "CI_REGISTRATION_TIMEOUT_SECONDS": 42,
+        "CI_REGISTRATION_TIMEOUT_SECONDS": 42, "CI_TIMEOUT_SECONDS": 43,
         "UNATTENDED_TIMEOUT_SECONDS": 60, "UNATTENDED_CLAUDE_PERMISSION_MODE": "acceptEdits",
         "UNATTENDED_CODEX_SANDBOX": "workspace-write"}
 

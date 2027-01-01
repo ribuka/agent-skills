@@ -30,7 +30,8 @@ not ask the user or the Coordinator, except where `decide` says so. Act on its
      mechanism that they do not need.
 
   Never put a point about security or data loss in `## Out of scope`. Edit with
-  `gh issue edit <n> --body-file <file>`, in the Issue the point belongs to,
+  `gh api --method PATCH "repos/{owner}/{repo}/issues/<n>" -F body=@<file> --jq .html_url`,
+  in the Issue the point belongs to,
   adding a section that is missing. When the pull request closes no Issue,
   write the decisions in the same sections of its description instead. If one
   mechanism also came up in two or more reviews, treat it as `simplify` says.
@@ -41,7 +42,7 @@ not ask the user or the Coordinator, except where `decide` says so. Act on its
     and nothing in the Issue's specification or acceptance criteria asks for
     the behavior: remove the mechanism, add one line to the Issue's
     `## Out of scope` and one `- [auto] ` line to its `## Decisions`
-    (`gh issue edit <n> --body-file <file>`, changing nothing else), and
+    (with the same command, changing nothing else), and
     decline the finding by quoting the added line. Never do this for a finding
     about security or data loss.
 
