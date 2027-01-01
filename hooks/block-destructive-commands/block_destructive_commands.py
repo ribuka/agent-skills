@@ -10,9 +10,9 @@ Agents have deleted other tasks' files with `rm -rf tmp`. This hook denies:
 - Deletes whose targets cannot be checked at all: `find -delete` (unless `-empty`),
   `find -exec rm -r`, `xargs rm -r`, `git clean`, `shutil.rmtree`,
   `Remove-Item -Recurse`, `rd /s`, `rimraf`, `fs.rm(..., {recursive: true})`.
-- `bash -c` that runs the output of a command substitution as a command, such as
+- `bash -c` with a command substitution that the calling shell expands, such as
   `bash -c "$(cat x.sh)"`, when the whole command line also contains a word such as
-  `rm` or `git`. What it runs cannot be checked.
+  `rm` or `git`. The output becomes code wherever it is, so it cannot be checked.
 - git commands that discard uncommitted changes: `git reset --hard`,
   `git checkout` with paths (`-- <path>`, `.`) or `-f`, `git switch
   --discard-changes`/`-f`, and `git restore` unless it only unstages
@@ -690,40 +690,6 @@ def check_git(args: list[str]) -> None:
         )
 
 
-def runs_substitution(script: str) -> bool:
-    """Tell whether a shell runs the output of a command substitution as a command.
-
-    Parameters
-    ----------
-    script : str
-        Argument of `bash -c`, where markers stand for the substitutions that the
-        calling shell expands.
-
-    Returns
-    -------
-    bool
-        False when the output is only passed to a command as an argument.
-    """
-    output = "$__HOOK_OUTPUT__"
-    text = re.sub(SUBST_MARKER, lambda m: output, script)
-    if output not in text:
-        return False
-    marked, _ = shell_commands.mark_substitutions(
-        shell_commands.split_heredocs(text, [])
-    )
-    try:
-        tokens = shell_commands.tokenize(marked)
-    except ValueError:
-        return True
-    for item in shell_commands.split_commands(tokens):
-        if isinstance(item, list):
-            command, _, _ = shell_commands.strip_prefix(item)
-            code = command if command[:1] == ["eval"] else command[:1]
-            if any(output in word for word in code):
-                return True
-    return False
-
-
 class DestructiveChecks(Checks):
     """Deny commands that destroy work another task may need.
 
@@ -765,11 +731,13 @@ class DestructiveChecks(Checks):
         elif name == "git":
             check_git(args)
         elif name in SHELLS and self.risky:
-            # The output may be a script that an earlier command on this line wrote.
-            if any(runs_substitution(script) for script in shell_script(args)):
+            # The shell parses the output again, so a `;` in it starts another command
+            # even where the substitution looks like an argument.
+            if any(re.search(SUBST_MARKER, script) for script in shell_script(args)):
                 deny(
-                    f"Cannot check what {name} -c runs, because it runs the output of"
-                    " a command substitution. Write the commands literally."
+                    f"Cannot check what {name} -c runs, because its commands contain"
+                    " a command substitution that is expanded first."
+                    " Write the commands literally."
                 )
 
     def code(self, text: str) -> None:

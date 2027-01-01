@@ -1208,7 +1208,8 @@ def test_bracketed_exclamation_mark_is_literal(
         "cat > s.sh <<'EOF'\nrm -rf full\nEOF\nsh -c \"`cat s.sh`\"",
         "printf 'rm -rf full' > s.sh; bash -c \"bash -c '$(cat s.sh)'\"",
         "printf 'rm -rf full' > s.sh; bash -c \"eval '$(cat s.sh)'\"",
-        "printf 'rm -rf full' > s.sh; bash -c \"X=1 sudo $(cat s.sh)\"",
+        "printf 'x; rm -rf full' > s.sh; bash -c \"echo $(cat s.sh)\"",
+        'git status; bash -lc "echo $(date)"',
     ],
 )
 def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, command):
@@ -1221,8 +1222,6 @@ def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, com
     [
         'bash -c "echo $(date)"',
         "git status; bash -c 'echo $(date)'",
-        'git status; bash -c "echo $(date)"',
-        'git status; bash -lc "X=$(date) ls && cd \'$(pwd)\' # $(date)"',
         'git status; bash s.sh "$(date)"',
         'git status; powershell -Command "ls \'$(cygpath -w x)\'"',
     ],
