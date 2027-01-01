@@ -1,7 +1,6 @@
 # Task
 
-Collect posts on X about how people actually use AI coding agents (Claude Code,
-Codex, Grok Build, Grok Bot, Orca, and similar). Someone else reads the posts in
+Collect posts on X about how people actually use {SUBJECT}. Someone else reads the posts in
 full and selects. You only run the searches below and list what came back.
 
 # Searches
@@ -23,7 +22,7 @@ Give each returned post one mark, judged only from the text in the search
 result:
 
 - `A` practice: the poster or their organisation really tried it and states
-  concrete steps, settings, structure, or results
+  concrete steps, settings, structure, or results{EVALUATION}
 - `B` commentary: takes apart how a named developer or company works, down to
   roles, rules, steps, or settings
 - `?` unsure, including when the text is cut off

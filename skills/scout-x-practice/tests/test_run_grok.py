@@ -108,6 +108,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     grok.mkdir()
     temp.mkdir()
     shutil.copy(SKILL_DIR / "config.conf", root)
+    shutil.copy(SKILL_DIR / "topic-queries.conf", root)
     shutil.copy(SKILL_DIR / "references" / "search-prompt.md", root / "references")
     (grok / "grok.py").write_text(FAKE_GROK, encoding="utf-8")
     monkeypatch.setattr(run_grok, "SKILL_DIR", root)
@@ -350,6 +351,180 @@ def test_no_extra_run_when_switched_off(fake: Fake, capsys: pytest.CaptureFixtur
     assert len(fake.seen()) == 1
 
 
+# --- a topic -----------------------------------------------------------------
+
+DAY = 86400
+
+
+@pytest.mark.parametrize(("phrases", "query"), [
+    (["Claude Projects"], '("Claude Projects")'),
+    ([" Claude Projects ", "Projects in Claude", "a | (b OR c"],
+     '("Claude Projects" OR "Projects in Claude" OR "a | (b OR c")'),
+])
+def test_topic_searches_are_complete(fake: Fake, capsys: pytest.CaptureFixture[str],
+                                     monkeypatch: pytest.MonkeyPatch, phrases: list[str],
+                                     query: str) -> None:
+    given: list = []
+    build = run_grok.build_prompt
+    monkeypatch.setattr(run_grok, "build_prompt",
+                        lambda template, searches: given.extend(searches) or build(template, searches))
+    output(capsys, 0, "--plan", "--days", "30",
+           *(part for phrase in phrases for part in ("--topic", phrase)))
+    start, query = END - 30 * DAY, f"{query} -filter:replies"
+
+    def keyword(mode: str, since: int, until: int) -> tuple[str, dict[str, str]]:
+        return "x_keyword_search", {"query": f"{query} since_time:{since} until_time:{until}",
+                                    "limit": "10", "mode": mode}
+
+    assert [(search.tool, search.arguments()) for search in given] == [
+        keyword("Latest", start, start + 10 * DAY),
+        keyword("Latest", start + 10 * DAY, start + 20 * DAY),
+        keyword("Latest", start + 20 * DAY, END),
+        keyword("Top", start, END),
+        ("x_semantic_search", {
+            "query": "a person who really used Claude Projects tells how they use it, what works, "
+                     "what does not, its limits, and workarounds",
+            "limit": "10", "from_date": "2026-12-17", "to_date": "2027-01-17"}),
+    ]
+
+
+def test_topic_run_reports_like_a_normal_run(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    searches = run_grok.build_searches(fake.root / "topic-queries.conf", END - 7 * DAY, END, ["x"])
+    older = run_grok.dataclasses.replace(
+        searches[0], number=6, until=(2 * searches[0].since + 5000) // 2)
+    fake.runs(good_run(searches, listing_text({
+        1: full(END - 7 * DAY + 5000), 2: [], 3: [(post_id(END - 60), "X")], 4: [], 5: []})),
+              good_run([older], "search 6: 0\n"))
+    lines = output(capsys, 0, "--topic", "x", "--days", "7")
+    assert values(lines, "window") == ["2027-01-09T08:00Z..2027-01-16T08:00Z"]
+    assert values(lines, "queries") == ["given=6 run=6 unchanged=6"]
+    assert len(values(lines, "search")) == 6 and len(values(lines, "candidate")) == 10
+    assert values(lines, "sample") == [str(post_id(END - 60))]
+    assert not values(lines, "estimate") and not values(lines, "warning")
+
+
+def test_estimate(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    phrases = ["busy", "quiet", "silent"]
+    searches = run_grok.estimate_searches(phrases, END - 30 * DAY, END)
+    assert [search.arguments() for search in searches] == [
+        {"query": f'"{phrase}" -filter:replies since_time:{END - 30 * DAY} until_time:{END}',
+         "limit": "10", "mode": "Latest"} for phrase in phrases]
+    busy = [post_id(END - 2 * DAY + index * 60) for index in range(10)]
+    quiet = [post_id(END - 20 * DAY), busy[3], post_id(END - 5 * DAY)]
+    outside = post_id(END - 31 * DAY)
+    fake.runs(good_run(searches, listing_text({
+        1: [(post, "X" if post == busy[0] else "A") for post in reversed(busy)],
+        2: [(post, "?") for post in [*quiet, outside]], 3: []})))
+    lines = output(capsys, 0, "--estimate", *(part for phrase in phrases
+                                              for part in ("--topic", phrase)))
+    assert "PICK_COUNT=3" in lines
+    assert values(lines, "window") == ["2026-12-17T08:00Z..2027-01-16T08:00Z"]
+    assert values(lines, "queries") == ["given=3 run=3 unchanged=3"]
+    assert values(lines, "estimate") == [
+        '1 returned=10 per-day=5.0 oldest=2027-01-14T08:00Z seen=part "busy"',
+        '2 returned=3 per-day=0.1 oldest=2026-12-27T08:00Z seen=all "quiet"',
+        '3 returned=0 per-day=0.0 oldest=none seen=all "silent"']
+    assert values(lines, "estimate-posts") == [
+        "1 " + " ".join(map(str, busy)), "2 " + " ".join(map(str, sorted(quiet)))]
+    assert values(lines, "read") == [" ".join(map(str, sorted({*busy, *quiet})))]
+    assert not any(values(lines, key) for key in ("search", "posts", "candidate", "sample",
+                                                  "warning", "log"))
+    # The full search is not repeated, although EXTRA_SEARCHES allows it.
+    assert len(fake.seen()) == 1
+
+
+@pytest.mark.parametrize(("moments", "expected"), [
+    # A full search without a post in the window.
+    ([END - 9 * DAY - index for index in range(10)],
+     'returned=0 per-day=unknown oldest=none seen=part "x"'),
+    # Less than a minute back to the oldest post counts as one minute.
+    ([END - 30 + index for index in range(8)],
+     'returned=8 per-day=11520.0 oldest=2027-01-16T07:59Z seen=part "x"'),
+])
+def test_estimate_of_a_full_search(fake: Fake, capsys: pytest.CaptureFixture[str],
+                                   moments: list[int], expected: str) -> None:
+    searches = run_grok.estimate_searches(["x"], END - 7 * DAY, END)
+    fake.runs(good_run(searches, listing_text({1: [(post_id(moment), "A") for moment in moments]})))
+    lines = output(capsys, 0, "--estimate", "--topic", "x", "--days", "7")
+    assert values(lines, "estimate") == [f"1 {expected}"]
+    assert bool(values(lines, "estimate-posts")) == bool(values(lines, "read")) == (
+        "returned=0" not in expected)
+    assert len(fake.seen()) == 1
+
+
+@pytest.mark.parametrize("arguments", [
+    ["--estimate"],
+    ["--days", "7"],
+    ["--topic", "x"],
+    ["--topic", "x", "--days", "0"],
+    ["--topic", "x", "--days", "366"],
+    ["--topic", "x", "--days", "-1"],
+    ["--topic", "x", "--days", "1.5"],
+    ["--topic", "x", "--days", ""],
+    ["--topic", "x", "--days", "9" * 5000],
+    ["--estimate", "--topic", "x", "--days", "366"],
+    ["--estimate", "--topic", ""],
+    ["--estimate", "--topic", "  "],
+    ["--estimate", "--topic", "x" * 61],
+    ["--estimate", "--topic", 'a "b'],
+    ["--estimate", "--topic", "a {b"],
+    ["--estimate", "--topic", "a} b"],
+    ["--estimate", "--topic", "a\nb"],
+    ["--estimate", "--topic", "a\x07b"],
+    ["--estimate", "--topic", "a\u2028b"],
+    ["--estimate", "--topic", "Claude Projects\n"],
+    ["--estimate", "--topic", "\tClaude Projects"],
+    ["--estimate", "--topic"],
+    ["--topic", "x", "--days"],
+    ["--estimate", "--topic", "Claude", "--topic", " cLAUDE "],
+    ["--estimate", "--topic", "a", "--topic", "b", "--topic", "c", "--topic", "d"],
+])
+def test_invalid_arguments_stop_before_grok(
+        fake: Fake, capsys: pytest.CaptureFixture[str], arguments: list[str]) -> None:
+    fake.queries("a | Latest | 1 | x\n")
+    assert run_grok.main(arguments) == 2
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("error: ") and captured.err.count("\n") == 1
+    assert fake.seen() == []
+
+
+def test_longest_allowed_arguments(fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    output(capsys, 0, "--plan", "--topic", f" {'x' * 60} ", "--days", "365")
+    output(capsys, 0, "--plan", "--estimate", "--topic", "x", "--days", "1")
+    assert fake.seen() == []
+
+
+@pytest.mark.parametrize("name", ["TOPIC", "TOPIC_TEXT"])
+def test_topic_names_cannot_be_defined(fake: Fake, capsys: pytest.CaptureFixture[str],
+                                       name: str) -> None:
+    (fake.root / "topic-queries.conf").write_text(f"{name} = x\na | Top | 1 | {{TOPIC}}\n",
+                                                  encoding="utf-8")
+    assert run_grok.main(["--topic", "x", "--days", "7"]) == 2
+    assert f"line 1: {name} is set by the script" in capsys.readouterr().err
+    assert fake.seen() == []
+
+
+def test_topic_changes_only_its_parts_of_the_prompt(
+        fake: Fake, capsys: pytest.CaptureFixture[str]) -> None:
+    fake.queries("a | Latest | 1 | x\n")
+    template = (fake.root / run_grok.PROMPT_TEMPLATE).read_text(encoding="utf-8")
+    parts = [re.escape(part) for part in re.split(r"\{[A-Z]+\}", template.rstrip("\n"))]
+    shared = re.compile("(.*)".join(parts), re.DOTALL)
+    filled = []
+    for arguments in ([], ["--topic", "Claude Projects", "--days", "7"],
+                      ["--topic", "Claude Projects", "--estimate"]):
+        match = shared.fullmatch("\n".join(output(capsys, 0, "--plan", *arguments)).rstrip("\n"))
+        assert match
+        filled.append(match.groups())
+    normal, main, estimate = filled
+    assert len(normal) == 3
+    assert "Claude Projects" in main[0] and "Claude Projects" not in normal[0]
+    assert normal[2] == "" and main[2]
+    assert (main[0], main[2]) == (estimate[0], estimate[2])
+
+
 # --- failures ----------------------------------------------------------------
 
 CALL = call_events("x_keyword_search", {"query": "x"})
@@ -418,7 +593,8 @@ def test_documented_calls_and_settings_exist() -> None:
     assert own
     for before, after in own:
         assert before.rstrip().endswith("uv run --no-project")
-        assert set(re.findall(r"--[a-z-]+", after)) <= {"--plan", "--keep-log"}
+        assert set(re.findall(r"--[a-z-]+", after)) <= {
+            "--plan", "--keep-log", "--estimate", "--topic", "--days"}
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert all(f"`{key}`" in skill for key in run_grok.CONFIG_KEYS)
 
