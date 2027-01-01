@@ -79,7 +79,11 @@ Record the answer in the `review-limit:` line, then follow it.
    `answer=auto-restart` by the user's setting), gives the absolute path of the saved
    diagnosis to read in full, and tells the worker to run the `review-reset`
    skill in its `prepare <pr>` mode and to put that skill's last
-   `review-reset:` line in `worker_done`.
+   `review-reset:` line in `worker_done`. With `answer=auto-restart`, the handoff
+   also gives `head=` and tells the worker, right before `prepare`, to compare it
+   with the PR's current `headRefOid`; when they differ, the worker changes
+   nothing and reports `head-changed: <full SHA>` instead. Then set
+   `answer=pending` and repeat **1. Diagnosis** for the new head.
 2. On `review-reset: failed <reason>`, keep the PR blocked and report it to
    the user. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`,
    confirm with `gh pr view <pr> --json state --jq .state` that the PR is
