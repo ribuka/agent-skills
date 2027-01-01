@@ -328,8 +328,6 @@ def github_repo(url: str) -> str | None:
 class PullRequestChecks(Checks):
     """Deny commands that bring in a pull request from a repository not allowed."""
 
-    exact = True
-
     def __init__(self) -> None:
         self.deadline = time.monotonic() + QUERY_SECONDS
         self.owners: list[str] | None = None

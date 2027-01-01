@@ -786,6 +786,10 @@ def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
     if not literal and glob.has_magic(path):
         # A backquote makes the next character literal, and so do two of them.
         pattern = re.sub(r"`+(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
+        # `[!]` is `!` in PowerShell. Python would look for a later `]`.
+        pattern = re.sub(
+            r"\[[^\]]+\]", lambda m: "!" if m[0] == "[!]" else m[0], pattern
+        )
         # `[!a]` is `!` or `a` in PowerShell, not "other than `a`". Repeating the last
         # character in front keeps a range such as `[!-z]`.
         pattern = re.sub(r"\[(![^\]]*([^\]]))\]", r"[\2\1]", pattern)
