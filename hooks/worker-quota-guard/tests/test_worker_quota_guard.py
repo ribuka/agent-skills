@@ -115,6 +115,7 @@ def test_paused_worker_allows_safe_boundary_commands(env, monkeypatch, capsys, c
     "gh api --method GET \"repos/{owner}/{repo}/pulls/12/merge\" '-XPUT'",
     "gh api --method GET \"repos/{owner}/{repo}/pulls/12/merge\" --jq '.a' --meth\"od\" PUT",
     'gh api --method GET "repos/{owner}/{repo}/pulls/12/merge" $ARGS',
+    "gh api --method GET \"repos/{owner}/{repo}/pulls/12\" --jq '.a\u2019; git clean -fd; echo \u2018'",
     f"uv run --no-project /tmp/implement-review-merge/scripts/wait_ci.py --pr 12 --head {'a' * 40} --once",
     'gh api "repos/{owner}/{repo}/pulls/12"',
     f"uv run --no-project ~/.agents/skills/implement-review-merge/scripts/wait_ci.py --pr 12 --head {'a' * 40}",

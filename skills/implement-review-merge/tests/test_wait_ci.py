@@ -45,6 +45,7 @@ class World:
         self.look_times: list[float] = []
         self.calls: list[list[str]] = []
         self.timeouts: list[float] = []
+        self.seconds_per_call = 0.0
 
     def gh(self, command: list[str], **options: object) -> subprocess.CompletedProcess:
         self.calls.append(command)
@@ -52,6 +53,7 @@ class World:
         endpoint = command[-1].removeprefix("repos/{owner}/{repo}/")
         if endpoint == "pulls/135":
             self.look_times.append(self.clock)
+        self.clock += self.seconds_per_call
         look = self.looks[min(len(self.look_times), len(self.looks)) - 1]
         if isinstance(look, Exception):
             raise look
@@ -200,6 +202,26 @@ def test_what_appears_at_the_deadline_is_too_late(module: ModuleType, world: Wor
     world.looks = [before] * int(end / 10) + [look(OK)]
     assert module.main(ARGS) == 2
     assert out() == [line]
+
+
+@pytest.mark.parametrize("before,late,line,end", [
+    (look(), look(RUNNING), f"ci: timeout after 300s: no checks registered on {HEAD}", 300.0),
+    (look(RUNNING), look(OK), f"ci: timeout after 1800s: 1 of 1 checks not finished on {HEAD}", 1800.0),
+])
+def test_an_answer_that_arrives_after_the_deadline_is_not_used(
+        module: ModuleType, world: World, out: Out, before: tuple, late: tuple, line: str, end: float) -> None:
+    world.looks = [before] * int(end / 10 - 1) + [late]
+
+    def gh(command: list[str], **options: object) -> subprocess.CompletedProcess:
+        # The last look starts 10 seconds before the deadline; each of its calls takes 4.
+        world.seconds_per_call = 4.0 if world.clock >= end - 10 else 0.0
+        return world.gh(command, **options)
+
+    module.subprocess.run = gh
+    assert module.main(ARGS) == 2
+    assert out() == [line]
+    assert world.look_times[-1] == end - 10
+    assert world.timeouts[-3:] == [10, 6, 2]
 
 
 def test_the_overall_deadline_also_bounds_registration(module: ModuleType, world: World, out: Out) -> None:

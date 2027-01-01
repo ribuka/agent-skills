@@ -174,42 +174,46 @@ def judge_once(gh: str, pr: int, head: str) -> int:
 def wait(gh: str, pr: int, head: str, registration_timeout: int, timeout: int) -> int:
     """Check every POLL_INTERVAL_SECONDS until CI finished or a deadline passed.
 
-    No check starts at or after the deadline that applies then.
+    The registration deadline applies until a check is seen, and the overall one
+    after that. Nothing that arrives at or after the deadline that applied when
+    the look started is used.
     """
     start = time.monotonic()
     deadline = start + timeout
     registration_deadline = min(start + registration_timeout, deadline)
+    limit = registration_deadline
     head_seen = False
     failed_polls = 0
     checks: Checks | None = None
-    while True:
+    while time.monotonic() < limit:
         try:
-            checks = read_checks(gh, pr, head, deadline)
-            failed_polls = 0
+            look = read_checks(gh, pr, head, limit)
         except PollError:
             failed_polls += 1
-            if failed_polls == MAX_FAILED_POLLS and time.monotonic() < deadline:
+            if failed_polls == MAX_FAILED_POLLS and time.monotonic() < limit:
                 raise
         else:
+            if time.monotonic() >= limit:
+                break
+            checks = look
+            failed_polls = 0
             if checks.head == head:
                 head_seen = True
                 if checks.total and not checks.pending:
                     return report_failed(checks) if checks.failed else report_passed(checks)
             elif head_seen:
                 return report_head_changed(head, checks.head)
-
-        registered = checks is not None and checks.total > 0
-        limit = deadline if registered else registration_deadline
+            limit = deadline if checks.total else registration_deadline
         time.sleep(max(0, min(POLL_INTERVAL_SECONDS, limit - time.monotonic())))
-        if time.monotonic() >= limit:
-            if checks is not None and checks.head != head:
-                return report_head_changed(head, checks.head)
-            elapsed = f"ci: timeout after {limit - start:.0f}s: "
-            if registered:
-                print(f"{elapsed}{checks.pending} of {checks.total} checks not finished on {head}")
-            else:
-                print(f"{elapsed}no checks registered on {head}")
-            return EXIT_TIMEOUT
+
+    if checks is not None and checks.head != head:
+        return report_head_changed(head, checks.head)
+    elapsed = f"ci: timeout after {limit - start:.0f}s: "
+    if checks is not None and checks.total:
+        print(f"{elapsed}{checks.pending} of {checks.total} checks not finished on {head}")
+    else:
+        print(f"{elapsed}no checks registered on {head}")
+    return EXIT_TIMEOUT
 
 
 class ArgumentError(Exception):
