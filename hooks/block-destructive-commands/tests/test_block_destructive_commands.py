@@ -993,6 +993,7 @@ def test_allowed_with_line_continuations(
         ("cd full | Out-Null; rm -r sub", "sub"),
         ("(cd full); rm -r sub", "sub"),
         ("Get-ChildItem \\\nrm -r full", "full"),
+        ("rm -r \\\nGet-Location", "/"),
         ("cd full | cat; rm -r sub", "sub"),
         ('rm -r "full\\sub\\"; echo "deleted full\\sub\\"', "full/sub/"),
         ('rm -r "full\\"', "full/"),
@@ -1037,6 +1038,7 @@ def test_bash_keeps_its_own_rules(tree, monkeypatch, capsys, command):
     [
         "rm \\\n -rf nonexistent",
         "rm -rf \\\n empty",
+        "rm -r -i \\\n  ./empty",
         "rm -rf empty \\\n  nonexistent \\\n  file.txt",
         "timeout 10 \\\n  rm -rf empty",
     ],

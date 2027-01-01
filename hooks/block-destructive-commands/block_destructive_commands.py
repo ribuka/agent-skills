@@ -1041,9 +1041,10 @@ class PowerShellChecks(DestructiveChecks):
             # Whether `a, b` is an array depends on the shell, so check both readings.
             words += [e for a in args if COMMA in a for e in a.split(COMMA) if e]
             words = [file_system_path(w) for w in words]
-            if not self.certain and not parse_cmdlet(args)[0]:
-                # PowerShell rejects `-rf`, so this is Bash's, and a `\` alone is its
-                # line continuation.
+            recursive, paths = parse_cmdlet(args)
+            if not self.certain and not (recursive and ("/", True) in paths):
+                # A `\` alone is a line continuation of Bash: PowerShell rejects `-rf`,
+                # and takes the word after `-i` as the value of `-Include`.
                 words = [w for w in words if w != "/"]
             if cwd is None and not self.certain:
                 # Only PowerShell would be in an unknown directory here; Bash's
