@@ -42,6 +42,7 @@ def isolated_skill(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest
         shutil.copy2(source / "config.conf", installed / name / "config.conf")
     monkeypatch.setenv("HOME", home.as_posix())
     monkeypatch.delenv("RUN_REVIEWER_IN_PROGRESS", raising=False)
+    monkeypatch.delenv("CLAUDE_CODE_REMOTE", raising=False)
     monkeypatch.setattr(sys.modules[__name__], "SCRIPTS_DIR", installed / "pr-cross-review" / "scripts")
     return installed / "pr-cross-review"
 

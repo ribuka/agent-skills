@@ -17,6 +17,10 @@
 # reviewer, or from run-reviewer's when those are `inherit`.
 # Anything after a literal `--` is appended to the review prompt.
 #
+# In a Claude Code cloud session (CLAUDE_CODE_REMOTE=true), no reviewer runs
+# here: cloud_review.sh has Codex review the PR elsewhere and reports the result
+# the same way. Only --author claude and --extra-review are available there.
+#
 # A failure ends with two lines on stdout, `review-failure: <kind>` and
 # `review-next: <instruction>`, except the reviewer's usage limit (exit 75) and
 # a stop by INT or TERM.
@@ -90,6 +94,11 @@ require_positive_int "<pr-number>" "$pr_number"
 
 load_config REVIEW_LANGUAGE MAX_REVIEWS REVIEW_BODY_DIR REVIEW_BODY_NOT_IGNORED \
     CODEX_MODEL CODEX_EFFORT CLAUDE_MODEL CLAUDE_EFFORT COPILOT_MODEL COPILOT_EFFORT
+
+if [ "${CLAUDE_CODE_REMOTE:-}" = "true" ]; then
+    source "${script_dir}/cloud_review.sh"
+    run_cloud_review "$pr_number" "$@"
+fi
 
 extra_review="false"
 extra_instructions=""

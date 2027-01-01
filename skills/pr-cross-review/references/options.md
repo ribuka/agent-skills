@@ -67,6 +67,8 @@ Settings:
 | `REVIEW_BODY_NOT_IGNORED` | `error` / `warn`: what to do when that file is not ignored by git |
 | `REVIEW_BODY_PATH_ENFORCED` | `true` / `false`: `post_pr_comment.sh` rejects any other body file (and stdin) |
 | `CODEX_MODEL`, `CODEX_EFFORT`, `CLAUDE_MODEL`, `CLAUDE_EFFORT`, `COPILOT_MODEL`, `COPILOT_EFFORT` | The model and effort given to that reviewer as `--model` / `--effort`, taken as they are (a copilot `default` leaves the choice to Copilot CLI). `inherit` (the shipped value) passes nothing, so the `run-reviewer` skill's setting applies |
+| `CLOUD_REVIEW_RELAY_REPO` | Only in a cloud session: the relay repository, `<owner>/<repo>` (**Cloud sessions** below) |
+| `CLOUD_REVIEW_TIMEOUT_SECONDS` | Only in a cloud session: how long to wait for the result of one request, a positive integer. The caller's own time limit for the script must be a few minutes longer |
 
 The body file is removed after a successful post and kept on failure.
 
@@ -123,6 +125,41 @@ The reviewer's own stdout/stderr never reaches the script's output. It goes to
 a temp log that is always removed; on failure its last 40 lines go to stderr,
 each cut to 300 characters and marked `... [truncated <n> chars]` when cut.
 
+## Cloud sessions
+
+With `CLAUDE_CODE_REMOTE=true`, `run_review.sh` launches no reviewer and needs no
+`run-reviewer` skill. It starts the workflow `review.yml` (on `main`) of
+`CLOUD_REVIEW_RELAY_REPO`, which has Codex run this script elsewhere with the
+shared settings of the default branch, and waits for the PR comment that brings
+the result.
+
+- **Options:** `--author claude` (required) and `--extra-review`. Any other
+  option, or `--`, exits 1 before any GitHub lookup.
+- **Before the request:** the PR must be open and not from a fork (exit 1),
+  because nobody would report that it was refused. The review limit and the
+  check for new commits are those of a local run.
+- **Result:** looked up every 15 seconds.
+  - Success is a Codex review that was not on the PR before the request and
+    whose `Reviewed commit:` is the head at the request or the PR's current head.
+    Reviews of other commits are ignored.
+  - A failure is a comment with the ID of this request. It gives the exit code
+    and the `review-failure:` kind (`other` when it has none), and its `error:`
+    lines go to stderr.
+- **One request, one review:** the request is never sent twice. When its response
+  is lost, the script looks for the run in the relay's list for 120 seconds.
+- **Stopped runs:** the request is saved in the checkout's git directory
+  (`pr-cross-review/pr-<number>.request`) until its result is known. A new run
+  for the same head, with `--extra-review` given or not as before, waits for
+  that result until the deadline of the first request instead of requesting a
+  review. A request that does not fit is replaced.
+
+| Exit code | `review-failure:` | Cause |
+|---|---|---|
+| 1 | `not-started` | The relay refused the request, or did not start within 120 seconds |
+| 1 | `other` | The relay failed, or the posted review has no valid counts |
+| 2 | `other` | GitHub lookups failed 10 times in a row while waiting; the request stays saved |
+| 124 | `other` | No result within `CLOUD_REVIEW_TIMEOUT_SECONDS`: the other side does not accept the repository or the PR's author, is down, or has other reviews to do first. A review can still be posted later |
+
 ## review_status.sh
 
 `review_status.sh <pr-number>` takes `--from <sha>` and any number of
@@ -155,7 +192,7 @@ another result; git older than 2.38 gives `unknown`.
 | 0 | Review posted (`review-posted: <url>`, `review-count: <count>/<max>`, then `review-findings: must=<n> optional=<n>` on stdout). When the reviewer posted more than once, the latest comment is reported, the count includes all of them, and a `warning:` line on stderr lists the earlier comment URLs |
 | 1 | Usage/config error, `run-reviewer` skill not found, nested launch from a reviewer, Git for Windows bash not found, review limit reached (or `--extra-review` below the limit), no new commits since the last review when it counted no must findings, or the reviewer exited without posting |
 | 2 | GitHub lookup failed (PR head, comment history, or review context) or merge base not found |
-| 124 | Codex hard timeout |
+| 124 | Codex hard timeout, or no result in time in a cloud session |
 | 125 | Codex heartbeat timeout (hang suspected) |
 | 75 | The reviewer, other than copilot, stopped on its usage limit (`reviewer-quota-exhausted: <agent>`, `reviewer-quota-detected-at: <time>`, and `reviewer-quota-reset: <reset-time>` on stdout) |
 | other | Exit status of `codex exec` / `claude -p` / `copilot` |

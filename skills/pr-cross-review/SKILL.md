@@ -30,6 +30,14 @@ defaults (reviewer, timeouts, ...). The review's own defaults live in
 `config.local.conf` beside it overrides any of its keys (format and keys in
 the reference).
 
+In a Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`), no reviewer can run,
+so the same command has Codex review the PR elsewhere through GitHub Actions,
+waits, and reports the result as below. Only `--author claude` and
+`--extra-review` are available there; any other option is an error. When the
+script was stopped while it waited (e.g. by a tool timeout), run it again with
+the same arguments: it goes on waiting for the same review and does not request
+a second one.
+
 ## Result
 
 - Success: the script prints `review-posted: <comment-url>` and
@@ -131,8 +139,8 @@ What a review covers, the context the script collects, the checks of the
 footer and the count line, and the body file are in
 [references/options.md](references/options.md).
 
-The run can take up to about 30 minutes, so run it in the background if your
-tooling supports that.
+The run can take up to about 30 minutes, or about 65 minutes in a Claude Code
+cloud session, so run it in the background if your tooling supports that.
 
 Do not redirect the script's output to a file in the working tree (for
 example `> review_out.txt`). Use your tool's background-execution output
