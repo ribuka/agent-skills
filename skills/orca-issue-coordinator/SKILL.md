@@ -487,7 +487,7 @@ evidence of failure and does not authorize stopping.
      judged them unrelated, and you decide on a rerun (step 14's
      **If a CI check fails**).
    - Tell the worker to sync with `origin/main` (implement-review-merge's
-     step 8) only right before each wait for CI on the final head, never
+     sync rule) only right before each wait for CI on the final head, never
      mid-implementation, and to report each sync whose conflicts it resolved
      mechanically as a `sync:` line
      (`sync: <before-sha>..<after-sha> mechanical files=<path>,<path>`). A

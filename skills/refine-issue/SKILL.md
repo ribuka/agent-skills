@@ -280,9 +280,20 @@ Read `CONFIRM_BEFORE_PUBLISH` from `config.conf` in the same folder as this
 settings) exists beside it, read it too: a key it sets overrides the value
 from `config.conf`. Both files use `KEY=value` lines; skip blank lines and
 lines starting with `#`, and trim the key and value.
-If `true`, show the title and body and ask for approval with the
-multiple-choice tool (approve / request changes). Apply requested changes and
-ask again. If `false`, go straight to step 8.
+If `false`, go straight to step 8. If `true`, ask for approval with the
+multiple-choice tool (approve / request changes), one question per issue:
+
+- Put the whole title and body in the question text itself (Claude Code:
+  `question` of `AskUserQuestion`), after one first line that says what
+  approval is asked for. Never replace them with a summary, an excerpt, or a
+  file path, and never rely on text written before the tool call: it may reach
+  the user only as a short summary.
+- When the user requests changes, apply them and ask again the same way, with
+  the whole changed title and body, not only the differences.
+- If the tool is unavailable or the call fails, write the same text with
+  numbered options as the final message, end the turn, and wait for the
+  user's reply.
+- Publish only an issue the user approved. No answer is not an approval.
 
 ### 8. Publish
 
