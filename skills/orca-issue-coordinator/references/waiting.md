@@ -72,7 +72,7 @@ ending every turn and right after every
 `worker-start`, merge, or reservation change. It holds:
 
 - Run ID, agent, absolute `<orca>` path, and the resolved worker settings,
-  including `QUOTA_CHECK` and `AUTO_RESTART`. On a resume, use these recorded values; do not
+  including `QUOTA_CHECK` and `AUTO_START_OVER_ON_REVIEW_LIMIT`. On a resume, use these recorded values; do not
   run `resolve_config.py` or read the config files again.
 - `coordinator-surface: <surface>` and `coordinator-id: <coordinator-id>`,
   first the values `check_preconditions.py` printed (`SKILL.md` step 0).

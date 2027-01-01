@@ -142,8 +142,8 @@ changes that no review has seen, other than a step 8 sync without conflicts or
 with a **mechanical** resolution. Each time the limit is reached:
 
 1. Run the `review-reset` skill in its `limit <pr>` mode.
-2. Only when it says `recommend=restart`, read `AUTO_RESTART` (see
-   **Settings**) from `~/.agents/skills/implement-review-merge/config.conf` and
+2. Only when it says `recommend=restart`, read
+   `AUTO_START_OVER_ON_REVIEW_LIMIT` (see **Settings**) from `~/.agents/skills/implement-review-merge/config.conf` and
    the `config.local.conf` beside it. When it is `true`, do not ask: tell the
    user that you start over automatically, with the `review-diagnosis:` line,
    and go to **Start over**. Any other value, or a file you cannot read, means
@@ -167,7 +167,7 @@ with a **mechanical** resolution. Each time the limit is reached:
 **Start over:**
 
 1. In this session, run the `review-reset` skill in its `prepare <pr>` mode
-   (the user's choice, or `AUTO_RESTART`, approves it).
+   (the user's choice, or `AUTO_START_OVER_ON_REVIEW_LIMIT`, approves it).
    On `review-reset: failed <reason>`, report it, stop, and ask how to proceed
    as **Asking the user** says.
 2. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`, start a new
@@ -183,4 +183,4 @@ with a **mechanical** resolution. Each time the limit is reached:
      `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py --agent <claude|codex> --base <default-branch> --branch-prefix restart-<closed-pr> --detach --issues <n> [<n> ...]`.
 3. In the final report, name the closed pull request, the rewritten Issues,
    and where the new session runs (the worktree name, or the `summary:` path),
-   and say when `AUTO_RESTART` started it. Then end. Do not wait for that session.
+   and say when `AUTO_START_OVER_ON_REVIEW_LIMIT` started it. Then end. Do not wait for that session.

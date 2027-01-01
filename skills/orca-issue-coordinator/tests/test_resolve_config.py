@@ -439,28 +439,28 @@ def test_quota_check_rejects_non_boolean_argument(run, value: str) -> None:
     assert "QUOTA_CHECK" in err and "(from argument)" in err
 
 
-def test_auto_restart_defaults_to_disabled(run, tmp_path: Path) -> None:
+def test_auto_start_over_defaults_to_disabled(run, tmp_path: Path) -> None:
     conf = tmp_path / "config.conf"
     code, out, _ = run()
     assert code == 0
-    assert f"auto-restart: false  (from {conf})" in out.splitlines()
+    assert f"auto-start-over-on-review-limit: false  (from {conf})" in out.splitlines()
     code, out, _ = run("--json")
-    assert json.loads(out)["AUTO_RESTART"] == {"value": False, "source": str(conf)}
+    assert json.loads(out)["AUTO_START_OVER_ON_REVIEW_LIMIT"] == {"value": False, "source": str(conf)}
 
 
-def test_auto_restart_from_config_and_argument(run, tmp_path: Path) -> None:
-    code, out, _ = run("--json", config="AUTO_RESTART=true\n")
+def test_auto_start_over_from_config_and_argument(run, tmp_path: Path) -> None:
+    code, out, _ = run("--json", config="AUTO_START_OVER_ON_REVIEW_LIMIT=true\n")
     assert code == 0
-    assert json.loads(out)["AUTO_RESTART"] == {"value": True, "source": str(tmp_path / "config.local.conf")}
-    code, out, _ = run("--auto-restart", "false", config="AUTO_RESTART=true\n")
+    assert json.loads(out)["AUTO_START_OVER_ON_REVIEW_LIMIT"] == {"value": True, "source": str(tmp_path / "config.local.conf")}
+    code, out, _ = run("--auto-start-over-on-review-limit", "false", config="AUTO_START_OVER_ON_REVIEW_LIMIT=true\n")
     assert code == 0
-    assert "auto-restart: false  (from argument)" in out.splitlines()
+    assert "auto-start-over-on-review-limit: false  (from argument)" in out.splitlines()
 
 
-def test_auto_restart_rejects_non_boolean(run, tmp_path: Path) -> None:
-    code, out, err = run("--auto-restart", "yes")
+def test_auto_start_over_rejects_non_boolean(run, tmp_path: Path) -> None:
+    code, out, err = run("--auto-start-over-on-review-limit", "yes")
     assert (code, out) == (1, "")
-    assert "AUTO_RESTART=yes (from argument) is not true or false" in err
-    code, out, err = run(config="AUTO_RESTART=yes\n")
+    assert "AUTO_START_OVER_ON_REVIEW_LIMIT=yes (from argument) is not true or false" in err
+    code, out, err = run(config="AUTO_START_OVER_ON_REVIEW_LIMIT=yes\n")
     assert (code, out) == (1, "")
-    assert err == f"error: {tmp_path / 'config.local.conf'}: line 1: AUTO_RESTART=yes is not true or false\n"
+    assert err == f"error: {tmp_path / 'config.local.conf'}: line 1: AUTO_START_OVER_ON_REVIEW_LIMIT=yes is not true or false\n"
