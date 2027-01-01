@@ -110,9 +110,10 @@ ending every turn and right after every
   (the phase whose worker sent the latest handoff, and the CI-verified head it
   reported) followed by any `sync:` lines of that handoff, unchanged and in
   order, any draft comment for remaining criteria (comment URL, criteria,
-  reasons, and merge-target head as a full SHA), any head approved with **Merge as is**,
+  reasons, value, and merge-target head as a full SHA), any head approved with **Merge as is**,
   `declined must findings:` and `follow-up candidates:` from each handoff,
-  unchanged, `ci-reruns: <test ID> x<count> ...`
+  unchanged, any problem outside the PR's scope that a handoff describes only
+  outside that field, `ci-reruns: <test ID> x<count> ...`
   (step 14's reruns of unrelated CI failures, or `ci-reruns: none`),
   `unreleased: <dispatch_id> <absolute worktree path> (terminal not found)`
   for each unfound-terminal release
@@ -120,8 +121,7 @@ ending every turn and right after every
   of the messages already processed.
 - Per PR that reached the review limit ([Review limit reached](review-limit.md)):
   `review-limit: #<pr> head=<full SHA> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|auto-restart|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
-  and for **Merge as is** its `outside-diff` must findings with their
-  review comment URLs.
+  and the `follow-up candidates:` of each of its diagnoses, unchanged.
 - Pending CI: PR, head SHA, and absolute deadline.
 - Every pending time as its own line
   `wake-at: <ISO-8601 time with offset> <reason>` (e.g.

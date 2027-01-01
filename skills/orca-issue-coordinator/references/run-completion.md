@@ -14,53 +14,77 @@ say that starting over was chosen without a question, and name the closed PR
 work stopped, whatever the stage, and why.
 List any open Issues outside the fixed set that you noticed during the
 Run as outside this Run's scope, with their numbers and titles.
-Collect each Issue handoff's `follow-up candidates:` (as saved in the
-Run checkpoint) under **起票候補**, keeping each candidate's lines as
-the worker reported them, including its `起票の価値:` line. Do not rate
-candidates yourself; the worker that read the code did. Merge
-`local test failure:` items with the same test ID into one entry stating
-the count and the Issue numbers it came from, with the highest
-`起票の価値:` among them. That count is the number of such reports plus
-every CI rerun of the same test ID recorded in step 14 (`ci-reruns:`);
-a rerun test with no such report gets its own entry, without a
-`起票の価値:` line. Also list, without that line, every `outside-diff`
-must finding of a PR merged with **Merge as is**, as recorded in the
-checkpoint. Mark every `local test failure:` or rerun entry
-whose total is two or more with "suggest filing an Issue", and still
-list entries with a total of one. Do not create Issues; the user
-decides which candidates to file.
-Before writing **起票候補**, check every other follow-up candidate (a
-review suggestion or a note from implementation; not a
-`local test failure:` item) on the final `origin/main`, since a PR
-merged later in the Run may have fixed or changed it. This check is an
-exception to step 2's "do not investigate code" and covers nothing
-else:
+Then write **起票候補** as **Follow-up candidates** below says.
+Remove this Run's reservation, if any (**Run completion** in
+[Waiting](waiting.md)).
+
+## Follow-up candidates
+
+Write everything below under **起票候補** as one table, in the format that
+**Follow-up candidates** in the `implement-review-merge` skill defines, one row
+per candidate, numbered anew. With no candidates, write `**起票候補**: なし`.
+
+```text
+| # | 候補 | 価値 | 理由 | main での確認 | 出どころ |
+|---|---|---|---|---|---|
+```
+
+| Candidate | 価値 |
+|---|---|
+| Each row of `follow-up candidates:` in an Issue's handoffs (as saved in the Run checkpoint) | The worker's |
+| Each row of `follow-up candidates:` in a review diagnosis (as saved in the Run checkpoint) | The diagnosis worker's |
+| A problem that a handoff or a diagnosis describes only outside that field | Yours |
+| A test rerun in CI (`ci-reruns:`, step 14) that no worker reported | Yours |
+| A PR merged with remaining criteria (**Unmet or unverified acceptance criteria**) | The one in its draft comment |
+| A problem you noticed yourself during the Run | Yours |
+
+- **Every row has a value and no empty cell.** Write `\|` for a `|` inside a
+  cell. `高`, `中`, and `低` weigh the
+  impact on users, the effort, and any urgency. Keep a value that a row already
+  has: the worker that read the code chose it. Only merging rows and the check
+  below change it.
+- **Yours:** rate a candidate that arrived without a value from what was
+  reported and the check below, and start its 理由 with `Coordinator の評価: `.
+  Do not investigate further or ask a worker for it. Fill any other missing
+  cell from the report too; `main での確認` is then `未確認`, unless the check
+  below confirmed the candidate.
+- **Same problem:** merge rows that describe the same problem, including test
+  failures with the same test ID, into one row with the highest value and every
+  source.
+- **Test failures:** add the count to 候補: the number of
+  `local test failure:` rows for that test ID plus its CI reruns in
+  `ci-reruns:`. With two or more, also write `起票を推奨` there; still list a
+  count of one. 出どころ names the Issues it came from.
+- **Remaining criteria:** 候補 is the summary of the draft comment, 理由 its
+  value's reason and the reasons for proposing an Issue, `main での確認` is
+  `未確認`, and 出どころ names the PR, the original Issue and its state (closed
+  by the merge), and the draft comment URL.
+- Say below the table which rows can be filed as one Issue, because a worker
+  said so or because they would be done by the same work, by their numbers in
+  this table (e.g. 「1 と 5 は 1 件にまとめられます」).
+- Do not create Issues or ask whether to file them, whatever the value; file
+  only what the user instructs, when instructed.
+
+Before writing the table, check every candidate except test failures and
+remaining criteria on the final `origin/main`, since a PR merged later in the
+Run may have fixed or changed it. This check is an exception to step 2's "do
+not investigate code" and covers nothing else:
+
 - Run `git fetch --prune origin` once, then check only the files,
   identifiers, and wording the candidate names, with
   `git grep <pattern> origin/main -- <path>` or
   `git show origin/main:<path>` narrowed to the lines needed. Use at
   most a few commands per candidate; never read a whole file, run
   tests, or start a worker.
-- When a candidate names nothing to check, state that it was not
-  checked.
-- Only when the check confirmed the candidate no longer applies on the
-  final `origin/main`, replace its value line with
-  `起票の価値: 不要（<reason>）`, with the checked location (e.g. `<path>:<line>`) in the reason; keep
-  `不要` candidates in the list. Otherwise leave the worker's value.
-- When candidates would be done by the same work, because a worker said
-  so or because different Issues reported them, say they can be filed as
-  one Issue, by their numbers in this list (e.g.
-  「1 と 5 は 1 件にまとめられます」).
-- A `高` value changes nothing about filing: do not file it or ask
-  whether to file it.
-Alongside them under **起票候補**, list every PR merged with remaining
-criteria (**Unmet or unverified acceptance criteria**): the PR, the
-original Issue and its state (closed by the merge), the summary, the
-reasons for proposing an Issue, and the draft comment URL. Do not ask
-whether to file them; file only what the user instructs, when
-instructed.
-Remove this Run's reservation, if any (**Run completion** in
-[Waiting](waiting.md)).
+- Write the result in `main での確認`:
+  - It still applies: `コードで確認`. Keep a worker's `実行して確認` when the
+    code it names did not change since.
+  - It no longer applies: also change 価値 to `不要`, with the checked location
+    (e.g. `<path>:<line>`) in 理由, and keep the row.
+  - The check could not settle it, or the candidate names nothing to check:
+    `未確認`.
+- For a test failure, keep the worker's `main での確認`; a test that was only
+  rerun in CI gets `未確認`.
 
 ## End the Run
 

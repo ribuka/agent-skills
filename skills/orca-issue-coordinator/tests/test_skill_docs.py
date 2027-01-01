@@ -150,13 +150,24 @@ def test_quota_guard_does_not_name_this_skill() -> None:
     assert "orca-issue-coordinator" not in QUOTA_GUARD_MD.read_text(encoding="utf-8")
 
 
-def test_followup_candidates_are_rated_by_the_worker_only() -> None:
-    assert "起票の価値: <高|中|低>" in IMPLEMENT_MD.read_text(encoding="utf-8")
+def test_followup_candidates_use_the_table_of_the_implement_skill() -> None:
+    header = re.compile(r"\| # \| 候補 \|.*\|")
+    completion = (SKILL_DIR / "references" / "run-completion.md").read_text(encoding="utf-8")
+    defined = header.findall(IMPLEMENT_MD.read_text(encoding="utf-8"))
+    assert len(defined) == 1
+    assert header.findall(completion) == defined
+
+
+def test_every_followup_candidate_gets_a_value() -> None:
     completion = flat(SKILL_DIR / "references" / "run-completion.md")
-    assert "including its `起票の価値:` line" in completion
-    # The only value the Coordinator writes itself is the result of its check.
-    assert re.findall(r"起票の価値: ?([^`（]+)", completion) == ["不要"]
-    assert not re.search(r"[Cc]hoose `高`", completion)
+    assert "Every row has a value and no empty cell." in completion
+    assert "start its 理由 with `Coordinator の評価: `" in completion
+    for phrase in ("without that line", "without a `起票の価値:` line", "Do not rate"):
+        assert phrase not in completion, phrase
+    # The other places where a candidate starts carry a value too.
+    references = SKILL_DIR / "references"
+    assert "**起票の価値**：<高|中|低>（Coordinator の評価: " in flat(references / "remaining-criteria.md")
+    assert "`follow-up candidates:` with the table" in flat(references / "review-limit.md")
 
 
 def test_only_the_pre_dispatch_check_gets_an_inline_spec() -> None:

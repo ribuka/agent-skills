@@ -757,7 +757,8 @@ Use these checks in steps 12 and 14, against the current PR head:
     line, keeping `（途中で足した）` where the worker wrote it. For a PR merged
     with remaining criteria (**Unmet or unverified acceptance criteria**), also list it under
     **起票候補** with the PR, the original Issue (closed by the merge), the
-    summary, the reasons for proposing an Issue, and the draft comment URL.
+    summary, the reasons for proposing an Issue, its `起票の価値`, and the
+    draft comment URL.
     Do not ask whether to file it.
 17. When no start, merge, or waiting Task is left, read and follow
     [Run completion](references/run-completion.md): report the outcome, check

@@ -154,13 +154,20 @@ def test_findings_control_iteration_and_merge_gate() -> None:
     assert "optional suggestions do not block merging" in merge
 
 
+CANDIDATE_TABLE_HEADER = "| # | 候補 | 価値 | 理由 | main での確認 | 出どころ |"
+
+
 def test_followup_candidates_section_defines_kinds_format_and_places() -> None:
     section = " ".join(_section(SKILL_MD.read_text(encoding="utf-8"), "Follow-up candidates").split())
     for phrase in ("in every mode", "Never create the Issues yourself",
                    "optional suggestions from cross-reviews that you did not adopt",
                    "**Local test failures** in [Verification](references/verification.md)",
-                   "- <summary> — <review comment URL> 起票の価値: <高|中|低>（<one-line reason>）",
-                   "`local test failure: <test ID> — ...`",
+                   # Problems found during the work count, and never stay in free text only.
+                   "Concrete problems you found while implementing",
+                   "Never leave such a problem only in a free-text note",
+                   CANDIDATE_TABLE_HEADER,
+                   "<高|中|低|不要>", "<実行して確認|コードで確認|未確認>",
+                   "Never leave a cell empty",
                    "whether the run ended with a merge or stopped without one",
                    "`**起票候補**: なし`",
                    "in both phases: `follow-up candidates:` in `worker_done`",
@@ -186,7 +193,7 @@ def test_followup_candidates_are_reported_in_all_modes() -> None:
         assert "起票候補" not in part
         assert "`follow-up candidates:`" not in part
     everything = "".join(path.read_text(encoding="utf-8") for path in MODE_FILES)
-    assert (text + verification + everything).count("起票の価値") == 1
+    assert (text + verification + everything).count(CANDIDATE_TABLE_HEADER) == 1
     step5 = skill.split("### 5.", 1)[1].split("### 6.", 1)[0]
     assert "For each optional suggestion not adopted, explain why in the PR reply" in step5
 
@@ -324,7 +331,8 @@ def test_local_test_failures_are_checked_on_main_before_judged_unrelated() -> No
                    "| cannot run on `main` (e.g. dependency setup fails) | — | Do not judge it unrelated.",
                    "In worker mode, report it as a blocker with the reason",
                    "in Standalone mode, report it to the user and ask how to proceed",
-                   "local test failure: <test ID> — failed in: <the run that failed, "
+                   "候補: local test failure: <test ID>",
+                   "出どころ: failed in: <the run that failed, "
                    "e.g. full suite on branch>; branch alone: <failed|passed>; "
                    "main alone (<first 7 characters of the main SHA>): <failed|passed>"):
         assert phrase in section

@@ -25,14 +25,22 @@ The handoff names the repository and the PR, and tells the worker to:
 
 - run the `review-reset` skill in its `limit <pr>` mode, and change nothing
   (no Issue, PR, or code);
+- after the diagnosis, add `follow-up candidates:` with the table that
+  **Follow-up candidates** in the `implement-review-merge` skill defines, or
+  `follow-up candidates: none`. It holds every `outside-diff` must finding
+  (`不要` for one judged wrong) and every problem outside the PR's scope found
+  while diagnosing, each rated by this worker. No such problem may stay only in
+  the text of the diagnosis;
 - write the body of its `worker_done` to a file outside the worktree and send
   it with `--body-file`: the whole diagnosis, unshortened, starting with the
-  `review-diagnosis:` line, and as its last line `diagnosed-head: <full SHA>`,
+  `review-diagnosis:` line, then `follow-up candidates:`, and as its last line `diagnosed-head: <full SHA>`,
   the `headRefOid` that the diagnosis read.
 
 Save the diagnosis as reported to `tmp/<run-id>/diagnosis-<pr>-<n>.md` with
 your file-writing tool, and record the `review-limit:` line in the
-checkpoint, with the `diagnosed-head:` SHA as its `head=`. If the worker fails,
+checkpoint, with the `diagnosed-head:` SHA as its `head=`, and the diagnosis's
+`follow-up candidates:`, unchanged. A diagnosis without that field is not
+repeated for it ([Run completion](run-completion.md) rates what is missing). If the worker fails,
 or its report does not start with a `review-diagnosis: mode=limit pr=<pr>` line
 or has no `diagnosed-head:` line, start one new diagnosis worker.
 If that fails too, do not ask the question below: keep the PR blocked, report
@@ -111,9 +119,7 @@ merging; the latest commits stay unreviewed. The
 approval covers only that head and what **Reviewed head** (`SKILL.md` **Common
 verification conditions**) accepts with it as `--from`. If merge preparation is needed, its handoff names that head,
 also when a rebase moved the head since, and states that the user approved
-merging it without a further review. Record the diagnosis's `outside-diff` must
-findings in the checkpoint; [Run completion](run-completion.md) lists them
-under **起票候補**.
+merging it without a further review.
 
 ### A review beyond the limit
 
