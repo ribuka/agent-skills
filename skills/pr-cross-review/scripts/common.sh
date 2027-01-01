@@ -360,8 +360,10 @@ judge_head_content() {
 # prepare_review_context <repo> <pr-number> <agent> <extra-review: true|false>
 # Sets REVIEW_HEAD_COMMIT, REVIEW_COUNT, PREVIOUS_REVIEW_COMMIT,
 # PREVIOUS_REVIEW_COMMENT_ID, PREVIOUS_REVIEW_URL (the latest cross-review of
-# any agent) and REVIEW_COMMENT_IDS_BEFORE, and rejects the run when the PR has no commits
-# since the previous review, or when it already reached MAX_REVIEWS (without
+# any agent), REVIEW_SAME_HEAD (true when the PR has no commits since the
+# previous review, else false) and REVIEW_COMMENT_IDS_BEFORE, and rejects the run
+# when the PR has no commits since the previous review and that review counted no
+# must findings, or when the PR already reached MAX_REVIEWS (without
 # --extra-review) or has not reached it yet (with --extra-review).
 prepare_review_context() {
     local repo=$1
@@ -370,6 +372,7 @@ prepare_review_context() {
     local extra_review=$4
     local agent_label
     local review_history
+    local previous_findings
 
     REVIEW_HEAD_COMMIT=$(
         gh pr view "$pr_number" --repo "$repo" --json headRefOid --jq .headRefOid
@@ -410,9 +413,17 @@ prepare_review_context() {
         echo "error: the previous review comment does not record a Reviewed commit" >&2
         return 1
     fi
+    REVIEW_SAME_HEAD="false"
     if [ "$PREVIOUS_REVIEW_COMMIT" = "$REVIEW_HEAD_COMMIT" ]; then
-        echo "error: PR #${pr_number} has no commits after the previous review (${REVIEW_HEAD_COMMIT})" >&2
-        return 1
+        # A must finding can be resolved without a commit, e.g. in the PR's body.
+        previous_findings=$(
+            printf '%s\n' "$review_history" | awk -F '\t' 'NF { findings=$5 } END { print findings }'
+        )
+        if ! [[ "$previous_findings" =~ ^must=0*[1-9] ]]; then
+            echo "error: PR #${pr_number} has no commits after the previous review (${REVIEW_HEAD_COMMIT})" >&2
+            return 1
+        fi
+        REVIEW_SAME_HEAD="true"
     fi
 
     agent_label=$(review_agent_label "$agent")
@@ -442,7 +453,8 @@ xml_attribute() {
 # cross-review on a re-review, and the diff range with its stat. The range
 # starts at the merge base; a re-review's starts at the previously reviewed
 # commit while that commit contains the merge base, that is, while the branch
-# took in no changes of the base branch after the previous review. Call it after
+# took in no changes of the base branch after the previous review. Without commits
+# since that review, it stays at the merge base. Call it after
 # prepare_review_context. Returns 2 when a GitHub lookup fails or the merge
 # base cannot be found.
 fetch_review_context() {
@@ -491,6 +503,8 @@ fetch_review_context() {
         previous_body=$(gh api "repos/${repo}/issues/comments/${PREVIOUS_REVIEW_COMMENT_ID}" --jq .body) \
             || { echo "$context_error" >&2; return 2; }
         REVIEW_CONTEXT+=$'\n'"<previous-review url=\"$(xml_attribute "$PREVIOUS_REVIEW_URL")\">"$'\n'"${previous_body}"$'\n'"</previous-review>"
+    fi
+    if [ "$REVIEW_COUNT" -gt 0 ] && [ "$REVIEW_SAME_HEAD" = "false" ]; then
         # 0: ancestor, 1: not an ancestor, other: e.g. the commit is not available locally.
         git merge-base --is-ancestor "$merge_base" "$PREVIOUS_REVIEW_COMMIT" 2>/dev/null || ancestor_status=$?
         case "$ancestor_status" in
@@ -593,10 +607,16 @@ build_review_prompt() {
 
     if [ "$REVIEW_COUNT" -eq 0 ]; then
         REVIEW_PROMPT="Review PR #${pr_number} of the GitHub repository ${repo}, checked out here. Examine the whole diff of the PR: ${REVIEW_DIFF_RANGE}."
+    elif [ "$REVIEW_SAME_HEAD" = "true" ]; then
+        REVIEW_PROMPT="Re-review PR #${pr_number} of the GitHub repository ${repo}, checked out here. No commit was added after the previous review, so the scope is limited to the must findings of that review. Check whether each of them has been resolved, judging by the PR's current title and body, its linked issues, and the code. Do not raise any other finding."
     else
         REVIEW_PROMPT="Re-review PR #${pr_number} of the GitHub repository ${repo}, checked out here. The scope is limited to the diff ${REVIEW_DIFF_RANGE} and the must findings of the previous review.${REVIEW_RANGE_NOTE:+ ${REVIEW_RANGE_NOTE}} Check whether the previous must findings have been resolved and whether the fixes introduced new problems. Do not raise new findings about existing code outside that diff."
     fi
-    REVIEW_PROMPT+=" Read the diff with \`git diff ${REVIEW_DIFF_RANGE}\`."
+    if [ "$REVIEW_SAME_HEAD" = "true" ]; then
+        REVIEW_PROMPT+=" The whole diff of the PR is \`git diff ${REVIEW_DIFF_RANGE}\`; read it only as far as needed to judge those findings."
+    else
+        REVIEW_PROMPT+=" Read the diff with \`git diff ${REVIEW_DIFF_RANGE}\`."
+    fi
     REVIEW_PROMPT+=" Read code outside the diff only as far as needed to verify a finding (such as callers and dependencies of the changed code); do not explore the rest of the repository."
     REVIEW_PROMPT+=" The review context at the end of this prompt is complete: do not fetch the PR, its comments, or its linked issues from GitHub, do not read the pr-cross-review skill's files (SKILL.md, scripts, or config), and do not list or search for tools."
     REVIEW_PROMPT+=" Do not run the repository's test suite, linters, formatters, or type checkers; the author and CI run them."
@@ -605,11 +625,13 @@ build_review_prompt() {
     REVIEW_PROMPT+=" Write the review comment in ${REVIEW_LANGUAGE}."
     REVIEW_PROMPT+=" When you link to code, use https://github.com/${repo}/blob/${REVIEW_HEAD_COMMIT}/<path>#L<line>; do not guess the repository from local paths or remotes."
     REVIEW_PROMPT+=" Classify every finding as [must] or [optional], placed at the start of its heading. [must] means it must be fixed before merging: you can name a situation that comes up in the normal use of this repository, as its code, its documents, or the given Issue show, and the harm it does there (a wrong result, a stop, lost work, or a reader who follows the text and does the wrong thing). State both, the situation and the harm, in the finding. These are [must] even when they are rare or need crafted input: a security or permission check lets through what it must stop, and data is lost or leaked. An unmet Issue specification or acceptance criterion, and a missing test that the Issue or the repository's rules require, are [must] too, unless they matter only for input that does not occur in normal use. [optional] means merging is acceptable without the change: everything else, such as input that is possible in theory only, platforms the repository does not support, a missing test for an [optional] case, wording, naming, organization, reducing duplication, extra tests beyond requirements, and improvements for future changes. When you are not sure that a situation occurs in normal use, look for it in the code, the documents, and the Issue; if nothing shows it, the finding is [optional], except for the security, permission, and data kinds above."
-    if [ "$REVIEW_COUNT" -gt 0 ]; then
+    if [ "$REVIEW_COUNT" -gt 0 ] && [ "$REVIEW_SAME_HEAD" = "false" ]; then
         REVIEW_PROMPT+=" Judge a problem in a fix by the same rules, also when the fix answers an earlier [must]."
     fi
     REVIEW_PROMPT+=" Do not use P0-P3 or other severity labels. End the body with exactly one count line as its last non-empty line: review-findings: must=<n> optional=<n> (non-negative integers; both 0 when there are no findings)."
-    if [ "$REVIEW_COUNT" -gt 0 ]; then
+    if [ "$REVIEW_SAME_HEAD" = "true" ]; then
+        REVIEW_PROMPT+=" Count only the must findings of the previous review that are still unresolved, and write optional=0."
+    elif [ "$REVIEW_COUNT" -gt 0 ]; then
         REVIEW_PROMPT+=" On re-review, count only unresolved must findings from the previous review and new findings in this diff; do not repeat previous optional suggestions that were not adopted."
     fi
     if [ "$REVIEW_HAS_ISSUE" = "true" ]; then

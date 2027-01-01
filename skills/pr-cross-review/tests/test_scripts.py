@@ -150,11 +150,16 @@ gh() {
                 case "$commit" in
                     *:*) agent=${commit#*:}; commit=${commit%%:*} ;;
                 esac
+                # `<commit>!<n>` gives that review `must=<n> optional=0`.
+                findings=$REVIEW_EXISTING_FINDINGS
+                case "$commit" in
+                    *!*) findings="must=${commit#*!} optional=0"; commit=${commit%%!*} ;;
+                esac
                 if [ "$commit" = "missing" ]; then
                     commit=""
                 fi
                 printf '%s\thttps://github.com/owner/repo/pull/123#issuecomment-%s\t%s\t%s\t%s\n' \
-                    "$comment_id" "$comment_id" "$commit" "$agent" "$REVIEW_EXISTING_FINDINGS"
+                    "$comment_id" "$comment_id" "$commit" "$agent" "$findings"
             done
             if [ -f "$REVIEW_STATE_FILE" ]; then
                 printf '1001\thttps://github.com/owner/repo/pull/123#issuecomment-1001\t%s\t%s\t%s\n' \
@@ -662,10 +667,21 @@ def test_review_script_rejects_review_over_limit(tmp_path: Path, target: str) ->
 
 
 @pytest.mark.parametrize("target", REVIEWERS)
-def test_review_script_rejects_unchanged_head(tmp_path: Path, target: str) -> None:
-    """A re-review without a new commit is rejected before launch."""
+@pytest.mark.parametrize(
+    ("existing", "findings"),
+    [
+        ((HEAD_COMMIT,), "must=0 optional=2"),
+        ((HEAD_COMMIT,), "unknown"),
+        ((f"{HEAD_COMMIT}!1", f"{HEAD_COMMIT}!0"), "unknown"),
+    ],
+    ids=["no must", "unknown", "only an older must"],
+)
+def test_review_script_rejects_unchanged_head(
+    tmp_path: Path, target: str, existing: tuple[str, ...], findings: str
+) -> None:
+    """A re-review without a new commit is rejected before launch when the latest review has no must findings."""
     result = run_review_script(
-        tmp_path, target, post_comment=False, existing_review_commits=(HEAD_COMMIT,)
+        tmp_path, target, post_comment=False, existing_review_commits=existing, existing_findings=findings
     )
 
     assert result.returncode == 1
@@ -673,6 +689,54 @@ def test_review_script_rejects_unchanged_head(tmp_path: Path, target: str) -> No
     assert expected in result.stderr.splitlines()
     assert "prompt:" not in result.stdout
     assert_failure(tmp_path, "not-started")
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+@pytest.mark.parametrize("must", [1, 10])
+def test_unchanged_head_with_must_findings_is_reviewed(tmp_path: Path, target: str, must: int) -> None:
+    """Must findings can be resolved without a commit: the re-review covers only them, with the PR as it is now."""
+    result = run_review_script(
+        tmp_path, target, post_comment=True, existing_review_commits=(f"{PREVIOUS_COMMIT}!0", f"{HEAD_COMMIT}!{must}"),
+        pr_body="FIXED-BODY", issue_refs="owner/repo 45\n", posted_findings="must=0 optional=0",
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "review-posted: https://github.com/owner/repo/pull/123#issuecomment-1001\n" in result.stdout
+    assert "review-count: 3/3\nreview-findings: must=0 optional=0\n" in result.stdout
+    whole_pr = f"{MERGE_BASE_COMMIT}..{HEAD_COMMIT}"
+    for text in (
+        "No commit was added after the previous review, so the scope is limited to the must findings of that review.",
+        "Do not raise any other finding.",
+        f"The whole diff of the PR is `git diff {whole_pr}`; read it only as far as needed",
+        "Count only the must findings of the previous review that are still unresolved, and write optional=0.",
+        "FIXED-BODY", "ISSUE-BODY-45", "PREVIOUS-REVIEW-902", f'<diff range="{whole_pr}">',
+    ):
+        assert text in result.stdout, text
+    for text in (
+        f"{HEAD_COMMIT}..{HEAD_COMMIT}", "whole PR again", "Judge a problem in a fix",
+        "new findings in this diff", "outside that diff", "Read the diff with",
+    ):
+        assert text not in result.stdout, text
+
+
+@pytest.mark.parametrize("target", REVIEWERS)
+@pytest.mark.parametrize("extra_args", [(), ("--extra-review",)], ids=["normal", "extra"])
+def test_unchanged_head_at_the_limit_needs_an_extra_review(
+    tmp_path: Path, target: str, extra_args: tuple[str, ...]
+) -> None:
+    """Unresolved must findings do not lift MAX_REVIEWS."""
+    result = run_review_script(
+        tmp_path, target, post_comment=True, extra_args=extra_args,
+        existing_review_commits=("1" * 40, "2" * 40, f"{HEAD_COMMIT}!1"),
+    )
+
+    if extra_args:
+        assert result.returncode == 0, result.stderr
+        assert "review-count: 4/3\n" in result.stdout
+    else:
+        assert result.returncode == 1
+        assert "the maximum is 3" in result.stderr
+        assert "prompt:" not in result.stdout
 
 
 @pytest.mark.parametrize("target", REVIEWERS)

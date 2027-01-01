@@ -189,6 +189,10 @@ Use `review-findings` to decide whether to go back to step 2:
   worthwhile optional suggestions alongside those fixes; fixing all
   optional suggestions is not required. When you declined all of them and
   changed no code, reply as step 5 requires and go on as for must = 0.
+  - **Nothing to commit:** when you fixed must findings only in the pull
+    request's description or the Issue, skip steps 3–4, reply as step 5
+    requires, and run step 6 again on the same head. Never add an empty
+    commit, and do not ask the user for approval instead of this re-review.
   - **Third review:** when it has must findings and the review count is
     below `<max>`, first read
     [midway-diagnosis.md](references/midway-diagnosis.md) and do
