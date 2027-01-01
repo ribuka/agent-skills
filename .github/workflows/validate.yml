@@ -7,7 +7,7 @@ jobs:
   quick:
     runs-on: ubuntu-latest
     steps:
-      - run: sleep 20; exit 1
+      - run: sleep 20; exit 0
   ok:
     runs-on: ubuntu-latest
     steps:
