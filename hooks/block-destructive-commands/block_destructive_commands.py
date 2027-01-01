@@ -265,11 +265,16 @@ class SessionFolders:
         bool
             False also when a condition cannot be determined.
         """
-        key = (os.path.normcase(os.path.normpath(path)), links)
-        if key in self.decided:
-            return self.decided[key]
         if self.deadline is None:
             self.deadline = time.monotonic() + EXCEPTION_TIMEOUT
+        try:
+            # The path that _check judges; dropping `..` from the text could name
+            # another folder when a link comes before it.
+            key = (os.path.realpath(path, strict=True), links)
+        except OSError:
+            return False
+        if key in self.decided:
+            return self.decided[key]
         try:
             allowed = self._check(path, links)
             self._remaining()
@@ -750,28 +755,64 @@ def powershell_path(text: str) -> str | None:
     return os.path.expanduser(path) if re.match(r"~(/|$)", path) else path
 
 
-def resolve_location(word: Word, cwd: str | None) -> str | None:
+def is_full_path(path: str) -> bool:
+    """Tell whether a path does not depend on the working directory or its drive."""
+    return os.path.isabs(path) and (
+        os.name != "nt" or bool(os.path.splitdrive(path)[0])
+    )
+
+
+def matching_paths(path: str, literal: bool, cwd: str | None) -> list[str]:
+    """Return the paths that a path stands for: itself, and what its wildcards match.
+
+    Parameters
+    ----------
+    path : str
+        Path from `powershell_path`.
+    literal : bool
+        True for `-LiteralPath`, where wildcards are ordinary characters.
+    cwd : str or None
+        Working directory, or None when the path does not depend on it.
+
+    Returns
+    -------
+    list[str]
+        Paths, which may not exist.
+    """
+    paths = [os.path.join(cwd or "", path)]
+    if not literal and glob.has_magic(path):
+        # A backquote makes the next character literal.
+        pattern = re.sub(r"`(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL)
+        pattern = os.path.join(glob.escape(cwd or ""), pattern)
+        paths += glob.glob(pattern, include_hidden=True)
+    return paths
+
+
+def resolve_location(word: Word, literal: bool, cwd: str | None) -> list[str | None]:
     """Resolve the directory that `Set-Location` and the like move to.
 
     Parameters
     ----------
     word : Word
         Where to move.
+    literal : bool
+        True for a value of `-LiteralPath`.
     cwd : str or None
         Working directory before the move, or None when it is unknown.
 
     Returns
     -------
-    str or None
-        The new working directory, or None when it is unknown or does not exist.
+    list[str or None]
+        The new working directory. None when it is unknown or does not exist, and
+        every match when a wildcard matches several.
     """
     path = powershell_path(word.text)
     if word.variable or word.expression or word.block or path in (None, "-", "+"):
-        return None
-    if cwd is None and not os.path.isabs(path):
-        return None
-    path = os.path.join(cwd or "", path)
-    return os.path.normpath(path) if os.path.isdir(path) else None
+        return [None]
+    if cwd is None and not is_full_path(path):
+        return [None]
+    found = [p for p in matching_paths(path, literal, cwd) if os.path.isdir(p)]
+    return [os.path.normpath(p) for p in found] or [None]
 
 
 def move(command: Command, cwds: list[str | None]) -> list[str | None]:
@@ -793,7 +834,7 @@ def move(command: Command, cwds: list[str | None]) -> list[str | None]:
     if command.name in POP_NAMES or len(targets) > 1 or (command.piped and not targets):
         moved = [None]
     elif targets:
-        moved = [resolve_location(targets[0][0], cwd) for cwd in cwds]
+        moved = [to for cwd in cwds for to in resolve_location(*targets[0], cwd)]
     else:
         moved = [*cwds, os.path.expanduser("~")]
     return list(dict.fromkeys(moved if command.alone else cwds + moved))
@@ -852,21 +893,14 @@ def check_remove_item(
         path = powershell_path(text)
         if path is None:
             deny(unchecked)
-        if cwd is None and not os.path.isabs(path) and not path.startswith("/"):
-            if bash_decides:
+        if cwd is None and not is_full_path(path):
+            # Bash drops a leading backslash, so only this reading sees `\` as a root.
+            if bash_decides and not text.startswith("\\"):
                 continue
             rules.deny_target(
                 f"The working directory is unknown ({text}). Use an absolute path."
             )
-        paths = [os.path.join(cwd or "", path)]
-        if not literal and glob.has_magic(path):
-            # A backquote makes the next character literal.
-            pattern = re.sub(
-                r"`(.)", lambda m: glob.escape(m[1]), path, flags=re.DOTALL
-            )
-            pattern = os.path.join(glob.escape(cwd or ""), pattern)
-            paths += glob.glob(pattern, include_hidden=True)
-        check_paths(paths, text, folders, rules)
+        check_paths(matching_paths(path, literal, cwd), text, folders, rules)
 
 
 def check_powershell(
@@ -1027,18 +1061,23 @@ def check_tool(tool: str, text: str, cwd: str, transcript_path: object) -> None:
         if bash_decided:
             return
     # Neither reading could split the text.
+    name = find_recursive_delete(text)
+    is_bash_rm = is_bash and name == "rm"
+    rules = BASH_RULES if is_bash_rm else POWERSHELL_RULES
+    unparsed = (
+        "Stopped because the command could not be parsed"
+        f" and it contains a recursive Remove-Item. {rules.how_to}"
+    )
+    # Before the checks for Bash, whose reason would explain `find` and `rm`.
+    if name is not None and not is_bash_rm:
+        deny(unparsed)
     if not is_bash:
         stripped = shell_commands.split_heredocs(text, [])
         DestructiveChecks(folders, POWERSHELL_RULES).unparsed(stripped)
     elif not bash_crashed:
         check_shell(text, cwd, folders)
-    name = find_recursive_delete(text)
     if name is not None:
-        rules = BASH_RULES if is_bash and name == "rm" else POWERSHELL_RULES
-        deny(
-            "Stopped because the command could not be parsed"
-            f" and it contains a recursive Remove-Item. {rules.how_to}"
-        )
+        deny(unparsed)
 
 
 def main() -> None:

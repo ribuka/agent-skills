@@ -843,6 +843,9 @@ REMOVE_ITEM_DENIED = [
     "Set-Location full; Remove-Item -Recurse sub",
     "Push-Location -LiteralPath full; Remove-Item -Recurse sub",
     "cd empty || Remove-Item -Recurse full",
+    "Set-Location ful*; Remove-Item -Recurse sub",
+    "Set-Location f*l*; Remove-Item -Recurse sub",
+    "Set-Location -LiteralPath ful*; Remove-Item -Recurse nonexistent",
 ]
 
 
@@ -925,11 +928,9 @@ def test_targets_from_a_pipe_are_denied(tree, monkeypatch, capsys, tool, command
 @pytest.mark.parametrize("end", ["-Recurse 'full", "`\n -Recurse `\n 'full"])
 def test_unclosed_quote_is_denied(tree, monkeypatch, capsys, tool, name, end):
     reason = tool_reason(tree, monkeypatch, capsys, tool, f"{name} {end}")
-    if name == "rm":
+    if tool == "Bash" and name == "rm":
         assert reason.startswith("Stopped because the command could not be parsed")
-        assert reason.endswith(hook.HOW_TO if tool == "Bash" else POWERSHELL_HOW_TO)
-    elif name == "remove-item" and "`" not in end:
-        assert reason.endswith(POWERSHELL_HOW_TO if tool == "PowerShell" else hook.HOW_TO)
+        assert reason.endswith(hook.HOW_TO)
     else:
         assert reason == UNPARSED
 
@@ -941,6 +942,7 @@ RM_DENIED = [
     "rm -r full\\sub",
     'rm -r "full\\sub\\"; echo "deleted full\\sub\\"',
     "Set-Location full; rm -r sub",
+    "Set-Location -Path 'ful*'; rm -Recurse sub",
     "(Set-Location full); rm -r sub",
     "cd full | Out-Null; rm -r sub",
     "if ($x) { cd full }; rm -r sub",
@@ -978,6 +980,25 @@ def test_paths_are_read_as_powershell_does(tree, monkeypatch, capsys, tool, comm
     reason = tool_reason(tree, monkeypatch, capsys, tool, command)
     assert reason.startswith("Cannot delete a non-empty directory")
     assert reason.endswith(POWERSHELL_HOW_TO)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+@pytest.mark.parametrize("name", ["rm", "Remove-Item"])
+def test_root_is_denied_in_an_unknown_directory(
+    tree, monkeypatch, capsys, tool, name
+):
+    command = f"Set-Location $other; {name} -Recurse \\\nls"
+    assert tool_reason(tree, monkeypatch, capsys, tool, command)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Drives exist only on Windows")
+@pytest.mark.parametrize("tool", TOOLS)
+def test_root_of_an_unknown_drive_is_denied(tree, monkeypatch, capsys, tool):
+    command = "Set-Location $other; Remove-Item -Recurse \\nonexistent"
+    reason = tool_reason(tree, monkeypatch, capsys, tool, command)
+    assert reason.startswith("The working directory is unknown (\\nonexistent).")
+    command = command.replace("$other", "empty")
+    assert tool_reason(tree, monkeypatch, capsys, tool, command) == ""
 
 
 @pytest.mark.parametrize("tool", TOOLS)
@@ -1113,6 +1134,18 @@ def test_both_readings_share_one_decision(session):
     session.monkeypatch.setattr(hook.SessionFolders, "_check", check)
     assert session.run(tool_input={"command": "rm -r tmp/x"}) == ""
     assert len(checked) == 1
+
+
+def test_decision_is_not_shared_with_a_folder_behind_a_link(session):
+    kept = make_folder(session.base / "data" / "x")
+    (session.base / "data" / "child").mkdir()
+    make_link(session.worktree / "tmp" / "link", session.base / "data" / "child")
+    folders = hook.SessionFolders(str(session.claude_log))
+    assert folders.allows(str(session.folder))
+    # The system decides whether `..` follows the link, so ask for its real path.
+    path = os.path.join(str(session.worktree), "tmp", "link", "..", "x")
+    is_kept = os.path.realpath(path) == os.path.realpath(kept)
+    assert folders.allows(path) == (not is_kept)
 
 
 def crash(*args: object) -> None:
