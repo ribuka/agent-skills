@@ -726,7 +726,7 @@ def check_command(
                     check_shell(inner, cwd, found.heredocs, checks)
             continue
         for index in re.findall(SUBST_MARKER, word):
-            if checks.exact and int(index) >= len(found.substitutions):
+            if int(index) >= len(found.substitutions):
                 continue  # From the text around a `bash -c`, and checked with it.
             check_shell(
                 found.substitutions[int(index)], cwd, found.heredocs, checks

@@ -988,26 +988,39 @@ def test_allowed_with_line_continuations(
         ("if ($x) {rm -r full}", "full"),
         ("Set-Location full; rm -r sub", "sub"),
         ("cd full | Out-Null; rm -r sub", "sub"),
-        ("(cd full); Write-Host ok; rm -r sub", "sub"),
+        ("(cd full); rm -r sub", "sub"),
+        ("cd full | cat; rm -r sub", "sub"),
+        ('rm -r "full\\sub\\"; echo "deleted full\\sub\\"', "full/sub/"),
+        ('rm -r "full\\"', "full/"),
+        ("(cd $x); rm -r <tree>/full", "<tree>/full"),
         ("Set-Location full\\sub; rm -r ..\\sub", "../sub"),
     ],
 )
 def test_rm_in_powershell_is_denied(tree, monkeypatch, capsys, tool, command, word):
     reason = denial(run_as(monkeypatch, capsys, tree, tool, command))
     how_to = hook.HOW_TO if tool == "Bash" else hook.POWERSHELL_HOW_TO
+    word = word.replace("<tree>", tree.as_posix())
     assert reason == f"{full(word)} {how_to}"
+
+
+@pytest.mark.parametrize("move", ["Set-Location $x", "Pop-Location", "cd $x"])
+def test_rm_after_unknown_move_is_denied(tree, monkeypatch, capsys, move):
+    for tool in ("Bash", "PowerShell"):
+        command = f"{move}; rm -r nonexistent"
+        reason = denial(run_as(monkeypatch, capsys, tree, tool, command))
+        assert reason.startswith(unknown_cwd("nonexistent"))
 
 
 @pytest.mark.parametrize(
     "command",
     [
-        "(cd full && ls); rm -rf sub",
+        "(cd full && ls); rm -rf nonexistent",
         "(cd $unset_folder && ls); rm -rf nonexistent",
-        "cd full | cat; rm -rf sub",
-        "(cd full && ls); rm -rf sub; echo 'Remove-Item -Recurse'",
-        "(cd full && ls); rm -rf sub; pwsh -c 'Get-Item empty'",
+        "cd $unset_folder | cat; rm -rf <tree>/empty nonexistent",
+        "(cd empty && ls); rm -rf sub; printf '%s' '|' 'Out-Null'",
         'echo "say \\" Remove-Item -Recurse full"',
-        'echo "say \\" ; Remove-Item -Recurse full ; \\" now"',
+        'echo "say \\" rm -r full"',
+        'powershell -Command "\\$x=1; \\"a \\$(\\$x.Id)\\""; echo git rm',
         'echo "say \\"Remove-Item -Recurse full\\" now; or \\"rm -r full\\""',
     ],
 )
