@@ -27,11 +27,12 @@ def test_shipped_config_sets_every_key(config: ModuleType) -> None:
 
 def test_without_local_config_uses_config_conf(config: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "config.conf").write_text(
-        "SYNC_LOCAL_MAIN_AFTER_MERGE=false\nCI_REGISTRATION_TIMEOUT_SECONDS=42\n"
+        "SYNC_LOCAL_MAIN_AFTER_MERGE=false\nAUTO_RESTART=true\nCI_REGISTRATION_TIMEOUT_SECONDS=42\n"
         "UNATTENDED_TIMEOUT_SECONDS=60\nUNATTENDED_CLAUDE_PERMISSION_MODE=acceptEdits\n"
         "UNATTENDED_CODEX_SANDBOX=workspace-write\n", encoding="utf-8")
     assert config.read_config(tmp_path) == {
-        "SYNC_LOCAL_MAIN_AFTER_MERGE": False, "CI_REGISTRATION_TIMEOUT_SECONDS": 42,
+        "SYNC_LOCAL_MAIN_AFTER_MERGE": False, "AUTO_RESTART": True,
+        "CI_REGISTRATION_TIMEOUT_SECONDS": 42,
         "UNATTENDED_TIMEOUT_SECONDS": 60, "UNATTENDED_CLAUDE_PERMISSION_MODE": "acceptEdits",
         "UNATTENDED_CODEX_SANDBOX": "workspace-write"}
 
@@ -41,6 +42,12 @@ def test_shipped_unattended_defaults(config: ModuleType) -> None:
     assert values["UNATTENDED_TIMEOUT_SECONDS"] == 7200
     assert values["UNATTENDED_CLAUDE_PERMISSION_MODE"] == "bypassPermissions"
     assert values["UNATTENDED_CODEX_SANDBOX"] == "danger-full-access"
+
+
+def test_auto_restart_is_off_by_default_and_can_be_turned_on(config: ModuleType, tmp_path: Path) -> None:
+    assert config.read_config(SKILL_DIR)["AUTO_RESTART"] is False
+    (tmp_path / "config.local.conf").write_text("AUTO_RESTART=true\n", encoding="utf-8")
+    assert config.read_config(tmp_path)["AUTO_RESTART"] is True
 
 
 def test_local_config_overrides_one_key(config: ModuleType, tmp_path: Path) -> None:
@@ -58,6 +65,7 @@ def test_local_config_overrides_one_key(config: ModuleType, tmp_path: Path) -> N
     ("# c\nCI_REGISTRATION_TIMEOUT_SECONDS=\n", 2,
      "empty value for CI_REGISTRATION_TIMEOUT_SECONDS"),
     ("no equals sign\n", 1, "expected KEY=value"),
+    ("AUTO_RESTART=yes\n", 1, "AUTO_RESTART must be true or false"),
     ("UNATTENDED_TIMEOUT_SECONDS=0\n", 1, "UNATTENDED_TIMEOUT_SECONDS must be a positive integer"),
     ("UNATTENDED_CLAUDE_PERMISSION_MODE=foo\n", 1, "UNATTENDED_CLAUDE_PERMISSION_MODE must be one "
      "of acceptEdits | auto | bypassPermissions | dontAsk"),
@@ -74,7 +82,7 @@ def test_invalid_lines_name_file_and_line(config: ModuleType, tmp_path: Path, na
 
 def test_missing_key_in_config_conf_is_an_error(config: ModuleType, tmp_path: Path) -> None:
     (tmp_path / "config.conf").write_text("SYNC_LOCAL_MAIN_AFTER_MERGE=true\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="missing keys: CI_REGISTRATION_TIMEOUT_SECONDS"):
+    with pytest.raises(ValueError, match="missing keys: AUTO_RESTART, CI_REGISTRATION_TIMEOUT_SECONDS"):
         config.read_config(tmp_path)
 
 

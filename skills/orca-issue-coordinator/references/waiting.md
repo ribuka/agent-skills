@@ -72,7 +72,7 @@ ending every turn and right after every
 `worker-start`, merge, or reservation change. It holds:
 
 - Run ID, agent, absolute `<orca>` path, and the resolved worker settings,
-  including `QUOTA_CHECK`. On a resume, use these recorded values; do not
+  including `QUOTA_CHECK` and `AUTO_RESTART`. On a resume, use these recorded values; do not
   run `resolve_config.py` or read the config files again.
 - `coordinator-surface: <surface>` and `coordinator-id: <coordinator-id>`,
   first the values `check_preconditions.py` printed (`SKILL.md` step 0).
@@ -119,7 +119,7 @@ ending every turn and right after every
   ([Unfound terminal](unfound-terminal.md)), and the IDs
   of the messages already processed.
 - Per PR that reached the review limit ([Review limit reached](review-limit.md)):
-  `review-limit: #<pr> head=<full SHA> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
+  `review-limit: #<pr> head=<full SHA> diagnosis=<running <dispatch-id>|path> recommend=<value> answer=<pending|auto-restart|restart|merge|extra-review|stop> closed-pr=<n|none> new-task=<task-id|none>`,
   and for **Merge as is** its `outside-diff` must findings with their
   review comment URLs.
 - Pending CI: PR, head SHA, and absolute deadline.

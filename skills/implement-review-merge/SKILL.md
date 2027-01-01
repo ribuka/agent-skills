@@ -218,10 +218,11 @@ Use `review-findings` to decide whether to go back to step 2:
   run it again (step 6), do **not** merge and do not run it again. Report the
   situation and ask the user how to proceed, as **Asking the user** says (in
   worker mode, report it as a blocker).
-- Run a review beyond the limit only when the user (in worker mode, the
-  Coordinator's handoff) approved one extra review: add `--extra-review` to
-  the review script, once per approval. Never edit `pr-cross-review`'s
-  config file to raise the limit.
+- Run a review beyond the limit only when the user asked for one in their own
+  words (in worker mode, when the Coordinator's handoff says so): add
+  `--extra-review` to the review script, once per request. Never offer or
+  suggest one, and never edit `pr-cross-review`'s config file to raise the
+  limit.
 
 ### 8. Sync with the latest `main`
 

@@ -8,6 +8,10 @@ mean the same as in `SKILL.md`.
 
 Mark only confirmed merged Issues as complete. Report the
 outcome and PR for each Issue.
+For an Issue with `answer=auto-restart` in its PR's `review-limit:` line, also
+say that starting over was chosen without a question, and name the closed PR
+(`closed-pr=`, unless `none`). Unless its new PR was merged, state where the
+work stopped, whatever the stage, and why.
 List any open Issues outside the fixed set that you noticed during the
 Run as outside this Run's scope, with their numbers and titles.
 Collect each Issue handoff's `follow-up candidates:` (as saved in the

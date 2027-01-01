@@ -68,6 +68,11 @@ def test_doc_links_resolve_and_skill_md_links_every_situation_reference() -> Non
     assert {f"references/{name}" for name in SITUATION_REFERENCES} <= linked
 
 
+def test_review_limit_options_are_restart_merge_and_stop() -> None:
+    text = (SKILL_DIR / "references" / "review-limit.md").read_text(encoding="utf-8")
+    assert re.findall(r"^\| [^|]+ \| `([\w-]+)` \|$", text, re.M) == ["restart", "merge", "stop"]
+
+
 @pytest.mark.parametrize("prohibition", [
     "Never call `AskUserQuestion`, `request_user_input_async`, or another input UI yourself.",
     "do not rerun the start until you have read [Start failures](references/start-failures.md)",

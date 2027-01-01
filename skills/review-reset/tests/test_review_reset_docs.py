@@ -43,13 +43,16 @@ def test_callers_use_only_defined_modes_and_recommendations() -> None:
     skill = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     modes = set(re.findall(r"^\| `(\w+) <pr>`", skill, re.M))
     assert modes == {"midway", "limit", "prepare"}
+    limit = re.findall(r"^\d\. `([\w-]+)`:", skill.split("\n`limit`:", 1)[1].split("\n`midway`:", 1)[0], re.M)
+    assert limit == ["restart", "merge", "stop"]
     for caller in CALLERS:
         text = "\n".join(path.read_text(encoding="utf-8")
                          for path in sorted((SKILLS_ROOT / caller).rglob("*.md")))
         used = set(re.findall(r"`(\w+) <pr>`", text))
         assert used and used <= modes, (caller, used)
-        for value in ("restart", "merge", "extra-review", "stop"):
-            assert f"`{value}`" in text and f"`{value}`" in skill, (caller, value)
+        # The rows of the caller's option table, e.g. "| 止める | `stop` |".
+        offered = re.findall(r"^ *\| [^|]+ \| `(restart|merge|extra-review|stop)` \|", text, re.M)
+        assert offered == limit, caller
 
 
 def test_every_midway_recommendation_is_handled_by_the_implementer() -> None:

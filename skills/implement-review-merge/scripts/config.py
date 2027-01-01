@@ -11,7 +11,8 @@ file and line.
 from pathlib import Path
 
 CONFIG_FILES = ("config.conf", "config.local.conf")
-CONFIG_KEYS = ("SYNC_LOCAL_MAIN_AFTER_MERGE", "CI_REGISTRATION_TIMEOUT_SECONDS",
+BOOLEAN_KEYS = ("SYNC_LOCAL_MAIN_AFTER_MERGE", "AUTO_RESTART")
+CONFIG_KEYS = (*BOOLEAN_KEYS, "CI_REGISTRATION_TIMEOUT_SECONDS",
                "UNATTENDED_TIMEOUT_SECONDS", "UNATTENDED_CLAUDE_PERMISSION_MODE",
                "UNATTENDED_CODEX_SANDBOX")
 CHOICE_KEYS = {
@@ -42,7 +43,7 @@ def read_config_file(path: Path) -> dict[str, bool | int | str]:
             raise ValueError(f"{where}: duplicate key: {key}")
         if not value:
             raise ValueError(f"{where}: empty value for {key}")
-        if key == "SYNC_LOCAL_MAIN_AFTER_MERGE":
+        if key in BOOLEAN_KEYS:
             if value not in {"true", "false"}:
                 raise ValueError(f"{where}: {key} must be true or false")
             values[key] = value == "true"

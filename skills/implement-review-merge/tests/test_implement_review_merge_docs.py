@@ -573,8 +573,8 @@ def test_decisions_without_an_issue_can_decline_only_what_midway_diagnosis_wrote
 def test_review_limit_question_always_has_every_option_and_one_recommendation() -> None:
     limit = _section(STANDALONE_MD.read_text(encoding="utf-8"), "Review limit reached")
     values = re.findall(r"^ +\| [^|]+ \| `([\w-]+)` \|", limit, re.M)
-    assert values == ["restart", "merge", "extra-review", "stop"]
-    for phrase in ("starting with the `review-diagnosis:` line", "Always offer all four options",
+    assert values == ["restart", "merge", "stop"]
+    for phrase in ("starting with the `review-diagnosis:` line", "Always offer all three options",
                    "never a second recommendation"):
         assert phrase in _flat(limit), phrase
 
