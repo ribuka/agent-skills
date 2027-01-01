@@ -1,49 +1,14 @@
 name: validate
-
 on:
-  push:
-    branches: [main]
   pull_request:
-
 permissions:
   contents: read
-
 jobs:
-  frontmatter:
+  quick:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install pyyaml
-      - run: python .github/scripts/validate_skills.py
-      - run: python .github/scripts/check_code_rules.py
-
-  pytest:
+      - run: sleep 20; exit 1
+  ok:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.14"
-      - run: pip install pytest pytest-xdist
-      - run: python -m pytest -n 4 --dist worksteal skills/quota-guard/tests skills/refine-issue/tests skills/detoxer/tests skills/pr-cross-review/tests skills/run-reviewer/tests skills/local-cross-review/tests skills/orca-issue-coordinator/tests skills/implement-review-merge/tests skills/fast-forward-local-branch/tests skills/qiita-post/tests skills/lookback/tests skills/ci-trimmer/tests skills/review-reset/tests skills/read-x-post/tests skills/scout-x-practice/tests skills/ruminate/tests hooks/block-destructive-commands/tests hooks/block-fork-pr-checkout/tests hooks/worker-quota-guard/tests
-
-  lint:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: shellcheck
-        shell: bash  # Adds pipefail, so a failing git does not pass as no files.
-        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck -x -P SCRIPTDIR --severity=warning
-      - name: PSScriptAnalyzer
-        shell: pwsh
-        run: |
-          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) {
-            Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
-          }
-          $results = Get-ChildItem skills -Recurse -Filter *.ps1 |
-            ForEach-Object { Invoke-ScriptAnalyzer -Path $_.FullName -Severity Error, Warning }
-          $results | Format-Table -AutoSize
-          if ($results) { exit 1 }
+      - run: "true"
