@@ -710,8 +710,8 @@ def test_time_limit_covers_one_run(session, seconds, allowed, denied):
     now = [0.0]
     real = hook.SessionFolders._check
 
-    def check(self, path: str) -> bool:
-        allowed = real(self, path)
+    def check(self, path: str, links: bool) -> bool:
+        allowed = real(self, path, links)
         now[0] += seconds
         return allowed
 
