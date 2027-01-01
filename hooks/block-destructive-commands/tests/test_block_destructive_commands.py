@@ -1206,11 +1206,14 @@ def test_bracketed_exclamation_mark_is_literal(
         "printf 'rm \\\\\\n  -rf full' > s.sh; bash -c \"$(cat s.sh)\"",
         "printf 'git reset --hard' > s.sh; bash -lc \"cd . && $(cat s.sh)\"",
         "cat > s.sh <<'EOF'\nrm -rf full\nEOF\nsh -c \"`cat s.sh`\"",
+        "printf 'rm -rf full' > s.sh; bash -c \"bash -c '$(cat s.sh)'\"",
+        "printf 'rm -rf full' > s.sh; bash -c \"eval '$(cat s.sh)'\"",
+        "printf 'rm -rf full' > s.sh; bash -c \"X=1 sudo $(cat s.sh)\"",
     ],
 )
 def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, command):
     reason = tool_reason(tree, monkeypatch, capsys, "Bash", command)
-    assert reason.startswith("Cannot check the commands that ")
+    assert reason.startswith("Cannot check what ")
 
 
 @pytest.mark.parametrize(
@@ -1218,6 +1221,8 @@ def test_shell_running_unknown_commands_is_denied(tree, monkeypatch, capsys, com
     [
         'bash -c "echo $(date)"',
         "git status; bash -c 'echo $(date)'",
+        'git status; bash -c "echo $(date)"',
+        'git status; bash -lc "X=$(date) ls && cd \'$(pwd)\' # $(date)"',
         'git status; bash s.sh "$(date)"',
         'git status; powershell -Command "ls \'$(cygpath -w x)\'"',
     ],
