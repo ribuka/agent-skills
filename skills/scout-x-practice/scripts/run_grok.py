@@ -1,12 +1,17 @@
-"""Collect recent X posts about using AI coding agents with the local Grok CLI.
+"""Collect recent X posts about using AI coding agents, or a topic, with the local Grok CLI.
 
     run_grok.py [--plan] [--keep-log]
+    run_grok.py --estimate --topic "<phrase>"... [--days <days>] [--plan] [--keep-log]
+    run_grok.py --topic "<phrase>"... --days <days> [--plan] [--keep-log]
 
 Builds complete search queries from queries.conf (time range and limit filled
-in), has Grok run them unchanged, and reads the post IDs and provisional marks
-that Grok lists. Searches that came back full are repeated once, in a second,
+in), or with --topic from topic-queries.conf, has Grok run them unchanged, and
+reads the post IDs and provisional marks that Grok lists. Searches that came back full are repeated once, in a second,
 short Grok run that ends in the middle of the time they did not see. Post times are computed from the IDs, so
 duplicates and posts outside the window are dropped here, not by Grok.
+
+--estimate instead searches once per phrase for the newest posts, and computes
+from their times how many posts a day there are.
 
 Settings come from config.conf, overridden per key by config.local.conf
 (git-ignored, optional). Grok runs in a new empty directory outside any
@@ -15,8 +20,8 @@ cannot make it read or send local files. API keys are removed from its
 environment, so a run never falls back to pay-per-use.
 
 The output is described in SKILL.md. Exit 0: posts were collected. Exit 1: the
-Grok run failed (`run-failure:` on stdout). Exit 2: invalid settings or queries
-(`error:` on stderr); Grok was not started.
+Grok run failed (`run-failure:` on stdout). Exit 2: invalid settings, queries, or
+arguments (`error:` on stderr); Grok was not started.
 """
 
 from __future__ import annotations
@@ -33,18 +38,34 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+import unicodedata
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 SETUP_GUIDE = "references/grok-setup.md"
 PROMPT_TEMPLATE = "references/search-prompt.md"
 CONFIG_FILES = ("config.conf", "config.local.conf")
+QUERIES = "queries.conf"
+TOPIC_QUERIES = "topic-queries.conf"
 # Smallest allowed value of each integer setting.
 INTEGER_KEYS = {"PICK_COUNT": 1, "MAX_COMMENTARY": 0, "MAX_PROPOSALS": 0, "WINDOW_HOURS": 1,
                 "EXTRA_SEARCHES": 0, "TIMEOUT_SECONDS": 1}
 EFFORTS = ("low", "medium", "high", "xhigh")
 CONFIG_KEYS = (*INTEGER_KEYS, "GROK_MODEL", "GROK_EFFORT", "ISSUE_LABEL")
+
+MAX_TOPICS = 3  # phrases per run
+MAX_TOPIC_CHARS = 60
+MAX_DAYS = 365
+ESTIMATE_DAYS = 30  # days an estimate looks back without --days
+DAY_SECONDS = 86400
+MIN_ESTIMATE_SECONDS = 60  # shortest time an estimate divides by
+
+# The only parts of the instructions for Grok that differ with a topic.
+SUBJECT = "AI coding agents (Claude Code,\nCodex, Grok Build, Grok Bot, Orca, and similar)"
+TOPIC_SUBJECT = '"{topic}",\nand how they evaluate it from their own use'
+TOPIC_EVALUATION = (", or a\n  concrete evaluation from their own use: strengths, complaints, limits,\n"
+                    "  workarounds, or a comparison with other features")
 
 RESULT_LIMIT = 10  # the most posts one search returns
 # A search that hit its limit often lists a few posts less, so treat this many as full.
@@ -144,7 +165,39 @@ class Listing:
         return self.returned(number) >= FULL_FROM
 
 
-# --- settings and queries ----------------------------------------------------
+# --- arguments, settings, and queries -----------------------------------------
+
+def topic_options(options: argparse.Namespace) -> tuple[list[str], int]:
+    """Return the phrases and the days to search, or ([], 0) without a topic.
+
+    Raise ConfigError for a value or combination that is not allowed.
+    """
+    topics = [topic.strip() for topic in options.topic]
+    if not topics:
+        for name in ("estimate", "days"):
+            if getattr(options, name) not in (False, None):
+                raise ConfigError(f"--{name} needs --topic")
+        return [], 0
+    if len(topics) > MAX_TOPICS:
+        raise ConfigError(f"--topic given {len(topics)} times; at most {MAX_TOPICS} are allowed")
+    for topic in topics:
+        if not 1 <= len(topic) <= MAX_TOPIC_CHARS:
+            raise ConfigError(f"--topic {topic!r} is not 1 to {MAX_TOPIC_CHARS} characters long")
+        # Zl and Zp are the line breaks that are not control characters (Cc).
+        if any(char in '"{}' or unicodedata.category(char) in ("Cc", "Zl", "Zp") for char in topic):
+            raise ConfigError(f"--topic {topic!r} contains a double quote, a brace, "
+                              "or a control character")
+    if len({topic.casefold() for topic in topics}) < len(topics):
+        raise ConfigError("--topic given twice with the same phrase (upper and lower case "
+                          "are the same)")
+    if options.days is None:
+        if not options.estimate:
+            raise ConfigError("--topic needs --days (only --estimate can go without it)")
+        return topics, ESTIMATE_DAYS
+    if not re.fullmatch(r"[0-9]{1,3}", options.days) or not 1 <= int(options.days) <= MAX_DAYS:
+        raise ConfigError(f"--days {options.days!r} is not an integer from 1 to {MAX_DAYS}")
+    return topics, int(options.days)
+
 
 def read_text(path: Path) -> str:
     """Return the file's text, or raise ConfigError."""
@@ -215,13 +268,22 @@ def check_keyword_query(query: str, where: str) -> None:
         raise ConfigError(f"{where}: the script adds the time range; remove the time operator")
 
 
-def build_searches(path: Path, start: int, end: int) -> list[Search]:
-    """Return the searches of queries.conf for the window from start to end (Unix seconds)."""
-    names: dict[str, str] = {}
+def build_searches(path: Path, start: int, end: int, topics: Sequence[str] = ()) -> list[Search]:
+    """Return the searches of a query file for the window from start to end (Unix seconds).
+
+    With topics, {TOPIC} stands for any of the phrases and {TOPIC_TEXT} for the first one.
+    """
+    given: dict[str, str] = {}
+    if topics:
+        given = {"TOPIC": "(" + " OR ".join(f'"{topic}"' for topic in topics) + ")",
+                 "TOPIC_TEXT": topics[0]}
+    names = dict(given)
     searches: list[Search] = []
     for where, line in config_lines(path):
         definition = DEFINITION.fullmatch(line)
         if definition:
+            if definition[1] in given:
+                raise ConfigError(f"{where}: {definition[1]} is set by the script")
             names[definition[1]] = definition[2]
             continue
         parts = [part.strip() for part in line.split("|", 3)]
@@ -250,6 +312,20 @@ def build_searches(path: Path, start: int, end: int) -> list[Search]:
     if not searches:
         raise ConfigError(f"{path}: no queries")
     return searches
+
+
+def estimate_searches(topics: Sequence[str], start: int, end: int) -> list[Search]:
+    """Return one search per phrase for its newest posts."""
+    return [Search(number=number, name=f"estimate-{number}", mode="Latest",
+                   query=f'"{topic}" -filter:replies', since=start, until=end)
+            for number, topic in enumerate(topics, 1)]
+
+
+def fill_subject(template: str, topics: Sequence[str]) -> str:
+    """Return the instructions for Grok with what to collect filled in."""
+    subject = TOPIC_SUBJECT.format(topic=topics[0]) if topics else SUBJECT
+    return (template.replace("{SUBJECT}", subject)
+            .replace("{EVALUATION}", TOPIC_EVALUATION if topics else ""))
 
 
 def build_prompt(template: str, searches: list[Search]) -> str:
@@ -474,6 +550,58 @@ def iso(moment: float) -> str:
     return datetime.datetime.fromtimestamp(moment, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
 
 
+def run_lines(searches: list[Search], listing: Listing, results: list[RunResult]) -> list[str]:
+    """Return the output lines that say how far the runs did what they were given."""
+    calls = [call for result in results for call in result.calls]
+    changed, others = compare_calls(searches, calls)
+    lines = [f"queries: given={len(searches)} run={len(calls)} "
+             f"unchanged={len(searches) - len(changed)}"]
+    lines += [f"query-not-run-as-given: {search.number}" for search in changed]
+    lines += [f"query-not-given: {one_line(call)}" for call in others]
+    for search in searches:
+        number = search.number
+        listed_here = len(listing.posts.get(number, {}))
+        if number not in listing.counts and not listed_here:
+            lines.append(f"warning: Grok listed nothing for search {number}")
+        elif number in listing.counts and listing.counts[number] != listed_here:
+            lines.append(f"warning: search {number} returned {listing.counts[number]} posts "
+                         f"but {listed_here} were listed")
+    lines += [f"warning: {result.excess}" for result in results if result.excess]
+    if any(result.compacted for result in results):
+        lines.append("warning: Grok compacted its context; the list may be incomplete")
+    return lines
+
+
+def read_lines(posts: list[int]) -> list[str]:
+    """Return the posts to read, one line per read-x-post call."""
+    return ["read: " + " ".join(map(str, posts[index:index + READ_BATCH]))
+            for index in range(0, len(posts), READ_BATCH)]
+
+
+def estimate_report(topics: list[str], searches: list[Search], listing: Listing,
+                    results: list[RunResult], start: int, end: int) -> list[str]:
+    """Return the output lines for an estimate, with the posts a day of each phrase."""
+    lines = run_lines(searches, listing, results)
+    found: set[int] = set()
+    for topic, search in zip(topics, searches):
+        inside = sorted(post for post in listing.posts.get(search.number, {})
+                        if start <= post_time(post) <= end)
+        found.update(inside)
+        full = listing.full(search.number)
+        seconds: float = end - start
+        if full and inside:
+            # A full search saw nothing older than its oldest post.
+            seconds = max(end - post_time(inside[0]), MIN_ESTIMATE_SECONDS)
+        per_day = ("unknown" if full and not inside
+                   else f"{len(inside) * DAY_SECONDS / seconds:.1f}")
+        oldest = iso(post_time(inside[0])) if inside else "none"
+        lines.append(f"estimate: {search.number} returned={len(inside)} per-day={per_day} "
+                     f'oldest={oldest} seen={"part" if full else "all"} "{topic}"')
+        if inside:
+            lines.append(f"estimate-posts: {search.number} " + " ".join(map(str, inside)))
+    return lines + read_lines(sorted(found))
+
+
 def report(searches: list[Search], listing: Listing, results: list[RunResult],
            start: int, end: int) -> list[str]:
     """Return the output lines for the collected posts."""
@@ -498,23 +626,7 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
                      f"{iso(search.since)}..{iso(search.until)} "
                      f"returned={listing.returned(search.number)} candidates={len(own)} "
                      f"oldest={iso(oldest) if oldest else 'none'} {flag}")
-    calls = [call for result in results for call in result.calls]
-    changed, others = compare_calls(searches, calls)
-    lines.append(f"queries: given={len(searches)} run={len(calls)} "
-                 f"unchanged={len(searches) - len(changed)}")
-    lines += [f"query-not-run-as-given: {search.number}" for search in changed]
-    lines += [f"query-not-given: {one_line(call)}" for call in others]
-    for search in searches:
-        number = search.number
-        listed_here = len(listing.posts.get(number, {}))
-        if number not in listing.counts and not listed_here:
-            lines.append(f"warning: Grok listed nothing for search {number}")
-        elif number in listing.counts and listing.counts[number] != listed_here:
-            lines.append(f"warning: search {number} returned {listing.counts[number]} posts "
-                         f"but {listed_here} were listed")
-    lines += [f"warning: {result.excess}" for result in results if result.excess]
-    if any(result.compacted for result in results):
-        lines.append("warning: Grok compacted its context; the list may be incomplete")
+    lines += run_lines(searches, listing, results)
     lines.append(f"posts: listed={listed} duplicates={listed - len(found)} "
                  f"outside-window={len(found) - len(inside)} candidates={len(kept)} "
                  f"out-of-scope={len(inside) - len(kept)}")
@@ -522,8 +634,7 @@ def report(searches: list[Search], listing: Listing, results: list[RunResult],
         numbers = ",".join(str(number) for number in sorted(found[post]))
         lines.append(f"candidate: {post} {iso(post_time(post))} {MARKS[marks[post]]} "
                      f"searches={numbers}")
-    for index in range(0, len(kept), READ_BATCH):
-        lines.append("read: " + " ".join(map(str, kept[index:index + READ_BATCH])))
+    lines += read_lines(kept)
     dropped = spread([post for post in inside if marks[post] == "X"], SAMPLE_SIZE)
     if dropped:
         lines.append("sample: " + " ".join(map(str, dropped)))
@@ -540,8 +651,9 @@ def failure_lines(error: RunError) -> list[str]:
 
 
 def collect(searches: list[Search], template: str, config: dict[str, str],
-            work_dir: Path) -> tuple[list[Search], Listing, list[RunResult], list[str]]:
-    """Run the searches, then the extra ones; return everything found and warnings."""
+            work_dir: Path,
+            repeat: bool) -> tuple[list[Search], Listing, list[RunResult], list[str]]:
+    """Run the searches, then (with repeat) the extra ones; return everything found and warnings."""
     deadline = time.monotonic() + int(config["TIMEOUT_SECONDS"])
     command = [*find_grok(), "-m", config["GROK_MODEL"],
                "--reasoning-effort", config["GROK_EFFORT"]]
@@ -550,6 +662,8 @@ def collect(searches: list[Search], template: str, config: dict[str, str],
     listing = parse_listing(first.text)
     if not listing.posts and not listing.counts:
         raise RunError("bad-output", "Grok ran the searches but listed no posts")
+    if not repeat:
+        return searches, listing, [first], []
     if first.excess:
         return searches, listing, [first], [
             "warning: no extra searches were run, because the first run made too many"]
@@ -580,13 +694,25 @@ def main(arguments: list[str] | None = None) -> int:
                         help="print the instructions for Grok and exit without running it")
     parser.add_argument("--keep-log", action="store_true",
                         help="keep the raw output of Grok also after a successful run")
+    parser.add_argument("--topic", action="append", default=[], metavar="PHRASE",
+                        help="collect posts about this phrase instead of coding agents "
+                             f"(1 to {MAX_TOPICS} times)")
+    parser.add_argument("--days", help=f"with --topic: how many days back to search, 1 to {MAX_DAYS}")
+    parser.add_argument("--estimate", action="store_true",
+                        help="with --topic: only estimate the posts a day of each phrase "
+                             f"(--days is {ESTIMATE_DAYS} when left out)")
     options = parser.parse_args(arguments)
     try:
+        topics, days = topic_options(options)
         config = load_config(SKILL_DIR)
         end = int(time.time())
-        start = end - int(config["WINDOW_HOURS"]) * 3600
-        searches = build_searches(SKILL_DIR / "queries.conf", start, end)
-        template = read_text(SKILL_DIR / PROMPT_TEMPLATE)
+        start = end - (days * DAY_SECONDS if topics else int(config["WINDOW_HOURS"]) * 3600)
+        if options.estimate:
+            searches = estimate_searches(topics, start, end)
+        else:
+            searches = build_searches(SKILL_DIR / (TOPIC_QUERIES if topics else QUERIES),
+                                      start, end, topics)
+        template = fill_subject(read_text(SKILL_DIR / PROMPT_TEMPLATE), topics)
     except ConfigError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
@@ -597,10 +723,15 @@ def main(arguments: list[str] | None = None) -> int:
     work_dir = Path(tempfile.mkdtemp(prefix="scout-x-practice-"))
     keep = options.keep_log
     try:
-        searches, listing, results, warnings = collect(searches, template, config, work_dir)
+        searches, listing, results, warnings = collect(searches, template, config, work_dir,
+                                                       repeat=not options.estimate)
         lines = [f"{key}={value}" for key, value in config.items()]
         lines.append(f"window: {iso(start)}..{iso(end)}")
-        lines += warnings + report(searches, listing, results, start, end)
+        lines += warnings
+        if options.estimate:
+            lines += estimate_report(topics, searches, listing, results, start, end)
+        else:
+            lines += report(searches, listing, results, start, end)
         code = 0
     except RunError as error:
         lines, code = failure_lines(error), 1
