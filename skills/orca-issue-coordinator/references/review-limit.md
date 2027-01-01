@@ -7,8 +7,8 @@ reviews the user approved) and still has unresolved must findings, or has an
 
 The PR stays blocked until this ends. Never read the review bodies yourself:
 a new worker diagnoses the PR, so that neither this context nor the view of
-the worker that implemented it decides. Ask the user one question each time
-the limit is reached.
+the worker that implemented it decides. Each time the limit is reached, ask the
+user one question, unless **2. Question** says to start over without one.
 
 Start the workers below with `start_worker.py` (`SKILL.md` **Starting
 workers**), through the **Quota gate** (`SKILL.md` **Quota control**), within
@@ -44,15 +44,19 @@ says so. Ask only once a diagnosis is saved.
 When the PR's current head (`gh pr view <pr> --json headRefOid --jq .headRefOid`)
 is not `head=`, the diagnosis does not cover it: do not ask, and repeat **1. Diagnosis** for the new head.
 
+When the diagnosis says `recommend=restart` and the checkpoint's recorded
+settings have `AUTO_RESTART: true`, do not ask: tell the user that the PR is
+started over automatically, with the `review-diagnosis:` line, record
+`answer=auto-restart`, and follow **仕切り直す** below. Otherwise, ask.
+
 Ask as `SKILL.md` **Asking the user** says, with the whole diagnosis in the
-message. Give these four options, the one for the diagnosis's `recommend=`
+message. Give these three options, the one for the diagnosis's `recommend=`
 first as the recommendation:
 
 | Option | `recommend=` |
 |---|---|
 | 仕切り直す | `restart` |
 | そのままマージ | `merge` |
-| 1 回だけ追加レビュー | `extra-review` |
 | 止める | `stop` |
 
 - State in the option that choosing 仕切り直す approves rewriting the Issue,
@@ -61,6 +65,7 @@ first as the recommendation:
 - When the user replies with a question or an opinion instead of a choice,
   answer in prose and end the turn. Do not show the choices again (no second
   question chat); take the user's next message as the answer.
+- Never offer or suggest a review beyond the limit.
 - Go on with unrelated Tasks while the question waits.
 
 Record the answer in the `review-limit:` line, then follow it.
@@ -70,7 +75,8 @@ Record the answer in the `review-limit:` line, then follow it.
 ### 仕切り直す
 
 1. Start a reset worker. Its handoff names the repository and the PR, says
-   that the user chose to start over, gives the absolute path of the saved
+   that starting over is approved (by the user's answer, or with
+   `answer=auto-restart` by the user's setting), gives the absolute path of the saved
    diagnosis to read in full, and tells the worker to run the `review-reset`
    skill in its `prepare <pr>` mode and to put that skill's last
    `review-reset:` line in `worker_done`.
@@ -105,14 +111,15 @@ merging it without a further review. Record the diagnosis's `outside-diff` must
 findings in the checkpoint; [Run completion](run-completion.md) lists them
 under **起票候補**.
 
-### 1 回だけ追加レビュー
+### A review beyond the limit
 
-Record the approval in the checkpoint and start a fresh worker in the PR's
+Only when the user asked for it in their own words. Record the request as
+`answer=extra-review` and start a fresh worker in the PR's
 worktree for the phase that hit the limit. Its handoff states that the user
-approved exactly one extra review and tells it to run the review script with
+asked for exactly one extra review and tells it to run the review script with
 `--extra-review` (e.g.
 `bash ~/.agents/skills/pr-cross-review/scripts/run_review.sh <pr-number> --author <claude|codex> --extra-review`).
-Each further extra review needs a new approval.
+Each further extra review needs a new request.
 
 ### 止める
 

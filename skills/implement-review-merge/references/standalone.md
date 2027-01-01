@@ -111,7 +111,7 @@ a turn that ends with a question in prose looks finished.
 - Call the tool once per stop. Put everything you need to ask in that call.
 - Give 2–4 options, the recommended one first, the same as in the whole
   question. Never offer what this skill forbids (e.g. merging with `--admin`,
-  or raising the review limit in the settings).
+  a review beyond the limit, or raising the review limit in the settings).
 - If the tool is unavailable or the call fails, write the whole question as
   the final message and end the turn.
 
@@ -139,13 +139,18 @@ Standalone mode only; a worker reports the blocker and the Coordinator
 decides. This applies when the review count is at the limit (`<max>` plus any
 approved extra reviews) and must findings remain unresolved, or the head has
 changes that no review has seen, other than a step 8 sync without conflicts or
-with a **mechanical** resolution. Ask one question each time the limit is
-reached:
+with a **mechanical** resolution. Each time the limit is reached:
 
 1. Run the `review-reset` skill in its `limit <pr>` mode.
-2. Ask the user to choose, as **Asking the user** says, with its whole
-   diagnosis in the question, starting with the `review-diagnosis:` line.
-   Always offer all four options, the one for its `recommend=` first. When the
+2. Only when it says `recommend=restart`, read `AUTO_RESTART` (see
+   **Settings**) from `~/.agents/skills/implement-review-merge/config.conf` and
+   the `config.local.conf` beside it. When it is `true`, do not ask: tell the
+   user that you start over automatically, with the `review-diagnosis:` line,
+   and go to **Start over**. Any other value, or a file you cannot read, means
+   asking.
+3. Otherwise, ask the user one question, as **Asking the user** says, with the
+   whole diagnosis in it, starting with the `review-diagnosis:` line.
+   Always offer all three options, the one for its `recommend=` first. When the
    diagnosis rules one out, keep it and say why in its description. Recommend
    only the option for `recommend=`: if you see it differently, state the facts
    in the descriptions, never a second recommendation.
@@ -154,12 +159,15 @@ reached:
    |---|---|---|
    | 仕切り直す | `restart` | **Start over** below. Choosing it approves rewriting the Issue, closing the pull request, implementing it again, and merging that under the usual merge conditions. |
    | そのままマージ (**Merge as is**) | `merge` | Continue with steps 8–10. The approval covers only the current head, and a sync of it as step 10 says. |
-   | 1 回だけ追加レビュー | `extra-review` | Step 6 with `--extra-review`, once, then step 7. |
    | 止める | `stop` | Leave the pull request open and end with the report of step 10. |
+
+   When the user instead asks for another review in their own words, run step 6
+   with `--extra-review`, once, then step 7.
 
 **Start over:**
 
-1. In this session, run the `review-reset` skill in its `prepare <pr>` mode.
+1. In this session, run the `review-reset` skill in its `prepare <pr>` mode
+   (the user's choice, or `AUTO_RESTART`, approves it).
    On `review-reset: failed <reason>`, report it, stop, and ask how to proceed
    as **Asking the user** says.
 2. On `review-reset: ready issue=<n>[,<n>...] closed-pr=<pr>`, start a new
@@ -173,5 +181,6 @@ reached:
      name the worktree after the first and list all of them in the request.
    - Outside Orca:
      `uv run --no-project ~/.agents/skills/implement-review-merge/scripts/implement_issues.py --agent <claude|codex> --base <default-branch> --branch-prefix restart-<closed-pr> --detach --issues <n> [<n> ...]`.
-3. Report where the new session runs (the worktree name, or the `summary:`
-   path) with the final report, and end. Do not wait for that session.
+3. In the final report, name the closed pull request, the rewritten Issues,
+   and where the new session runs (the worktree name, or the `summary:` path),
+   and say when `AUTO_RESTART` started it. Then end. Do not wait for that session.

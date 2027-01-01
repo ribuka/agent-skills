@@ -1,6 +1,6 @@
 ---
 name: review-reset
-description: Diagnose why the cross-reviews of a GitHub pull request do not settle, recommend how to go on, and, after the user chose to start over, rewrite the issue and close the pull request so that it can be implemented again. Use when a pull request still has must findings after several cross-reviews or reached its review limit, or when asked e.g. "review-reset", "レビューが収まらない原因を診断して", "この PR を閉じて Issue からやり直して".
+description: Diagnose why the cross-reviews of a GitHub pull request do not settle, recommend how to go on, and, once starting over is approved, rewrite the issue and close the pull request so that it can be implemented again. Use when a pull request still has must findings after several cross-reviews or reached its review limit, or when asked e.g. "review-reset", "レビューが収まらない原因を診断して", "この PR を閉じて Issue からやり直して".
 disable-model-invocation: false
 ---
 
@@ -14,7 +14,7 @@ repository; `<pr>` is the pull request's number.
 |---|---|---|
 | `midway <pr>` | Must findings remain, and reviews are left | Nothing |
 | `limit <pr>` | The review limit is reached | Nothing |
-| `prepare <pr>` | Only after the user chose to start over | The issue and the pull request |
+| `prepare <pr>` | Only when starting over is approved (see `prepare`) | The issue and the pull request |
 
 Implementing the issue again is not part of this skill: the caller does it
 for the issues that `prepare` reports as `ready`.
@@ -83,9 +83,7 @@ findings are those of the latest review.
    line of the issue's `## Out of scope`, or is `outside-diff` or
    `unlikely-case`; and the commits after the latest review only fix findings
    and add no new mechanism.
-3. `extra-review`: every must finding is fixed or was declined that way, but
-   the commits after the latest review add a new mechanism.
-4. `stop`: none of the above.
+3. `stop`: none of the above.
 
 `midway`: the first of these, from the top, that holds.
 
@@ -114,12 +112,15 @@ Then:
   reviews.
 - (c) The recommendation and the reason. For `decide`, list every undecided
   point that came up in two or more reviews, as the question the issue has to
-  answer.
+  answer. For `stop`, name what keeps the pull request from being merged (the
+  findings left, and the changes no review has seen). For `limit`, never suggest
+  a review beyond the limit.
 - (d) Only when recommending `restart`: what to change in the issue.
 
 ## `prepare`: rewrite the issue and close the pull request
 
-Run it only after the user chose to start over. Ask nothing. Work from the
+Run it only when starting over is approved: the user chose it, or the caller
+says that a setting of the user approves it. Ask nothing. Work from the
 `limit` diagnosis of the pull request (given by the caller or already in this
 conversation; without one, make it first).
 
@@ -131,7 +132,7 @@ nothing and end with that line.
 1. Rewrite every issue the pull request closes with the `refine-issue` skill,
    as `#<issue> --no-interview`. If it closes none, create a new issue with
    the same skill, with the pull request's body as the request and
-   `--no-interview`. The user already approved the rewrite, so do not ask for
+   `--no-interview`. The rewrite is already approved, so do not ask for
    another approval before publishing. The result must have:
    - for every `issue-gap` point, the decided method and boundary;
    - under `## Out of scope`, what not to widen the change to, one item per

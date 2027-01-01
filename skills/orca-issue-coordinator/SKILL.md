@@ -105,7 +105,8 @@ Run once at the start, passing through any `--impl-model`, `--impl-effort`,
 `--merge-model`, `--merge-effort`, `--pre-dispatch-check`,
 `--pre-dispatch-check-model`, `--pre-dispatch-check-effort`,
 `--max-impl-workers`, `--max-merge-workers`,
-`--fresh-worker-context-tokens`, or `--quota-check` flags the user gave.
+`--fresh-worker-context-tokens`, `--quota-check`, or `--auto-restart` flags
+the user gave.
 If the user explicitly asks to run the Issues serially (one at a time), pass
 `--serial`:
 
@@ -123,6 +124,8 @@ workers running at once (`MAX_MERGE_WORKERS`), `serial: true|false` (the
 serial mode, set only by `--serial`), the
 `fresh-worker-context-tokens: <n>` resume threshold
 (`FRESH_WORKER_CONTEXT_TOKENS`, see **Quota control**), the
+`auto-restart: <true|false>` switch for starting over at the review limit
+without a question (`AUTO_RESTART`, see **Rules**), the
 `quota-check: <true|false>` switch of the Coordinator's own quota checks
 (`QUOTA_CHECK`, see **Quota control**), followed only when it is `true` by
 `quota-check-guide: <path>`, the file to read now, and each value's source
@@ -135,7 +138,8 @@ with the file and line. Configuration keys are
 `CLAUDE_MERGE_EFFORT`, `CLAUDE_PRE_DISPATCH_CHECK_MODEL`,
 `CLAUDE_PRE_DISPATCH_CHECK_EFFORT`, their `CODEX_` equivalents, and shared
 `MAX_IMPL_WORKERS`, `MAX_MERGE_WORKERS`, `FRESH_WORKER_CONTEXT_TOKENS`,
-`PRE_DISPATCH_CHECK`, and `QUOTA_CHECK` (both `true` or `false`).
+`PRE_DISPATCH_CHECK`, `QUOTA_CHECK`, and `AUTO_RESTART` (the last three
+`true` or `false`).
 Always pass `--agent <agent>` and the resolved model/effort on every
 `worker-start`. The two limits are independent: start an implementation worker
 (including a retry or fresh worker of that phase) only while fewer than
@@ -1004,13 +1008,14 @@ Follow [Waiting](references/waiting.md) in both Claude Code and Codex
     for it.
 - Never exceed the `pr-cross-review` per-PR review limit (`MAX_REVIEWS`),
   counting all phases and dispatches, except for extra reviews the user
-  approved (below). Track this across worker restarts and pass it in every
+  asked for in their own words; never offer or suggest one. Track this across worker restarts and pass it in every
   handoff.
 - **Review limit reached:** when a PR reached the limit (`MAX_REVIEWS` plus
   any approved extra reviews) and still has unresolved must findings, or
   has an **Unreviewed head**, block the PR and follow
   [Review limit reached](references/review-limit.md): a worker diagnoses the
-  PR, then the user chooses once how to go on.
+  PR, then the user chooses once how to go on, except that with
+  `AUTO_RESTART: true` a recommended restart starts without a question.
 - Never edit another skill's config file (e.g. to raise `MAX_REVIEWS`), and
   never tell a worker to do so.
 - If a worker reports that the reviewer's quota is exhausted
