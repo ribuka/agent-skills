@@ -17,6 +17,7 @@ import argparse
 import difflib
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -73,12 +74,12 @@ class Status:
     recorded: bytes | None = None
 
 
-def run_git(repo: Path, *args: str) -> tuple[int, bytes, str]:
+def run_git(repo: Path, *args: str, variables: dict[str, str] | None = None) -> tuple[int, bytes, str]:
     """Run git in the repository and return its exit code, stdout, and stderr."""
     git = shutil.which("git")
     if git is None:
         raise SyncError("git not found")
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", **(variables or {})}
     # Files instead of pipes: after a timeout, a child of git that is still
     # running would keep a pipe open and block the read.
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
@@ -92,9 +93,9 @@ def run_git(repo: Path, *args: str) -> tuple[int, bytes, str]:
         return code, out.read(), " ".join(err.read().decode("utf-8", "replace").split())
 
 
-def git(repo: Path, *args: str) -> bytes:
+def git(repo: Path, *args: str, variables: dict[str, str] | None = None) -> bytes:
     """Run git and return its stdout; raise SyncError when it fails."""
-    code, out, err = run_git(repo, *args)
+    code, out, err = run_git(repo, *args, variables=variables)
     if code != 0:
         raise SyncError(f"git {args[0]} failed in {repo} (exit {code}): {err}")
     return out
@@ -103,6 +104,17 @@ def git(repo: Path, *args: str) -> bytes:
 def git_line(repo: Path, *args: str) -> str:
     """Run git and return its stdout as one line of text."""
     return git(repo, *args).decode("utf-8", "surrogateescape").rstrip("\r\n")
+
+
+def fetch(repo: Path, refspec: str) -> None:
+    """Fetch from origin; ssh fails instead of asking for a passphrase or a host key."""
+    command = os.environ.get("GIT_SSH_COMMAND")
+    if not command:
+        command = run_git(repo, "config", "--get", "core.sshCommand")[1].decode("utf-8", "surrogateescape").strip()
+    if not command:
+        command = shlex.quote(os.environ.get("GIT_SSH") or "ssh")
+    command += " -batch" if "plink" in command.lower() else " -o BatchMode=yes"
+    git(repo, "fetch", "--quiet", "--no-tags", "origin", refspec, variables={"GIT_SSH_COMMAND": command})
 
 
 def read_folder(repo: Path, commit: str, folder: str) -> dict[str, bytes]:
@@ -138,7 +150,7 @@ def parse_copy(name: str, raw: bytes) -> Copy:
 
 def load_originals() -> Originals:
     """Fetch agent-skills and return the originals on origin/main."""
-    git(SOURCE_REPO, "fetch", "--quiet", "--no-tags", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    fetch(SOURCE_REPO, "+refs/heads/main:refs/remotes/origin/main")
     commit = git_line(SOURCE_REPO, "rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
     bodies = {name: to_lf(raw) for name, raw in read_folder(SOURCE_REPO, commit, ORIGINALS).items()}
     if not bodies:
@@ -227,7 +239,7 @@ def published_copies(repo: Path) -> dict[str, bytes]:
     code, _, err = run_git(repo, "config", "--get", "remote.origin.url")
     if code == 0:
         # HEAD on the remote is its default branch; refs/remotes/origin/HEAD may be missing.
-        git(repo, "fetch", "--quiet", "--no-tags", "origin", "HEAD")
+        fetch(repo, "HEAD")
         commit = git_line(repo, "rev-parse", "--verify", "FETCH_HEAD^{commit}")
     elif code == 1:
         code, out, err = run_git(repo, "rev-parse", "--verify", "--quiet", "HEAD^{commit}")
@@ -278,11 +290,28 @@ def check() -> int:
 # sync
 
 
-def working_copies(folder: Path) -> dict[str, bytes]:
-    """Return the copies in the working tree, by name."""
+def copies_folder(top: Path, originals: Originals) -> Path:
+    """Return the real folder of the copies; raise SyncError when a copy leads elsewhere.
+
+    Checked before any copy is read: a link could show a file from outside the
+    repository, or have one copy's update replace another file.
+    """
+    folder = (top / COPIES).resolve()
+    if not folder.is_relative_to(top):
+        raise SyncError(f"{COPIES}: {folder} is outside {top}")
+    for name in originals.bodies:
+        target = (folder / name).resolve()
+        if target != folder / name:
+            place = "another file" if target.is_relative_to(top) else f"outside {top}"
+            raise SyncError(f"{name}: is a link to {target}, {place}")
+    return folder
+
+
+def working_copies(folder: Path, originals: Originals) -> dict[str, bytes]:
+    """Return the copies in the working tree, by name; files without an original are not read."""
     if not folder.exists():
         return {}
-    return {path.name: path.read_bytes() for path in folder.iterdir()
+    return {path.name: path.read_bytes() if path.name in originals.bodies else b"" for path in folder.iterdir()
             if path.name.endswith(".md") and path.is_file()}
 
 
@@ -312,8 +341,9 @@ def write(path: Path, content: bytes) -> None:
     """Replace the file in one step, so that it is never left half-written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    file = temporary.open("xb")  # Outside the try: a file that was already there is not ours to delete.
     try:
-        with temporary.open("xb") as file:
+        with file:
             file.write(content)
         if path.exists():
             shutil.copymode(path, temporary)
@@ -344,9 +374,9 @@ def sync(repo: Path, overwrite: list[str], add: list[str]) -> int:
     """Update the copies in one working tree, or write nothing when one must be kept."""
     start = repo.parent if repo.is_file() else repo
     top = Path(git_line(start, "rev-parse", "--show-toplevel")).resolve()
-    folder = top / COPIES
     originals = load_originals()
-    copies = working_copies(folder)
+    folder = copies_folder(top, originals)
+    copies = working_copies(folder, originals)
     check_names(overwrite, add, copies, originals)
     statuses = judge_all(copies, originals)
 
@@ -358,10 +388,6 @@ def sync(repo: Path, overwrite: list[str], add: list[str]) -> int:
             results[name] = "overwritten"
         elif name in add:
             results[name] = "added"
-    targets = {name: (folder / name).resolve() for name in results}
-    for name, target in targets.items():
-        if not target.is_relative_to(top):
-            raise SyncError(f"{name}: {target} is outside {top}")
 
     print(f"latest: {originals.commit}")
     stopped = [name for name, status in statuses.items() if status.state in BLOCKED and name not in overwrite]
@@ -374,7 +400,7 @@ def sync(repo: Path, overwrite: list[str], add: list[str]) -> int:
         return 3
     for name, status in statuses.items():
         if name in results:
-            write(targets[name], render(name, status.copy, originals))
+            write(folder / name, render(name, status.copy, originals))
         print(f"{name}: {results.get(name, status.state)}")
     return 0
 

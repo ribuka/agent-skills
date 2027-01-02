@@ -114,6 +114,15 @@ def _run(capsys: pytest.CaptureFixture[str], *args: object) -> tuple[int, list[s
     return code, capsys.readouterr().out.splitlines()
 
 
+def _expect_no_rewrite(capsys: pytest.CaptureFixture[str], repo: Path) -> None:
+    """Run sync again and check that it writes no file."""
+    times = {path: path.stat().st_mtime_ns for path in (repo / COPIES).iterdir()}
+    code, lines = _run(capsys, "sync", "--repo", repo)
+    assert code == 0
+    assert {line.split(": ")[1] for line in lines[1:]} <= {"up-to-date", "not-copied", "not-in-original"}
+    assert {path: path.stat().st_mtime_ns for path in (repo / COPIES).iterdir()} == times
+
+
 # The state of a file
 
 
@@ -169,10 +178,7 @@ def test_sync_updates_old_copies_and_keeps_their_layout(
     after = {f"{COPIES}/a.md": source.latest("a.md", blank, crlf), f"{COPIES}/b.md": source.latest("b.md", blank, crlf),
              f"{COPIES}/own.md": b"own\n"}
     assert _files(target) == after
-
-    times = {path: path.stat().st_mtime_ns for path in (target / COPIES).iterdir()}
-    assert _run(capsys, "sync", "--repo", target)[1][1:3] == ["a.md: up-to-date", "b.md: up-to-date"]
-    assert {path: path.stat().st_mtime_ns for path in (target / COPIES).iterdir()} == times
+    _expect_no_rewrite(capsys, target)
 
 
 @pytest.mark.parametrize("state", ["modified", "unknown", "no-source"])
@@ -213,6 +219,7 @@ def test_overwrite_applies_only_to_the_named_files(
     assert _files(target) == {f"{COPIES}/a.md": source.latest("a.md", blank=True, crlf=True),
                               f"{COPIES}/b.md": source.latest("b.md", crlf=True),
                               f"{COPIES}/c.md": source.latest("c.md")}
+    _expect_no_rewrite(capsys, target)
 
 
 def test_add_starts_a_repository_without_copies(
@@ -220,6 +227,7 @@ def test_add_starts_a_repository_without_copies(
     code, lines = _run(capsys, "sync", "--repo", target, "--add", "b.md")
     assert (code, lines[1:]) == (0, ["a.md: not-copied", "b.md: added", "c.md: not-copied"])
     assert _files(target) == {f"{COPIES}/b.md": source.latest("b.md")}
+    _expect_no_rewrite(capsys, target)
 
 
 @pytest.mark.parametrize("start", ["sub", "sub/file.txt"])
@@ -252,6 +260,15 @@ def test_a_failed_write_keeps_the_files_before_it(
     monkeypatch.undo()
     monkeypatch.setattr(sync_docs, "SOURCE_REPO", source.repo)
     assert _run(capsys, "sync", "--repo", target)[1][1:] == ["a.md: up-to-date", "b.md: not-copied", "c.md: updated"]
+
+
+def test_a_temporary_file_of_another_run_is_kept(
+        source: Source, target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    left = f".a.md.{os.getpid()}.tmp"
+    _place(target, {"a.md": source.copy("a.md"), left: b"left over\n"})
+    before = _files(target)
+    assert _run(capsys, "sync", "--repo", target)[0] == 1
+    assert _files(target) == before
 
 
 # The latest originals
@@ -301,6 +318,27 @@ def test_a_timeout_is_an_error(
     _expect_error(capsys, target, "timed out", "sync", "--repo", target)
 
 
+@pytest.mark.parametrize("place", ["environment", "config"])
+def test_ssh_does_not_ask_for_input(
+        source: Source, target: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
+        monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+    log = tmp_path / "ssh.log"
+    script = tmp_path / "ssh.py"
+    script.write_text(f"import sys\nwith open({log.as_posix()!r}, 'a') as log:\n"
+                      "    print(*sys.argv[1:], file=log)\nsys.exit(1)\n", encoding="utf-8")
+    command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" -i key'
+    monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
+    if place == "environment":
+        monkeypatch.setenv("GIT_SSH_COMMAND", command)
+    else:
+        _git(source.repo, "config", "core.sshCommand", command)
+    _git(source.repo, "remote", "set-url", "origin", "ssh://git@host.invalid/repo.git")
+    _place(target, {"a.md": source.copy("a.md")})
+    _expect_error(capsys, target, "git fetch failed", "sync", "--repo", target)
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert calls and all(call.startswith("-i key -o BatchMode=yes") for call in calls)
+
+
 def test_an_origin_main_without_originals_is_an_error(
         source: Source, target: Path, capsys: pytest.CaptureFixture[str]) -> None:
     shutil.rmtree(source.repo / "agent-docs")
@@ -335,22 +373,37 @@ def test_an_option_that_does_not_fit_its_file_is_an_error(
     _expect_error(capsys, target, pattern, "sync", "--repo", target, option, name)
 
 
-@pytest.mark.parametrize("linked", ["file", "folder"])
-def test_a_copy_that_leads_outside_the_working_tree_is_an_error(
-        source: Source, target: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: str) -> None:
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (outside / "a.md").write_bytes(source.copy("a.md"))
-    link = target / COPIES / "a.md" if linked == "file" else target / COPIES
-    link.parent.mkdir(parents=True)
+def _link(link: Path, to: Path) -> None:
+    link.parent.mkdir(parents=True, exist_ok=True)
     try:
-        link.symlink_to(outside / "a.md" if linked == "file" else outside, target_is_directory=linked == "folder")
+        link.symlink_to(to, target_is_directory=to.is_dir())
     except OSError as error:
         if os.environ.get("CI"):
             raise
         pytest.skip(f"cannot create a symbolic link: {error}")
-    _expect_error(capsys, target, "is outside", "sync", "--repo", target)
-    assert (outside / "a.md").read_bytes() == source.copy("a.md")
+
+
+@pytest.mark.parametrize("own_text", [False, True])
+@pytest.mark.parametrize("linked", ["file", "folder"])
+def test_a_copy_that_leads_outside_the_working_tree_is_an_error(
+        source: Source, target: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], linked: str,
+        own_text: bool) -> None:
+    content = b"private text\n" if own_text else source.copy("a.md")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "a.md").write_bytes(content)
+    _link(target / COPIES / "a.md" if linked == "file" else target / COPIES,
+          outside / "a.md" if linked == "file" else outside)
+    # One line of output: the text of the outside file is not shown in a diff.
+    _expect_error(capsys, target, "outside", "sync", "--repo", target)
+    assert (outside / "a.md").read_bytes() == content
+
+
+def test_a_copy_that_is_a_link_to_another_copy_is_an_error(
+        source: Source, target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _place(target, {"b.md": source.latest("b.md")})
+    _link(target / COPIES / "a.md", target / COPIES / "b.md")
+    _expect_error(capsys, target, "another file", "sync", "--repo", target, "--overwrite", "a.md")
 
 
 @pytest.mark.parametrize(("value", "pattern"), [("relative/path", "not an absolute path"),
