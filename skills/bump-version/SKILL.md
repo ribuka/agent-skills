@@ -45,9 +45,17 @@ version bump; do not run `pr-cross-review`.
 
 Merge the pull request once its required checks pass.
 
-- If the branch is behind `origin/main` or has conflicts, rebase onto
+- If the branch is behind `origin/main` or has conflicts, note the full SHA
+  you last pushed (`git rev-parse HEAD` while every commit is pushed; never
+  the remote's, which may include someone else's push), rebase onto
   `origin/main`, keep the diff limited to `VERSION`, and push with
-  `git push --force-with-lease` (never `--force`).
+  `git push --force-with-lease=<branch>:<noted SHA> origin <branch>` (never
+  `--force`, or `--force-with-lease` without the SHA). If you rebase again
+  before that push succeeded, keep the SHA you noted first.
+- If that push is rejected as `stale info`, someone else changed the branch on
+  the remote. Do **not** push again with only the SHA replaced, and do not
+  merge: run `git fetch origin <branch>`, report the new commits
+  (`git log <noted SHA>..FETCH_HEAD`) or the failed fetch, and ask the user.
 - If checks fail or the merge is blocked, do **not** merge; report what is
   blocking and ask the user.
 
