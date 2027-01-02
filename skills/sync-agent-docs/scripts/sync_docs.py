@@ -39,8 +39,10 @@ CHECK_WORKERS = 8
 
 SOURCE_PREFIX = b"<!-- source:"
 SOURCE_LINE = re.compile(rb"<!-- source: \S.*/agent-docs/([^/]+) @ ([0-9a-fA-F]{7,40}) -->")
+# Nothing that an operating system could read as more than a file name (`C:x.md`, `a\x.md`).
+ORIGINAL_NAME = re.compile(r"[A-Za-z0-9._-]+\.md")
 # An ssh option that allows questions, as in `-o BatchMode=no` or `-o "BatchMode no"`.
-SSH_ASKS = re.compile(r"""(batchmode\s*=?\s*["']?)(?:no|false)\b""", re.I)
+SSH_ASKS = re.compile(r"""(-o\s*["']?batchmode\s*=?\s*["']?)(?:no|false)\b""", re.I)
 BLOCKED = ("no-source", "unknown", "modified")
 OUTDATED = ("behind", "source-outdated")
 
@@ -151,6 +153,15 @@ def parse_copy(name: str, raw: bytes) -> Copy:
     return Copy(body[1:] if blank else body, True, match[2].decode() if named else None, blank, crlf)
 
 
+def check_original_names(names: list[str]) -> None:
+    """Raise SyncError when two names could lead to one file, or one leads out of its folder."""
+    for name in names:
+        if not ORIGINAL_NAME.fullmatch(name):
+            raise SyncError(f"{ORIGINALS}/{name}: the name may only have A-Z, a-z, 0-9, '.', '_', and '-'")
+    if len({name.lower() for name in names}) < len(names):
+        raise SyncError(f"{ORIGINALS}/: two names differ only in case: {', '.join(names)}")
+
+
 def load_originals() -> Originals:
     """Fetch agent-skills and return the originals on origin/main."""
     fetch(SOURCE_REPO, "+refs/heads/main:refs/remotes/origin/main")
@@ -158,6 +169,7 @@ def load_originals() -> Originals:
     bodies = {name: to_lf(raw) for name, raw in read_folder(SOURCE_REPO, commit, ORIGINALS).items()}
     if not bodies:
         raise SyncError(f"no {ORIGINALS}/*.md on origin/main of {SOURCE_REPO}")
+    check_original_names(list(bodies))
 
     def recorded(old: str, name: str) -> bytes | None:
         """Return the original at a recorded commit, or None when it cannot be read."""
@@ -304,10 +316,9 @@ def copies_folder(top: Path, originals: Originals) -> Path:
         raise SyncError(f"{COPIES}: {folder} is outside {top}")
     for name in originals.bodies:
         target = (folder / name).resolve()
-        # The parent too: a name committed elsewhere can be a whole path here (`C:\\x.md` on Windows).
-        if target != folder / name or target.parent != folder:
+        if target != folder / name:
             place = "another file" if target.is_relative_to(top) else f"outside {top}"
-            raise SyncError(f"{name}: leads to {target}, {place}")
+            raise SyncError(f"{name}: is a link to {target}, {place}")
     return folder
 
 
@@ -319,7 +330,8 @@ def working_copies(folder: Path, originals: Originals) -> dict[str, bytes]:
             if path.name.endswith(".md") and path.is_file()}
 
 
-def check_names(overwrite: list[str], add: list[str], copies: dict[str, bytes], originals: Originals) -> None:
+def check_names(overwrite: list[str], add: list[str], folder: Path, copies: dict[str, bytes],
+                originals: Originals) -> None:
     """Raise SyncError when an option names a file it cannot apply to."""
     if not copies and not add:
         raise SyncError(f"no copies in {COPIES}/; name the files to copy with --add")
@@ -329,8 +341,9 @@ def check_names(overwrite: list[str], add: list[str], copies: dict[str, bytes], 
                 raise SyncError(f"{option} {name}: not in the latest originals")
             if option == "--overwrite" and name not in copies:
                 raise SyncError(f"{option} {name}: there is no copy; use --add")
-            if option == "--add" and name in copies:
-                raise SyncError(f"{option} {name}: there is already a copy")
+            # The path, not only the name: on Windows, `Docs.md` is also there when `docs.md` is.
+            if option == "--add" and os.path.lexists(folder / name):
+                raise SyncError(f"{option} {name}: there is already something at {folder / name}")
 
 
 def render(name: str, copy: Copy | None, originals: Originals) -> bytes:
@@ -381,7 +394,7 @@ def sync(repo: Path, overwrite: list[str], add: list[str]) -> int:
     originals = load_originals()
     folder = copies_folder(top, originals)
     copies = working_copies(folder, originals)
-    check_names(overwrite, add, copies, originals)
+    check_names(overwrite, add, folder, copies, originals)
     statuses = judge_all(copies, originals)
 
     results: dict[str, str] = {}

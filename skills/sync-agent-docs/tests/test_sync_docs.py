@@ -323,6 +323,7 @@ def test_a_timeout_is_an_error(
     ("-o BatchMode=no", "-o BatchMode=yes -o BatchMode=yes"),
     ("-obatchmode=no -i key", "-obatchmode=yes -i key -o BatchMode=yes"),
     ("-o 'BatchMode no'", "-o BatchMode yes -o BatchMode=yes"),
+    ("-F 'work/BatchMode=no/config'", "-F work/BatchMode=no/config -o BatchMode=yes"),
 ])
 @pytest.mark.parametrize("place", ["environment", "config"])
 def test_ssh_does_not_ask_for_input(
@@ -370,7 +371,7 @@ def test_a_repository_without_copies_needs_add(
     ("--overwrite", "b.md", "there is no copy"),
     ("--overwrite", "own.md", "not in the latest originals"),
     ("--add", "x.md", "not in the latest originals"),
-    ("--add", "a.md", "there is already a copy"),
+    ("--add", "a.md", "there is already something"),
 ])
 def test_an_option_that_does_not_fit_its_file_is_an_error(
         source: Source, target: Path, capsys: pytest.CaptureFixture[str], option: str, name: str,
@@ -405,12 +406,26 @@ def test_a_copy_that_leads_outside_the_working_tree_is_an_error(
     assert (outside / "a.md").read_bytes() == content
 
 
-@pytest.mark.parametrize(("name", "place"), [("{tmp}/x.md", "outside"), ("../x.md", "another file")])
-def test_an_original_whose_name_is_a_path_is_an_error(target: Path, tmp_path: Path, name: str, place: str) -> None:
-    name = name.replace("{tmp}", str(tmp_path))
-    originals = sync_docs.Originals("1" * 40, {name: b"text\n"}, lambda commit, file: None)
-    with pytest.raises(sync_docs.SyncError, match=place):
-        sync_docs.copies_folder(target.resolve(), originals)
+@pytest.mark.parametrize("names", [["C:x.md"], ["C:\\x.md"], ["..\\x.md"], ["/x.md"], ["a.md:x.md"], ["a b.md"],
+                                   ["x.md", "X.md"]])
+def test_original_names_that_could_lead_to_another_file_are_an_error(names: list[str]) -> None:
+    with pytest.raises(sync_docs.SyncError):
+        sync_docs.check_original_names(names)
+
+
+def test_sync_stops_on_an_original_with_such_a_name(
+        source: Source, target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _commit(source.repo, {"agent-docs/a b.md": "text\n"}, push=True)
+    _place(target, {"a.md": source.copy("a.md")})
+    _expect_error(capsys, target, "the name may only have", "sync", "--repo", target)
+
+
+def test_add_does_not_replace_a_file_that_differs_only_in_case(
+        source: Source, target: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _place(target, {"A.md": b"own\n"})
+    if not (target / COPIES / "a.md").exists():
+        pytest.skip("the file system tells upper and lower case apart")
+    _expect_error(capsys, target, "there is already something", "sync", "--repo", target, "--add", "a.md")
 
 
 def test_a_copy_that_is_a_link_to_another_copy_is_an_error(
