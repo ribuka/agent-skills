@@ -240,7 +240,13 @@ Use `review-findings` to decide whether to go back to step 2:
 git fetch --prune origin
 ```
 
-- If the branch is behind `origin/main`, run `git rebase origin/main`.
+- If the branch is behind `origin/main`, note the full SHA you last pushed
+  (`git rev-parse HEAD` while every commit is pushed), then run
+  `git rebase origin/main`.
+  - Never take that SHA from the remote (`origin/<branch>`, `git ls-remote`,
+    the pull request's head): it may include someone else's push.
+  - If you rebase again before the push below succeeded, keep the SHA you
+    noted first.
 - If conflicts occur, read both sides and resolve them correctly.
 - If a conflict cannot be resolved safely, do **not** merge; ask the user as
   **Asking the user** says.
@@ -248,9 +254,22 @@ git fetch --prune origin
   since, do not run local tests: force-push and go to step 9's CI
   procedure; CI tests the synced head. Run the full suites before the push
   only after resolving conflicts or changing code after the rebase.
-- If the rebase rewrote history, push with `git push --force-with-lease`.
-  Never use `git push --force`. If you resolved conflicts, first run the
-  full suites once on the synced branch (step 9), then push.
+- If the rebase rewrote history, push with
+  `git push --force-with-lease=<branch>:<noted SHA> origin <branch>`. Never
+  use `git push --force`, or `--force-with-lease` without the SHA: after the
+  fetch above, it overwrites someone else's push. If you resolved conflicts,
+  first run the full suites once on the synced branch (step 9), then push.
+- If that push is rejected as `stale info`, someone else changed the branch on
+  the remote. Never push again with only the SHA replaced. Run
+  `git fetch origin <branch>` and read the new commits
+  (`git log <noted SHA>..FETCH_HEAD`):
+  - `git merge-base --is-ancestor <noted SHA> FETCH_HEAD` exits `0` (commits
+    were added): drop your unpushed rebase with
+    `git switch -C <branch> FETCH_HEAD`, and repeat steps 6–9 on that head,
+    noting its SHA anew.
+  - Otherwise (history was rewritten), or the fetch failed (e.g. the branch
+    was deleted): do **not** push or merge; ask the user as **Asking the
+    user** says (in worker mode, report it as a blocker).
 
 ### 9. Re-verify on the synced branch
 
