@@ -2,11 +2,15 @@
 
 Bold names that this file does not define are those of `SKILL.md`.
 
-1. Create a new directory for each target with `mktemp -d`, and save the time
-   when the target's deadline (**Start**) passes:
-   `echo $(($(date +%s) + <deadline in seconds>)) > <dir>/deadline`.
-2. Start the target as **Start** says, with its exit status saved:
-   `<target>; echo $? > <dir>/exit`.
+1. Create a new directory for each target with `mktemp -d`.
+2. Start the target as **Start** says, in one background call that also saves
+   the time when its deadline passes and, when it ends, its exit status. Give
+   the same deadline to the tool as its timeout:
+
+   ```bash
+   echo $(($(date +%s) + <deadline in seconds>)) > <dir>/deadline; <target>; echo $? > <dir>/exit
+   ```
+
 3. Wait in the foreground, with the Bash tool's `timeout` set to 600000:
 
    ```bash
