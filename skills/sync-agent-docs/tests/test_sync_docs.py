@@ -318,15 +318,21 @@ def test_a_timeout_is_an_error(
     _expect_error(capsys, target, "timed out", "sync", "--repo", target)
 
 
+@pytest.mark.parametrize(("options", "expected"), [
+    ("-i key", "-i key -o BatchMode=yes"),
+    ("-o BatchMode=no", "-o BatchMode=yes -o BatchMode=yes"),
+    ("-obatchmode=no -i key", "-obatchmode=yes -i key -o BatchMode=yes"),
+    ("-o 'BatchMode no'", "-o BatchMode yes -o BatchMode=yes"),
+])
 @pytest.mark.parametrize("place", ["environment", "config"])
 def test_ssh_does_not_ask_for_input(
         source: Source, target: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str],
-        monkeypatch: pytest.MonkeyPatch, place: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, place: str, options: str, expected: str) -> None:
     log = tmp_path / "ssh.log"
     script = tmp_path / "ssh.py"
     script.write_text(f"import sys\nwith open({log.as_posix()!r}, 'a') as log:\n"
                       "    print(*sys.argv[1:], file=log)\nsys.exit(1)\n", encoding="utf-8")
-    command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" -i key'
+    command = f'"{Path(sys.executable).as_posix()}" "{script.as_posix()}" {options}'
     monkeypatch.delenv("GIT_SSH_COMMAND", raising=False)
     if place == "environment":
         monkeypatch.setenv("GIT_SSH_COMMAND", command)
@@ -336,7 +342,7 @@ def test_ssh_does_not_ask_for_input(
     _place(target, {"a.md": source.copy("a.md")})
     _expect_error(capsys, target, "git fetch failed", "sync", "--repo", target)
     calls = log.read_text(encoding="utf-8").splitlines()
-    assert calls and all(call.startswith("-i key -o BatchMode=yes") for call in calls)
+    assert calls and all(call.startswith(expected) for call in calls)
 
 
 def test_an_origin_main_without_originals_is_an_error(
@@ -397,6 +403,14 @@ def test_a_copy_that_leads_outside_the_working_tree_is_an_error(
     # One line of output: the text of the outside file is not shown in a diff.
     _expect_error(capsys, target, "outside", "sync", "--repo", target)
     assert (outside / "a.md").read_bytes() == content
+
+
+@pytest.mark.parametrize(("name", "place"), [("{tmp}/x.md", "outside"), ("../x.md", "another file")])
+def test_an_original_whose_name_is_a_path_is_an_error(target: Path, tmp_path: Path, name: str, place: str) -> None:
+    name = name.replace("{tmp}", str(tmp_path))
+    originals = sync_docs.Originals("1" * 40, {name: b"text\n"}, lambda commit, file: None)
+    with pytest.raises(sync_docs.SyncError, match=place):
+        sync_docs.copies_folder(target.resolve(), originals)
 
 
 def test_a_copy_that_is_a_link_to_another_copy_is_an_error(

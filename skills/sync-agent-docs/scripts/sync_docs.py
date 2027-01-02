@@ -39,6 +39,8 @@ CHECK_WORKERS = 8
 
 SOURCE_PREFIX = b"<!-- source:"
 SOURCE_LINE = re.compile(rb"<!-- source: \S.*/agent-docs/([^/]+) @ ([0-9a-fA-F]{7,40}) -->")
+# An ssh option that allows questions, as in `-o BatchMode=no` or `-o "BatchMode no"`.
+SSH_ASKS = re.compile(r"""(batchmode\s*=?\s*["']?)(?:no|false)\b""", re.I)
 BLOCKED = ("no-source", "unknown", "modified")
 OUTDATED = ("behind", "source-outdated")
 
@@ -113,6 +115,7 @@ def fetch(repo: Path, refspec: str) -> None:
         command = run_git(repo, "config", "--get", "core.sshCommand")[1].decode("utf-8", "surrogateescape").strip()
     if not command:
         command = shlex.quote(os.environ.get("GIT_SSH") or "ssh")
+    command = SSH_ASKS.sub(r"\1yes", command)  # ssh uses the first value, so appending is not enough.
     command += " -batch" if "plink" in command.lower() else " -o BatchMode=yes"
     git(repo, "fetch", "--quiet", "--no-tags", "origin", refspec, variables={"GIT_SSH_COMMAND": command})
 
@@ -301,9 +304,10 @@ def copies_folder(top: Path, originals: Originals) -> Path:
         raise SyncError(f"{COPIES}: {folder} is outside {top}")
     for name in originals.bodies:
         target = (folder / name).resolve()
-        if target != folder / name:
+        # The parent too: a name committed elsewhere can be a whole path here (`C:\\x.md` on Windows).
+        if target != folder / name or target.parent != folder:
             place = "another file" if target.is_relative_to(top) else f"outside {top}"
-            raise SyncError(f"{name}: is a link to {target}, {place}")
+            raise SyncError(f"{name}: leads to {target}, {place}")
     return folder
 
 
