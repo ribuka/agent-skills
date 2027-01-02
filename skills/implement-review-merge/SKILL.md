@@ -424,6 +424,10 @@ The only definition of how to wait for a long-running process, in every mode:
   - Never check on the output before that: no `sleep` (not even a single
     one), no `until`/`for`/`while` wait loop, and no other monitor (e.g. a
     Monitor tool).
+- **In a Claude Code cloud session** (`CLAUDE_CODE_REMOTE=true`): no
+  notification resumes a turn that ended, so never end the turn to wait for a
+  target. Before starting one, read [cloud-waits.md](references/cloud-waits.md)
+  and wait as it says instead of **With notifications**.
 - **Without notifications** (e.g. Codex's `codex exec`): while waiting, check the
   same process's output and exit status at least once per minute until it
   exits. Never write a `sleep`/`tail` loop here either.
